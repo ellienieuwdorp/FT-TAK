@@ -20,6 +20,7 @@ export const SETTING_DEFAULTS = {
   basemap: 'street', // fallback basemap when the user hasn't switched in-map
   fillOpacity: 20, // default shape fill opacity, percent (10-100)
   markerSize: 100, // map object (pin/dot) size factor, percent (50-200)
+  labelSize: 100, // map label text size factor, percent (50-200)
   showLabels: true, // callsign labels under map pins / on shapes
   showStandby: true, // include 5min-24h "standby" EUDs in roster + map
   trackLabelZoom: 9, // min zoom at which dense-feed (AIS/ADS-B) track labels appear

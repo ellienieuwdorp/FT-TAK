@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createGeofence, getGeofences, updateGeofence, deleteGeofence, broadcastGeofence, getZoneNotifies, setZoneNotify, createCasevac, getCasevacs, deleteCasevac, createShape, sendCot } from '../api.js';
 import { casevacUrgency, relativeTime } from '../format.js';
+import { getSettings, useSettings } from '../settings.js';
 
 // Operator-map drawing tools: draw a geofence (click centre, move for radius,
 // click to set) and drop a CasEvac (click to place, fill the 9-line). Both POST
@@ -14,6 +15,11 @@ import { casevacUrgency, relativeTime } from '../format.js';
 
 const FENCE_SRC = 'fttak-geofences';
 const PREVIEW_SRC = 'fttak-fence-preview';
+
+/** User label-size factor from Map settings (labelSize percent, 50–200). */
+function labelSizeFactor() {
+  return Math.min(2, Math.max(0.5, (Number(getSettings().labelSize) || 100) / 100));
+}
 
 // Geodesic circle ring as [lon,lat] pairs (matches the map's u-d-c-c circles).
 function circleRing(lat, lon, radiusM, segments = 72) {
@@ -372,6 +378,7 @@ export function CasevacEditForm({ casevac, onReplaced, onClose }) {
 }
 
 export default function MapDrawTools({ map }) {
+  const settings = useSettings(); // live Map-Settings values (label size)
   const [mode, setMode] = useState(null); // null | 'geofence' | 'casevac' | 'polygon' | 'line' | 'circle'
   const [fences, setFences] = useState([]);
   const fencesRef = useRef([]);
@@ -622,7 +629,7 @@ export default function MapDrawTools({ map }) {
           map.addLayer({
             id: `${FENCE_SRC}-label`, type: 'symbol', source: FENCE_SRC, filter: notWall,
             layout: {
-              'text-field': ['get', 'name'], 'text-size': 12,
+              'text-field': ['get', 'name'], 'text-size': 12 * labelSizeFactor(),
               'symbol-placement': 'line', 'text-offset': [0, -0.6],
               // Must name the self-hosted font: MapLibre's default stack
               // (Open Sans/Arial Unicode) isn't in /font, the SPA fallback
@@ -691,6 +698,14 @@ export default function MapDrawTools({ map }) {
     const src = map && map.getSource(FENCE_SRC);
     if (src) src.setData(fencesToGeoJson(fences));
   }, [map, fences]);
+
+  // Label size (Map settings) — rescale the fence name labels live. 100% is
+  // the stock 12px; ensure() applies the same factor at layer creation.
+  useEffect(() => {
+    if (map?.getLayer(`${FENCE_SRC}-label`)) {
+      map.setLayoutProperty(`${FENCE_SRC}-label`, 'text-size', 12 * labelSizeFactor());
+    }
+  }, [map, settings.labelSize]);
 
   // Live preview while drawing: geofence/shape circle, or the clicked
   // polygon/line vertices so far.

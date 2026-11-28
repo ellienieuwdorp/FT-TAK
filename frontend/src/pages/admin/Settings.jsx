@@ -25,6 +25,7 @@ const MAP_DEFAULT_CONTROLS = {
   },
   fillOpacity: { label: 'Shape fill opacity', control: 'range', min: 10, max: 100, step: 5, unit: '%' },
   markerSize: { label: 'Object size', control: 'range', min: 50, max: 200, step: 10, unit: '%' },
+  labelSize: { label: 'Label size', control: 'range', min: 50, max: 200, step: 10, unit: '%' },
   trackLabelZoom: { label: 'Track labels from zoom', control: 'range', min: 3, max: 14, step: 1, unit: '' },
   renderDistanceKm: { label: 'Render distance', control: 'range', min: 5, max: 200, step: 5, unit: ' km' },
   showLabels: { label: 'Show callsign labels', control: 'check' },

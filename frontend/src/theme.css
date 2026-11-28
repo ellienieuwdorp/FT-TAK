@@ -507,7 +507,9 @@ body {
   transform: translateX(-50%);
   margin-top: calc(14px * var(--marker-scale, 1));
   font-family: var(--font-mono);
-  font-size: 10px;
+  /* Base 10px × the user's Map-Settings label factor (--label-scale, set on
+     the map container by TakMap; 1 at the 100% default = exactly 10px). */
+  font-size: calc(10px * var(--label-scale, 1));
   font-weight: 700;
   letter-spacing: 0.4px;
   color: #fff;

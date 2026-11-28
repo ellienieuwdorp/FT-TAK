@@ -80,6 +80,18 @@ export default function MapSettings() {
             />
           </label>
           <label className="field">
+            <span className="field__label">Label size · {settings.labelSize}%</span>
+            <input
+              className="range"
+              type="range"
+              min={50}
+              max={200}
+              step={10}
+              value={settings.labelSize}
+              onChange={(e) => saveSettings({ labelSize: Number(e.target.value) })}
+            />
+          </label>
+          <label className="field">
             <span className="field__label">Track labels from zoom · {settings.trackLabelZoom}</span>
             <input
               className="range"
