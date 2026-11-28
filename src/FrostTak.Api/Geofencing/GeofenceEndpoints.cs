@@ -60,6 +60,7 @@ public static class GeofenceEndpoints
             };
             svc.Store.Add(fence);
             audit.Record(Actor(ctx), "geofence.create", fence.Name, $"{fence.Shape}");
+            svc.Republish(); // push the new ring to TAK clients now
             return Results.Ok(fence);
         });
 
@@ -79,6 +80,7 @@ public static class GeofenceEndpoints
             if (found)
             {
                 audit.Record(Actor(ctx), "geofence.update", id);
+                svc.Republish(); // re-emit (or force-delete if deactivated) on TAK clients
             }
 
             return found ? Results.Ok() : Results.NotFound();
@@ -90,6 +92,7 @@ public static class GeofenceEndpoints
             if (removed)
             {
                 audit.Record(Actor(ctx), "geofence.delete", id);
+                svc.Republish(); // force-delete the ring from TAK clients
             }
 
             return removed ? Results.Ok(new { deleted = id }) : Results.NotFound();

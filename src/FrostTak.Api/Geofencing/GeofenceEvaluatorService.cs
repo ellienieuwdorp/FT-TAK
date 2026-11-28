@@ -18,6 +18,9 @@ namespace FrostTak.Api.Geofencing;
 /// state in memory, and on a boundary crossing records a COT EVENT and — when
 /// the fence has alert groups — broadcasts a TAK emergency (<c>b-a-g</c>) CoT so
 /// it lands on ATAK too. Fences are JSON-file backed and reloaded on change.
+/// Active fences are also published to every TAK client as CoT drawing shapes
+/// (circle <c>u-d-c-c</c>, polygon <c>u-d-f</c>) so ATAK renders the rings —
+/// re-emitted live-only every few minutes, removed via <c>t-x-d-d</c>.
 /// </summary>
 public sealed class GeofenceEvaluatorService(
     ICotBroker broker,
@@ -29,16 +32,34 @@ public sealed class GeofenceEvaluatorService(
 {
     private const string SourceId = "server:geofence";
 
+    // Fence shapes on TAK clients: re-emit cadence and stale. Live-only frames
+    // (Persist: false, like the AIS re-emit loop) — a newly connected ATAK gets
+    // the rings within one cycle, and each re-emit refreshes stale before the
+    // previous frame greys out. Short stale so a missed delete self-heals.
+    private const int RepublishSeconds = 300;
+    private static readonly TimeSpan ShapeStale = TimeSpan.FromMinutes(15);
+
+    // Amber, matching the web MapDrawTools overlay (#f59e0b). ATAK stores shape
+    // colours as Android signed-ARGB ints; ~15% alpha fill.
+    private const int FenceStroke = unchecked((int)0xFFF59E0B);
+    private const int FenceFill = 0x26F59E0B;
+
     private readonly JsonFileRepository<Geofence> _store =
         new(Path.Combine(options.DataDir, "geofences", "geofences.json"));
 
     // (fenceId, uid) -> currently inside. Absent = outside/unknown.
     private readonly Dictionary<(string Fence, string Uid), bool> _state = new();
 
+    // Fence ids currently drawn on client maps; serialises publish cycles so an
+    // endpoint-triggered republish can't interleave with the periodic loop.
+    private readonly SemaphoreSlim _publishGate = new(1, 1);
+    private readonly HashSet<string> _publishedFences = new(StringComparer.Ordinal);
+
     public JsonFileRepository<Geofence> Store => _store;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var publishLoop = Task.Run(() => PublishLoopAsync(stoppingToken), CancellationToken.None);
         await using var sub = broker.Subscribe();
         logger.LogInformation("Geofence evaluator started");
         try
@@ -58,6 +79,124 @@ public sealed class GeofenceEvaluatorService(
         catch (OperationCanceledException)
         {
             // shutdown
+        }
+
+        await publishLoop;
+    }
+
+    /// <summary>
+    /// Push the current fence set to TAK clients now. Called by the CRUD
+    /// endpoints after any mutation so ATAK maps track create/update/delete
+    /// without waiting for the next periodic cycle. Fire-and-forget: the
+    /// endpoint response must not ride on the TAK fan-out.
+    /// </summary>
+    public void Republish()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await PublishFencesAsync(CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "geofence republish failed");
+            }
+        });
+    }
+
+    private async Task PublishLoopAsync(CancellationToken ct)
+    {
+        // Let the stream layer finish starting before the first broadcast.
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await PublishFencesAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "geofence publish cycle failed");
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(RepublishSeconds), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task PublishFencesAsync(CancellationToken ct)
+    {
+        await _publishGate.WaitAsync(ct);
+        try
+        {
+            var now = clock.UtcNow;
+            var active = _store.List().Where(f => f.Active).ToList();
+            var activeIds = active.Select(f => f.Id).ToHashSet(StringComparer.Ordinal);
+
+            // Fences that were on client maps but are now inactive or deleted:
+            // force-delete so the ring vanishes instead of lingering till stale.
+            foreach (var gone in _publishedFences.Where(id => !activeIds.Contains(id)).ToList())
+            {
+                var del = CotFactory.BuildDelete($"geofence-{gone}", now);
+                await ingest.HandleAsync(new IngestCotCommand(del, SourceId, null, Persist: false), ct);
+                _publishedFences.Remove(gone);
+                logger.LogInformation("Geofence shape geofence-{Id} removed from TAK clients", gone);
+            }
+
+            foreach (var fence in active)
+            {
+                var uid = $"geofence-{fence.Id}"; // stable per fence → re-emits update in place
+                string xml;
+                if (string.Equals(fence.Shape, "circle", StringComparison.OrdinalIgnoreCase))
+                {
+                    xml = CotFactory.BuildCircle(uid, fence.Name, fence.CenterLat, fence.CenterLon,
+                        fence.RadiusMeters, FenceStroke, FenceFill, now, ShapeStale);
+                }
+                else
+                {
+                    var ring = fence.Vertices.Where(v => v.Length >= 2)
+                        .Select(v => (Lat: v[0], Lon: v[1])).ToList();
+                    if (ring.Count < 3)
+                    {
+                        continue; // malformed polygon — nothing drawable
+                    }
+
+                    xml = CotFactory.BuildShape(uid, fence.Name, ring, closed: true,
+                        FenceStroke, FenceFill, now, ShapeStale);
+                }
+
+                // Broadcast to everyone (null OutChannels = __ANON__). Deliberately
+                // NOT scoped by WatchGroups/AlertGroups: those route breach alerts,
+                // not fence visibility — operators on any channel should see where
+                // the fences are even when breaches only alert a subset.
+                await ingest.HandleAsync(new IngestCotCommand(xml, SourceId, null, Persist: false), ct);
+                _publishedFences.Add(fence.Id);
+                logger.LogInformation("Published geofence shape {Uid} ({Name}, {Shape}) to TAK clients",
+                    uid, fence.Name, fence.Shape);
+            }
+        }
+        finally
+        {
+            _publishGate.Release();
         }
     }
 

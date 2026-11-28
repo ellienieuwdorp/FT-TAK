@@ -66,10 +66,10 @@ public static class CotFactory
     /// </summary>
     public static string BuildShape(
         string uid, string name, IReadOnlyList<(double Lat, double Lon)> points,
-        bool closed, int strokeArgb, int fillArgb, DateTimeOffset now)
+        bool closed, int strokeArgb, int fillArgb, DateTimeOffset now, TimeSpan? staleAfter = null)
     {
         var t = Iso(now);
-        var s = Iso(now + TimeSpan.FromHours(24));
+        var s = Iso(now + (staleAfter ?? TimeSpan.FromHours(24)));
         var centerLat = points.Average(p => p.Lat);
         var centerLon = points.Average(p => p.Lon);
 
@@ -99,10 +99,10 @@ public static class CotFactory
     /// <summary>A circle (<c>u-d-c-c</c>): centre point + radius in metres.</summary>
     public static string BuildCircle(
         string uid, string name, double lat, double lon, double radiusMeters,
-        int strokeArgb, int fillArgb, DateTimeOffset now)
+        int strokeArgb, int fillArgb, DateTimeOffset now, TimeSpan? staleAfter = null)
     {
         var t = Iso(now);
-        var s = Iso(now + TimeSpan.FromHours(24));
+        var s = Iso(now + (staleAfter ?? TimeSpan.FromHours(24)));
         return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"u-d-c-c\" how=\"h-e\" " +
                $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
                $"<point lat=\"{N(lat)}\" lon=\"{N(lon)}\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
