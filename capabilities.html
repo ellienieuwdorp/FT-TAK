@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FT-TAK Capabilities — enrollment, Let's Encrypt, auditing, CasEvac, geofencing &amp; more</title>
+<meta name="description" content="A deep dive into FT-TAK: certificate enrollment, built-in Let's Encrypt, auditing, CasEvac, geofencing, user management, plugins, and why the .NET 9 rewrite outperforms the Python server." />
+<meta name="theme-color" content="#071210" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23071210'/%3E%3Cpath d='M16 6 L26 24 L6 24 Z' fill='none' stroke='%2300928f' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cpath d='M16 13 L21 23 L11 23 Z' fill='%2300928f'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bitter:wght@500;600;700&family=Source+Sans+3:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg:#071210; --bg-2:#0b1a18; --bg-3:#0f2421; --line:#15302c; --line-2:#1f453f; --text:#e9f3f1; --muted:#8faba6; --muted-2:#5f7d78; --teal:#00928f; --teal-bright:#1fc1b9; --teal-2:#3fd9d0; --teal-deep:#00726f; --amber:#f5b547; --radius:14px; --maxw:1120px; --ease:cubic-bezier(0.22,1,0.36,1); }
+  * { box-sizing:border-box; } html { scroll-behavior:smooth; }
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto;} *,*::before,*::after{animation:none!important;transition-duration:.01ms!important;} }
+  body { margin:0; font-family:'Source Sans 3',system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; -webkit-font-smoothing:antialiased; overflow-x:hidden; }
+  h1,h2,h3 { font-family:'Bitter',Georgia,serif; font-weight:600; line-height:1.14; letter-spacing:-0.01em; }
+  a { color:var(--teal-bright); text-decoration:none; } a:hover { color:var(--teal-2); }
+  code,kbd,pre { font-family:'JetBrains Mono',ui-monospace,monospace; }
+  .wrap { max-width:var(--maxw); margin:0 auto; padding:0 24px; }
+  .eyebrow { display:inline-flex; align-items:center; gap:9px; font-size:13px; font-weight:600; letter-spacing:0.16em; text-transform:uppercase; color:var(--teal-bright); margin:0 0 14px; }
+  .eyebrow::before { content:''; width:22px; height:2px; background:linear-gradient(90deg,var(--teal),transparent); }
+  header.nav { position:sticky; top:0; z-index:50; background:rgba(7,18,16,0.72); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
+  .nav-inner { display:flex; align-items:center; gap:24px; height:64px; }
+  .brand { display:flex; align-items:center; gap:11px; font-family:'Bitter',serif; font-weight:700; font-size:18px; color:var(--text); } .brand:hover{color:var(--text);} .brand .tk{color:var(--teal-bright);}
+  .nav-links { display:flex; gap:24px; margin-left:auto; align-items:center; }
+  .nav-links a { color:var(--muted); font-size:15px; font-weight:500; } .nav-links a:hover{color:var(--text);} .nav-links a.active{color:var(--teal-bright);}
+  .nav-links .ghl { display:inline-flex; align-items:center; gap:7px; }
+  @media (max-width:900px){ .nav-links a:not(.btn):not(.ghl){display:none;} }
+  .btn { display:inline-flex; align-items:center; gap:9px; padding:11px 20px; border-radius:10px; font-weight:600; font-size:15px; border:1px solid transparent; transition:all .2s var(--ease); white-space:nowrap; }
+  .btn-primary { background:var(--teal); color:#042220; box-shadow:0 0 0 1px rgba(0,146,143,.5); } .btn-primary:hover{background:var(--teal-bright);transform:translateY(-1px);}
+  .btn-ghost { background:transparent; color:var(--text); border-color:var(--line-2); } .btn-ghost:hover{border-color:var(--teal);color:var(--teal-bright);background:rgba(0,146,143,.08);}
+  .btn-sm { padding:8px 15px; font-size:14px; }
+  /* page hero */
+  .phero { position:relative; overflow:hidden; padding:72px 0 36px; }
+  .phero::before { content:''; position:absolute; inset:0; z-index:-1; background:radial-gradient(800px 420px at 70% -10%,rgba(0,146,143,.18),transparent 62%); }
+  .phero h1 { font-size:clamp(34px,5.4vw,58px); margin:0 0 18px; max-width:18ch; }
+  .phero h1 .grad { background:linear-gradient(110deg,var(--teal) 8%,var(--teal-2) 92%); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .phero p { font-size:clamp(17px,2vw,20px); color:var(--muted); max-width:62ch; margin:0 0 26px; }
+  /* jump chips */
+  .jump { display:flex; flex-wrap:wrap; gap:10px; }
+  .jump a { padding:8px 14px; border:1px solid var(--line-2); border-radius:100px; font-size:13.5px; font-weight:600; color:var(--muted); background:var(--bg-2); transition:all .2s; }
+  .jump a:hover { color:var(--teal-bright); border-color:var(--teal-deep); background:rgba(0,146,143,.08); }
+  /* deep sections */
+  .deep { padding:76px 0; border-top:1px solid var(--line); }
+  .deep .kicker { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+  .deep .kicker .di { width:44px; height:44px; border-radius:11px; display:grid; place-items:center; background:linear-gradient(145deg,rgba(0,146,143,.22),rgba(0,146,143,.06)); border:1px solid rgba(0,146,143,.35); color:var(--teal-2); flex-shrink:0; }
+  .deep h2 { font-size:clamp(26px,3.6vw,36px); margin:0; }
+  .deep .grid { display:grid; grid-template-columns:1fr 1fr; gap:34px; align-items:center; margin-top:28px; }
+  .deep .grid.rev { direction:rtl; } .deep .grid.rev>*{direction:ltr;}
+  @media (max-width:880px){ .deep .grid{grid-template-columns:1fr;} .deep .grid.rev{direction:ltr;} }
+  .deep p.lead { color:var(--muted); font-size:17px; margin:0 0 18px; }
+  .shot { position:relative; border-radius:var(--radius); overflow:hidden; border:1px solid var(--line-2); box-shadow:0 30px 80px -42px rgba(0,0,0,.9); }
+  .shot img { display:block; width:100%; height:auto; }
+  .ticks { list-style:none; padding:0; margin:0; display:grid; gap:11px; }
+  .ticks li { display:flex; gap:11px; align-items:flex-start; color:var(--text); font-size:15.5px; }
+  .ticks li svg { flex-shrink:0; margin-top:4px; color:var(--teal-2); }
+  .mini { display:inline-flex; gap:8px; flex-wrap:wrap; margin-top:18px; }
+  .mini code { font-size:12.5px; color:var(--teal-bright); background:#04100e; border:1px solid var(--line); border-radius:7px; padding:5px 10px; }
+  /* plugins grid */
+  .plug-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin-top:28px; }
+  @media (max-width:860px){ .plug-grid{grid-template-columns:repeat(2,1fr);} } @media (max-width:540px){ .plug-grid{grid-template-columns:1fr;} }
+  .plug { background:var(--bg-2); border:1px solid var(--line); border-radius:12px; padding:20px; border-left:3px solid var(--teal-deep); transition:all .25s var(--ease); }
+  .plug:hover { border-left-color:var(--teal-2); background:var(--bg-3); transform:translateY(-3px); }
+  .plug h4 { margin:0 0 6px; font-family:'Bitter',serif; font-size:16.5px; color:var(--text); }
+  .plug p { margin:0 0 10px; font-size:14px; color:var(--muted); }
+  .plug .meta { font-size:12px; color:var(--muted-2); font-family:'JetBrains Mono',monospace; }
+  /* perf */
+  .perf { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:28px; }
+  @media (max-width:760px){ .perf{grid-template-columns:1fr;} }
+  .pcol { border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
+  .pcol .ph { padding:16px 20px; font-family:'Bitter',serif; font-weight:700; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; }
+  .pcol.ft .ph { background:rgba(0,146,143,.12); color:var(--teal-bright); }
+  .pcol.py .ph { background:var(--bg-3); color:var(--muted); }
+  .pcol ul { list-style:none; margin:0; padding:10px 0; }
+  .pcol li { padding:10px 20px; font-size:14.5px; color:var(--muted); border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:flex-start; }
+  .pcol li:last-child { border-bottom:0; } .pcol li b { color:var(--text); font-weight:600; }
+  .pcol.ft li svg { color:var(--teal-2); flex-shrink:0; margin-top:3px; }
+  .note { margin-top:18px; font-size:13.5px; color:var(--muted-2); border-left:2px solid var(--line-2); padding-left:14px; }
+  .cta-band { text-align:center; border:1px solid var(--teal-deep); border-radius:22px; padding:60px 32px; position:relative; overflow:hidden; background:linear-gradient(180deg,rgba(0,146,143,.1),var(--bg)); margin:80px 0; }
+  .cta-band::before { content:''; position:absolute; inset:0; background:radial-gradient(600px 300px at 50% -24%,rgba(0,146,143,.3),transparent 70%); }
+  .cta-band>*{position:relative;} .cta-band h2{font-size:clamp(26px,4vw,40px);margin:0 0 14px;} .cta-band p{color:var(--muted);font-size:17px;max-width:52ch;margin:0 auto 28px;}
+  .cta-row { display:flex; gap:14px; justify-content:center; flex-wrap:wrap; }
+  footer { border-top:1px solid var(--line); padding:44px 0; color:var(--muted-2); font-size:14px; }
+  .foot { display:flex; justify-content:space-between; gap:20px; flex-wrap:wrap; align-items:center; }
+  .reveal { opacity:0; transform:translateY(20px); transition:opacity .7s var(--ease),transform .7s var(--ease); } .reveal.in{opacity:1;transform:none;}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a href="index.html" class="brand"><svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#0b1a18" stroke="#15302c"/><path d="M16 6 L26 24 L6 24 Z" fill="none" stroke="#00928f" stroke-width="2.2" stroke-linejoin="round"/><path d="M16 13 L21 23 L11 23 Z" fill="#00928f"/></svg>FT<span class="tk">-TAK</span></a>
+    <nav class="nav-links">
+      <a href="index.html#features">Features</a>
+      <a href="capabilities.html" class="active">Capabilities</a>
+      <a href="index.html#plugins">Plugins</a>
+      <a href="index.html#start">Get started</a>
+      <a class="btn btn-ghost btn-sm ghl" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<section class="phero">
+  <div class="wrap">
+    <p class="eyebrow">Capabilities · in depth</p>
+    <h1>Everything FT-TAK does, <span class="grad">and how it does it.</span></h1>
+    <p>From certificate enrollment and built-in Let's Encrypt to auditing, CasEvac, geofencing and a full plugin system — here's the detail behind the feature list, and why a compiled .NET&nbsp;9 rewrite outruns the Python server it replaces.</p>
+    <div class="jump">
+      <a href="#enroll">Enrollment</a>
+      <a href="#letsencrypt">Let's Encrypt</a>
+      <a href="#audit">Auditing</a>
+      <a href="#casevac">CasEvac</a>
+      <a href="#geofencing">Geofencing</a>
+      <a href="#users">User management</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#performance">Performance</a>
+    </div>
+  </div>
+</section>
+
+<!-- ENROLLMENT -->
+<section class="deep" id="enroll">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></span><h2>Certificate enrollment</h2></div>
+    <div class="grid">
+      <div>
+        <p class="lead">FT-TAK runs its own certificate authority. ATAK, iTAK and WinTAK enroll themselves against it over the HTTPS enrollment port — no manual <code>.p12</code> shuffling, no truststore imports by hand.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>signClient/v2</b> CSR signing with HTTP Basic <em>or</em> QR one-time-token auth — the CSR's common name becomes the device identity.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Own CA mints and revokes client certs, publishes a CA-signed <b>CRL</b>, and force-disconnects revoked live sessions.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> XML/JSON content negotiation so ATAK (which only parses the TAK Server XML enrollment document) connects cleanly.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Device profiles ride along on enroll and connect — preferences, truststore and install-on-enrollment APKs.</li>
+        </ul>
+        <div class="mini"><code>:8446 enrollment</code><code>/Marti/api/tls/config</code><code>signClient/v2</code><code>CA-signed CRL</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/certificates.png" width="1400" height="788" alt="FT-TAK certificate authority admin page" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- LETS ENCRYPT -->
+<section class="deep" id="letsencrypt">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><h2>Built-in Let's Encrypt</h2></div>
+    <div class="grid rev">
+      <div>
+        <p class="lead">A real ACME client ships inside the server. Enter a DNS name and email, accept the terms, and the enrollment endpoint presents a publicly-trusted certificate — so a device can enroll with no truststore import at all.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Answers <b>HTTP-01</b> challenges on <code>/.well-known/acme-challenge</code> — just reach the server on port 80.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Auto-renews within 30 days of expiry via a scheduled job; a successful issue restarts the server by itself.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-listener certificate choice: the enrollment port and optional HTTPS web port serve the public cert; the mTLS Marti and CoT ports always keep the FT-TAK CA that EUDs trust.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Or bring your own — upload a <code>fullchain.pem</code> + <code>privkey.pem</code> pair, validated before it's accepted.</li>
+        </ul>
+        <div class="mini"><code>ACME HTTP-01</code><code>auto-renew 30d</code><code>Admin → Network</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/network.png" width="1500" height="844" alt="FT-TAK network page with Let's Encrypt and per-listener certificate settings" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- AUDITING -->
+<section class="deep" id="audit">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><h2>Auditing &amp; event trail</h2></div>
+    <div class="grid">
+      <div>
+        <p class="lead">Every consequential action lands in an audit trail with the actor, action, target and detail — surfaced live in the operator's Audit feed and queryable over the API.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Logins and logouts, channel toggles, mission changes, geofence crossings and admin mutations — all recorded with the resolved actor.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> A separate server-event feed (deletes, mission activity, alerts) streams to the web over SignalR with one-time REST backfill.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Device-profile pulls are audited too — you can see exactly which EUD fetched its profile and when.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Retention sweeps keep the trail bounded; records age out on a schedule you control.</li>
+        </ul>
+        <div class="mini"><code>GET /api/audit</code><code>GET /api/events</code><code>actor · action · target</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/logs.png" width="1400" height="788" alt="FT-TAK live log and event view" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- CASEVAC -->
+<section class="deep" id="casevac">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span><h2>CasEvac &amp; 9-line MEDEVAC</h2></div>
+    <div class="grid rev">
+      <div>
+        <p class="lead">Raise, review and clear 9-line MEDEVAC requests from the console or the operator map — and they open natively in ATAK, because they're real CasEvac CoT.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> List and inspect active CasEvac reports with the full 9-line and ZMIST detail (zap, mechanism, injuries, signs, treatment).</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create a request that renders as a native CasEvac on every connected TAK client.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Delete with fan-out — clearing a request removes it from devices too.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Draw it straight on the browser map with the CasEvac tool, by affiliation.</li>
+        </ul>
+        <div class="mini"><code>b-r-f-h-c</code><code>9-line + ZMIST</code><code>native in ATAK</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/casevac.png" width="1400" height="788" alt="FT-TAK CasEvac admin page" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- GEOFENCING -->
+<section class="deep" id="geofencing">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/><circle cx="12" cy="12" r="3"/></svg></span><h2>Geofencing</h2></div>
+    <div class="grid">
+      <div>
+        <p class="lead">Server-side monitored regions — something ATAK alone can't do. Define circles or polygons; the server evaluates every live position against them and reacts the moment a track crosses.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Circle and polygon fences with precise containment (haversine + ray-casting), evaluated against EUDs <em>and</em> plugin tracks like AIS/ADS-B.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Enter and exit crossings recorded as CoT events in the operator's feed, with per-fence, per-track state.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Optional native TAK <b>emergency broadcast</b> (<code>b-a-g</code>) to a chosen channel on breach.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Draw circles on the operator map; manage everything from the Geofences console.</li>
+        </ul>
+        <div class="mini"><code>circle / polygon</code><code>enter · exit events</code><code>b-a-g alert</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/geofences.png" width="1400" height="788" alt="FT-TAK geofences admin page" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- USER MANAGEMENT -->
+<section class="deep" id="users">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h2>User management &amp; access control</h2></div>
+    <div class="grid rev">
+      <div>
+        <p class="lead">Accounts, roles and routing in one place — with a Security Map that ties every certificate and device back to a person.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create, role-assign, disable and delete accounts; reset any user's password (PBKDF2, never serialized).</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> RBAC with channels and groups — per-user and per-group IN/OUT grants decide which CoT reaches whom.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-user ATAK/iTAK connection packages: CA truststore + a fresh client cert + TLS profile, one click.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user → EUD → certificate, flags unowned devices and unbound certs, and revokes in place.</li>
+        </ul>
+        <div class="mini"><code>RBAC roles</code><code>channels &amp; groups</code><code>PBKDF2</code><code>Security Map</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/users.png" width="1400" height="788" alt="FT-TAK users admin page" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- PLUGINS -->
+<section class="deep" id="plugins">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4M15 3v4"/><path d="M6 7h12v5a6 6 0 0 1-12 0V7Z"/><path d="M12 18v3"/></svg></span><h2>Plugins — deep dive</h2></div>
+    <p class="lead" style="margin-top:20px;max-width:64ch;">A typed in-process SDK: plugins register HTTP endpoints, scheduled jobs, settings schemas and CoT ingest filters. Built-ins ship enabled-to-taste; drop a <code>.zip</code> (sha256 + zip-slip guarded) to add your own. Each built-in has a deep-dive page in the docs.</p>
+    <div class="plug-grid">
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>ADS-B Aircraft Feed</h4><p>Live aircraft from a local readsb/tar1090 receiver, a free public API, or demo mode — on the <code>_ADS-B_</code> channel.</p><span class="meta">channel · track layer</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>AIS Vessel Feed</h4><p>Marine traffic from aisstream.io as scoped CoT, with a keyless demo mode for testing.</p><span class="meta">channel · websocket</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Claude Assistant</h4><p>DM <code>@claude</code> from ATAK — find-on-map, draw shapes, missions, web search and SITREPs, grounded in tool calls.</p><span class="meta">AI · DM + mention</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Watchlist</h4><p>uid / callsign / prefix entries with appear, dead-man stale and recovery alerts as GeoChat broadcasts.</p><span class="meta">alerts</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Notification Bridge</h4><p>Forwards emergencies, geofence breaches, CasEvac and prefix-matched chat to ntfy, Telegram or a JSON webhook.</p><span class="meta">ntfy · telegram · webhook</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Chat Bridge (Telegram)</h4><p>Two-way mirror between All Chat Rooms and a Telegram group; TG senders appear as "Name (TG)".</p><span class="meta">bridge</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Focus Area</h4><p>Server-wide geographic ingest gate — track events outside your area of operations are dropped before persist and fan-out.</p><span class="meta">ingest filter</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Intel Summarizer (SITREP)</h4><p>Every N hours, Claude digests chat, alerts, CasEvac and track volume into a SITREP posted as a shared note.</p><span class="meta">scheduled job · AI</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGIN-DEVELOPMENT.md" target="_blank" rel="noopener"><h4>Build your own &rarr;</h4><p>The SDK contract, manifest and settings schema — write a plugin and upload the <code>.zip</code>.</p><span class="meta">SDK · docs</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- PERFORMANCE -->
+<section class="deep" id="performance">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/></svg></span><h2>Speed &amp; performance</h2></div>
+    <p class="lead" style="margin-top:20px;max-width:66ch;">FT-TAK is a ground-up rewrite of the Python OpenTAK server on compiled .NET&nbsp;9. The architecture is the performance story: one async process instead of an interpreter plus a broker plus worker pool.</p>
+    <div class="perf">
+      <div class="pcol ft">
+        <div class="ph"><svg width="18" height="18" viewBox="0 0 32 32" fill="none"><path d="M16 5 L26 24 L6 24 Z" fill="none" stroke="#1fc1b9" stroke-width="2.2" stroke-linejoin="round"/><path d="M16 12 L21 22 L11 22 Z" fill="#1fc1b9"/></svg> FT-TAK · .NET 9</div>
+        <ul>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>Compiled &amp; JIT-optimised</b> — no per-request interpreter overhead.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>In-process CQRS broker</b> fans out CoT with no message-queue round-trip.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>Async hosted-service listeners</b> — one shared connection core for plaintext, mTLS and protobuf.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>GPU track layer</b> renders thousand-contact ADS-B/AIS feeds on the web map without jank.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>SQLite or Postgres</b> via EF Core — zero-dependency dev, scale-up prod.</span></li>
+        </ul>
+      </div>
+      <div class="pcol py">
+        <div class="ph"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/></svg> Python TAK server</div>
+        <ul>
+          <li>Interpreted CPython under a WSGI worker pool (gunicorn).</li>
+          <li>Separate message broker (RabbitMQ) for CoT fan-out — extra process, extra hops.</li>
+          <li>Blocking request model; concurrency scales by forking workers.</li>
+          <li>DOM-marker map rendering strains under dense feeds.</li>
+          <li>More moving parts to deploy, monitor and keep in sync.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">Positioned on architecture, not synthetic benchmarks — the point of the rewrite is a single, compiled, async process with fewer moving parts. Your numbers will depend on hardware, fleet size and feed volume.</p>
+  </div>
+</section>
+
+<div class="wrap">
+  <div class="cta-band reveal">
+    <h2>See it for yourself.</h2>
+    <p>Every capability here ships in the box. Clone FT-TAK, bring up the stack, and enroll a device against your own CA.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener">View on GitHub</a>
+      <a class="btn btn-ghost" href="index.html#start">Quickstart &rarr;</a>
+      <a class="btn btn-ghost" href="https://github.com/mattronix/FT-TAK/blob/main/docs/admin/README.md" target="_blank" rel="noopener">Admin docs &rarr;</a>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap foot">
+    <a href="index.html" class="brand"><svg width="22" height="22" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="6" fill="#0b1a18" stroke="#15302c"/><path d="M16 6 L26 24 L6 24 Z" fill="none" stroke="#00928f" stroke-width="2.2" stroke-linejoin="round"/><path d="M16 13 L21 23 L11 23 Z" fill="#00928f"/></svg>FT<span class="tk">-TAK</span></a>
+    <span>Independent, TAK-wire-compatible. Not affiliated with the TAK Product Center. © Frost Technologies.</span>
+  </div>
+</footer>
+
+<script>
+  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    var io = new IntersectionObserver(function (es){ es.forEach(function(e){ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target);} }); }, { threshold: 0.12 });
+    document.querySelectorAll('.reveal').forEach(function(el){ io.observe(el); });
+  } else { document.querySelectorAll('.reveal').forEach(function(el){ el.classList.add('in'); }); }
+</script>
+</body>
+</html>
