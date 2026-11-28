@@ -184,6 +184,21 @@ export function deleteGeofence(id) {
   return sendJson('DELETE', `/geofences/${encodeURIComponent(id)}`);
 }
 
+/** Re-send the fence shapes to every TAK client now ("Send to ATAK"). */
+export function broadcastGeofence(id) {
+  return sendJson('POST', `/geofences/${encodeURIComponent(id)}/broadcast`);
+}
+
+/** Fence ids the current user opted into web zone alerts for (default: none). */
+export function getZoneNotifies() {
+  return getJson('/geofences/notify');
+}
+
+/** Toggle the current user's zone-alert opt-in for one fence. */
+export function setZoneNotify(id, on) {
+  return sendJson(on ? 'PUT' : 'DELETE', `/geofences/${encodeURIComponent(id)}/notify`);
+}
+
 export function getChat(limit = 200) {
   return getJson(`/chat?limit=${limit}`);
 }

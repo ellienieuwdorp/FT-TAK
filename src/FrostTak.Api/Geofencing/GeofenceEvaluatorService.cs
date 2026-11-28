@@ -47,6 +47,11 @@ public sealed class GeofenceEvaluatorService(
     private readonly JsonFileRepository<Geofence> _store =
         new(Path.Combine(options.DataDir, "geofences", "geofences.json"));
 
+    // Per-user web zone-alert opt-ins (sound + popup in the web client). Lives
+    // here so the endpoints reach it without a Program.cs registration.
+    private readonly JsonFileRepository<ZoneNotify> _notify =
+        new(Path.Combine(options.DataDir, "geofences", "notify.json"));
+
     // (fenceId, uid) -> currently inside. Absent = outside/unknown.
     private readonly Dictionary<(string Fence, string Uid), bool> _state = new();
 
@@ -56,6 +61,8 @@ public sealed class GeofenceEvaluatorService(
     private readonly HashSet<string> _publishedFences = new(StringComparer.Ordinal);
 
     public JsonFileRepository<Geofence> Store => _store;
+
+    public JsonFileRepository<ZoneNotify> NotifyStore => _notify;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -166,10 +173,12 @@ public sealed class GeofenceEvaluatorService(
             {
                 var uid = $"geofence-{fence.Id}"; // stable per fence → re-emits update in place
                 string xml;
+                double boundingM;
                 if (string.Equals(fence.Shape, "circle", StringComparison.OrdinalIgnoreCase))
                 {
                     xml = CotFactory.BuildCircle(uid, fence.Name, fence.CenterLat, fence.CenterLon,
                         fence.RadiusMeters, FenceStroke, FenceFill, now, ShapeStale);
+                    boundingM = fence.RadiusMeters;
                 }
                 else
                 {
@@ -182,7 +191,25 @@ public sealed class GeofenceEvaluatorService(
 
                     xml = CotFactory.BuildShape(uid, fence.Name, ring, closed: true,
                         FenceStroke, FenceFill, now, ShapeStale);
+                    // Half the bbox diagonal ≈ the ring's circumscribed radius.
+                    boundingM = Haversine(ring.Min(p => p.Lat), ring.Min(p => p.Lon),
+                        ring.Max(p => p.Lat), ring.Max(p => p.Lon)) / 2;
                 }
+
+                // ATAK's Geo Fence tool only lists shapes carrying a
+                // <__geofence> detail — a bare drawing renders on the map but
+                // the tool reports "no geofences found". With it, every device
+                // monitors the zone natively (local audible alert on breach).
+                var atakTrigger = fence.Trigger switch
+                {
+                    "enter" => "Entry",
+                    "exit" => "Exit",
+                    _ => "Both",
+                };
+                var gfDetail =
+                    "<__geofence elevationMonitored=\"false\" minElevation=\"NaN\" maxElevation=\"NaN\" " +
+                    $"monitor=\"All\" trigger=\"{atakTrigger}\" tracking=\"true\" boundingSphere=\"{Num(boundingM)}\"/>";
+                xml = xml.Replace("</detail>", gfDetail + "</detail>");
 
                 // Broadcast to everyone (null OutChannels = __ANON__). Deliberately
                 // NOT scoped by WatchGroups/AlertGroups: those route breach alerts,
@@ -288,4 +315,15 @@ public sealed class GeofenceEvaluatorService(
     private static string Esc(string v) => System.Security.SecurityElement.Escape(v) ?? v;
 
     private static string Num(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+
+    private static double Haversine(double aLat, double aLon, double bLat, double bLon)
+    {
+        const double R = 6371000;
+        double ToRad(double x) => x * Math.PI / 180;
+        var dLat = ToRad(bLat - aLat);
+        var dLon = ToRad(bLon - aLon);
+        var h = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
+                Math.Cos(ToRad(aLat)) * Math.Cos(ToRad(bLat)) * Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
+        return 2 * R * Math.Asin(Math.Sqrt(h));
+    }
 }

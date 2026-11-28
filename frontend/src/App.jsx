@@ -507,8 +507,14 @@ export default function App() {
         cotBatchRef.current.frames.push(frame);
         cotBatchRef.current.timer ??= setTimeout(flush, 400);
       },
-      // COT EVENTS + AUDIT push: prepend live, keep the list bounded.
-      onEvent: (e) => e?.id && setCotEvents((prev) => [e, ...prev].slice(0, 200)),
+      // COT EVENTS + AUDIT push: prepend live, keep the list bounded. Events
+      // are also re-announced on window so self-contained map components
+      // (zone alerts in MapDrawTools) can react without prop-drilling.
+      onEvent: (e) => {
+        if (!e?.id) return;
+        setCotEvents((prev) => [e, ...prev].slice(0, 200));
+        window.dispatchEvent(new CustomEvent('fttak:cot-event', { detail: e }));
+      },
       onAudit: (a) => a?.id && setAudit((prev) => [a, ...prev].slice(0, 200)),
     });
     return () => {

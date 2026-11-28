@@ -91,11 +91,61 @@ public static class GeofenceEndpoints
             var removed = svc.Store.Remove(f => f.Id == id);
             if (removed)
             {
+                svc.NotifyStore.Remove(n => n.FenceId == id); // orphaned opt-ins go with the fence
                 audit.Record(Actor(ctx), "geofence.delete", id);
                 svc.Republish(); // force-delete the ring from TAK clients
             }
 
             return removed ? Results.Ok(new { deleted = id }) : Results.NotFound();
+        });
+
+        // Re-send the fence shapes to every TAK client now — the web UI's
+        // explicit "Send to ATAK" action (the periodic loop also re-emits).
+        api.MapPost("/geofences/{id}/broadcast", (string id, GeofenceEvaluatorService svc,
+            AuditLog audit, HttpContext ctx) =>
+        {
+            if (svc.Store.List().All(f => f.Id != id))
+            {
+                return Results.NotFound();
+            }
+
+            svc.Republish();
+            audit.Record(Actor(ctx), "geofence.broadcast", id);
+            return Results.Ok(new { broadcast = id });
+        });
+
+        // --- per-user web zone alerts (opt-in, default off) ---
+        api.MapGet("/geofences/notify", (GeofenceEvaluatorService svc, HttpContext ctx) =>
+        {
+            var user = Actor(ctx);
+            return Results.Ok(svc.NotifyStore.List()
+                .Where(n => string.Equals(n.Username, user, StringComparison.OrdinalIgnoreCase))
+                .Select(n => n.FenceId));
+        });
+
+        api.MapPut("/geofences/{id}/notify", (string id, GeofenceEvaluatorService svc, HttpContext ctx) =>
+        {
+            if (svc.Store.List().All(f => f.Id != id))
+            {
+                return Results.NotFound();
+            }
+
+            var user = Actor(ctx);
+            if (!svc.NotifyStore.List().Any(n => n.FenceId == id &&
+                    string.Equals(n.Username, user, StringComparison.OrdinalIgnoreCase)))
+            {
+                svc.NotifyStore.Add(new ZoneNotify { Username = user, FenceId = id });
+            }
+
+            return Results.Ok();
+        });
+
+        api.MapDelete("/geofences/{id}/notify", (string id, GeofenceEvaluatorService svc, HttpContext ctx) =>
+        {
+            var user = Actor(ctx);
+            svc.NotifyStore.Remove(n => n.FenceId == id &&
+                string.Equals(n.Username, user, StringComparison.OrdinalIgnoreCase));
+            return Results.Ok();
         });
 
         // --- event + audit read APIs ---
