@@ -547,6 +547,13 @@ const LOD_ZOOM = 8;
 // ceiling, not an operator preference — a slider would just be a footgun.
 const MAX_DOM_PINS = 400;
 
+// Multi-select ceiling. Box/lasso also sweeps the GPU track layer now, so one
+// drag over a fleet can net thousands of dots — and every bulk action
+// (Broadcast / Send / Delete / Add-to-mission) issues one request per uid.
+// Cap the merged hit set so a fat-fingered box can't queue thousands of
+// sequential fetches; the select bar shows a "capped" hint when this bites.
+const MAX_SELECTION = 500;
+
 // The dot layer's static filter: below LOD_ZOOM everything is a dot; above it
 // only icon==='dot' frames render (glyph frames are DOM pins). Kept as a const
 // because overflow mode clears the filter (setFilter null) to push glyph
@@ -1819,7 +1826,49 @@ export default function TakMap({
         if (isIn) hit.add(pin.uid);
       }
 
-      setSelected(hit);
+      // GPU track dots (AIS/ADS-B on the 'tak-tracks-dot' circle layer — most
+      // vessels under LOD/overflow) have no DOM marker, so the loop above
+      // never sees them: query the rendered features over the drag's pixel
+      // bounds too. The bbox over-selects for a lasso, so each dot's projected
+      // point is re-tested against the drawn ring with the same ray-cast used
+      // for pins. Only *rendered* dots are returned (layer filter and zoom
+      // respected — selection matches what's on screen), and the Set dedupes
+      // tile-boundary duplicates by uid.
+      if (map.getLayer('tak-tracks-dot')) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const q of pts) {
+          if (q.x < minX) minX = q.x;
+          if (q.x > maxX) maxX = q.x;
+          if (q.y < minY) minY = q.y;
+          if (q.y > maxY) maxY = q.y;
+        }
+        let dots = [];
+        try {
+          dots = map.queryRenderedFeatures(
+            [[minX, minY], [maxX, maxY]], { layers: ['tak-tracks-dot'] });
+        } catch { /* layer mid-style-swap — pins-only selection this once */ }
+        for (const f of dots) {
+          const uid = f?.properties?.uid;
+          if (!uid) continue;
+          if (mode === 'lasso'
+              && !insidePoly(map.project(f.geometry.coordinates), pts)) continue;
+          hit.add(uid);
+        }
+      }
+
+      // Cap the merged set (see MAX_SELECTION). Set iteration is insertion
+      // order, so the few interactive DOM pins win over excess feed dots.
+      if (hit.size > MAX_SELECTION) {
+        const keep = new Set();
+        for (const uid of hit) {
+          keep.add(uid);
+          if (keep.size === MAX_SELECTION) break;
+        }
+        setSelected(keep);
+        setBulkState({ ok: false, label: `Selection capped at ${MAX_SELECTION}` });
+      } else {
+        setSelected(hit);
+      }
       setSelectMode(null); // one-shot: release returns the map to normal
       clearOverlay();
       dragging = false;
@@ -2601,11 +2650,21 @@ export default function TakMap({
   // Live EUD positions are never bulk-deletable (same rule as the pin menu).
   const deletableSelection = () => {
     const out = new Set();
+    const pinUids = new Set();
     for (const entry of markerMapRef.current.values()) {
       const p = entry.pin;
-      if (!p?.uid || !selected.has(p.uid)) continue;
+      if (!p?.uid) continue;
+      pinUids.add(p.uid);
+      if (!selected.has(p.uid)) continue;
       const isEud = p.kind === 'member' || String(p.type ?? '').startsWith('a-f-G-U');
       if (!isEud) out.add(p.uid);
+    }
+    // GPU track dots selected by box/lasso have no DOM marker entry — resolve
+    // their uids against the raw frames (feed tracks are a-.-[AS], never EUD,
+    // but keep the same type guard anyway).
+    for (const f of markers ?? []) {
+      if (!f?.uid || pinUids.has(f.uid) || !selected.has(f.uid)) continue;
+      if (!String(f.type ?? '').startsWith('a-f-G-U')) out.add(f.uid);
     }
     return [...out];
   };
