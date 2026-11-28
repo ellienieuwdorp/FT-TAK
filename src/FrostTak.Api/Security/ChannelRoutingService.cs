@@ -24,6 +24,14 @@ public interface IChannelRouting
     bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername);
 
     Task RefreshAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Raised after every routing-table rebuild (membership edits, device
+    /// mutes). Lets per-session caches (the web hub's visible sets) follow
+    /// Access Control instantly instead of polling. Handlers must be fast and
+    /// non-throwing.
+    /// </summary>
+    event Action? Changed;
 }
 
 public sealed class ChannelRoutingService(
@@ -38,6 +46,8 @@ public sealed class ChannelRoutingService(
     // username (lower) -> resolved sets. Rebuilt wholesale on refresh.
     private volatile IReadOnlyDictionary<string, ChannelSet> _byUser =
         new Dictionary<string, ChannelSet>();
+
+    public event Action? Changed;
 
     public ChannelSet Resolve(string? username)
     {
@@ -142,6 +152,8 @@ public sealed class ChannelRoutingService(
             kv => new ChannelSet(
                 kv.Value.In.Count > 0 || kv.Value.AssignedIn ? kv.Value.In : new HashSet<string> { Anon },
                 kv.Value.Out.Count > 0 || kv.Value.AssignedOut ? kv.Value.Out : new HashSet<string> { Anon }));
+
+        Changed?.Invoke();
     }
 
     private sealed class Entry
