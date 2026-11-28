@@ -218,6 +218,8 @@ builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, F
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeExpiredTokensJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeStaleEudsJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.AcmeRenewalJobRunner>();
+builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeAuditLogJobRunner>();
+builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeServerLogsJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.JobRegistry>();
 builder.Services.AddHostedService<FrostTak.Api.HostedServices.JobSchedulerService>();
 builder.Services.AddHostedService<TakTcpListenerService>();
@@ -241,6 +243,41 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<FrostTak.Api.Event
 
 builder.Services.AddCors(o => o.AddPolicy("dev", p =>
     p.WithOrigins("http://localhost:5173").AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+
+// Credential-stuffing / brute-force throttle on the auth surfaces: a per-client
+// fixed window over the password-verifying endpoints. PBKDF2 (100k) already
+// makes each guess costly; this caps the rate regardless. Keyed on the real
+// client IP (X-Forwarded-For leftmost when present, since nginx fronts us),
+// falling back to the socket address. Non-auth paths get no limiter.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.GlobalLimiter = System.Threading.RateLimiting.PartitionedRateLimiter.Create<HttpContext, string>(ctx =>
+    {
+        var path = ctx.Request.Path.Value ?? "";
+        var isAuthPath =
+            path.Equals("/api/auth/login", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/login", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/oauth/token", StringComparison.OrdinalIgnoreCase);
+        if (!isAuthPath)
+        {
+            return System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("open");
+        }
+
+        var fwd = ctx.Request.Headers["X-Forwarded-For"].ToString();
+        var client = (string.IsNullOrEmpty(fwd) ? null : fwd.Split(',')[0].Trim())
+            ?? ctx.Connection.RemoteIpAddress?.ToString()
+            ?? "unknown";
+        return System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            "auth:" + client,
+            _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 15,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            });
+    });
+});
 
 // Multipart uploads carry real weight here (data packages, plugin bundles,
 // offline-map MBTiles) — the default 128 MB form cap is far too small.
@@ -361,6 +398,7 @@ catch (Exception ex)
 }
 
 app.UseCors("dev");
+app.UseRateLimiter();
 
 // Port firewall for the Kestrel-bound TAK ports (:8443 Marti, :8446 enrollment):
 // a disabled port or a source outside the allowlists is dropped without a
@@ -516,6 +554,32 @@ static async Task SeedDefaultsAsync(IServiceProvider services)
             ParamDays = 30,
             CreatedAt = DateTimeOffset.UtcNow,
         }, CancellationToken.None);
+    }
+
+    // Log-cleanup jobs: ensured individually (like acme-renew) so existing
+    // deployments gain them without a DB reset.
+    foreach (var (id, name, kind, desc, interval, days) in new[]
+    {
+        ("purge-audit-log", "Purge audit & event logs", "purge_audit_log",
+            "Deletes audit-trail and server-event records older than N days", 1440, 30),
+        ("purge-server-logs", "Purge buffered server logs", "purge_server_logs",
+            "Drops admin-Logs ring-buffer lines older than N days (the ring also caps itself by count)", 1440, 7),
+    })
+    {
+        if (await jobs.GetAsync(id, CancellationToken.None) is null)
+        {
+            await jobs.AddAsync(new FrostTak.Domain.Jobs.ScheduledJob
+            {
+                Id = id,
+                Name = name,
+                Kind = kind,
+                Description = desc,
+                Enabled = true,
+                IntervalMinutes = interval,
+                ParamDays = days,
+                CreatedAt = DateTimeOffset.UtcNow,
+            }, CancellationToken.None);
+        }
     }
 
     var roles = services.GetRequiredService<IAdminStore<FrostTak.Domain.Access.Role>>();

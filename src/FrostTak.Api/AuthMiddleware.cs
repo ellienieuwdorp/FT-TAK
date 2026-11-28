@@ -58,6 +58,60 @@ public static class AuthMiddleware
         "/api/meshtastic/",
     ];
 
+    // Native management surfaces that mutate admin-controlled state. Unsafe
+    // methods (POST/PUT/DELETE/PATCH) on these require the administrator role;
+    // GET stays available to any authenticated caller (the map and console read
+    // these). Operator surfaces — markers, missions, casevac, geofences, cot,
+    // chat — are deliberately NOT here: authenticated is the right bar there.
+    // Two admin-writes guard themselves in-handler instead, because they can't
+    // be matched here: /api/setup/ca is a public first-run path, and the OTS
+    // pass-through POST /api/users short-circuits before this gate runs.
+    private static readonly string[] AdminWritePrefixes =
+    [
+        "/api/users",
+        "/api/certs",
+        "/api/settings",
+        "/api/mapsources",
+        "/api/jobs",
+        "/api/roles",
+        "/api/network",
+        "/api/offlinemaps",
+        "/api/datapackages",
+    ];
+
+    private static readonly string[] UnsafeMethods = ["POST", "PUT", "DELETE", "PATCH"];
+
+    /// <summary>True when the caller stashed in ctx.Items holds the administrator role.</summary>
+    public static bool IsAdmin(HttpContext ctx) =>
+        ctx.Items["AuthToken"] is AuthToken t
+        && string.Equals(t.Role, "administrator", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAdminWritePath(HttpContext ctx)
+    {
+        if (!UnsafeMethods.Contains(ctx.Request.Method, StringComparer.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var path = ctx.Request.Path.Value ?? "";
+        return AdminWritePrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Returns true if the request may proceed; writes 403 and returns false when
+    // a non-admin principal attempts an admin-only write.
+    private static async Task<bool> EnforceAdminWriteAsync(HttpContext ctx, AuthToken principal)
+    {
+        if (!IsAdminWritePath(ctx)
+            || string.Equals(principal.Role, "administrator", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsJsonAsync(new { error = "administrator role required" });
+        return false;
+    }
+
     // ATAK's app-management sync fetches product.infz / APKs with its client
     // certificate, not a web bearer token — those sub-paths are public while the
     // management surface (/api/packages exact, /upload, /manage/…) stays gated.
@@ -158,6 +212,7 @@ public static class AuthMiddleware
             {
                 ctx.Items["AuthToken"] = apiKeyPrincipal;
                 ctx.Items["username"] = apiKeyPrincipal.Username;
+                if (!await EnforceAdminWriteAsync(ctx, apiKeyPrincipal)) return;
                 await next();
                 return;
             }
@@ -173,6 +228,7 @@ public static class AuthMiddleware
                     // Make the caller available to endpoints that audit who acted.
                     ctx.Items["AuthToken"] = found;
                     ctx.Items["username"] = found.Username;
+                    if (!await EnforceAdminWriteAsync(ctx, found)) return;
                     await next();
                     return;
                 }

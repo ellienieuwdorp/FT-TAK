@@ -18,8 +18,13 @@ function inline(s) {
   let t = escapeHtml(s);
   t = t.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
   t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) =>
-    `<a href="${href.replace(/"/g, '%22')}" target="_blank" rel="noreferrer">${text}</a>`);
+  t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
+    // Only allow http(s), mailto, and relative links — neutralise javascript:,
+    // data:, vbscript: and the like so a link can never execute script even if
+    // doc content ever becomes user-editable.
+    const safe = /^(https?:|mailto:|\/|#|\.{0,2}\/)/i.test(href.trim()) ? href.replace(/"/g, '%22') : '#';
+    return `<a href="${safe}" target="_blank" rel="noreferrer">${text}</a>`;
+  });
   t = t.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
   t = t.replace(/(^|[^_])_([^_]+)_(?!_)/g, '$1<em>$2</em>');
   return t;

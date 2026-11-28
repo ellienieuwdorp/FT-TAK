@@ -69,7 +69,7 @@ public static class MartiEndpoints
         app.MapPost("/Marti/api/tls/signClient/v2", async (
             HttpRequest request, DevCertificateAuthority ca, FtTakOptions options, IAdminStore<User> users,
             IAdminStore<IssuedCertificate> certs, IAdminStore<OtsQrToken> qrTokens, ISystemClock clock,
-            CancellationToken ct) =>
+            Events.AuditLog audit, CancellationToken ct) =>
         {
             var enroller = await AuthenticateBasic(request, users, qrTokens, ca, clock, ct);
             if (enroller is null)
@@ -89,6 +89,8 @@ public static class MartiEndpoints
                 // login could mint a certificate for any CN (impersonation).
                 if (!string.Equals(signed.CommonName, enroller.Username, StringComparison.OrdinalIgnoreCase))
                 {
+                    audit.Record(enroller.Username, "eud.enroll.denied", request.Query["clientUid"].ToString(),
+                        $"CSR CN '{signed.CommonName}' does not match the authenticated user");
                     return Results.Json(new
                     {
                         success = false,
@@ -107,6 +109,11 @@ public static class MartiEndpoints
                     // enrolling account's by construction.
                     Username = enroller.Username,
                 }, ct);
+
+                var clientUid = request.Query["clientUid"].ToString();
+                audit.Record(enroller.Username, "eud.enroll",
+                    string.IsNullOrWhiteSpace(clientUid) ? signed.CommonName : clientUid,
+                    $"certificate issued, CN={signed.CommonName}, expires {signed.NotAfter:yyyy-MM-dd}");
 
                 var caBody = StripPem(ca.CaPem());
                 var signedBody = StripPem(signed.Pem);
@@ -136,7 +143,10 @@ public static class MartiEndpoints
             }
             catch (Exception ex)
             {
-                return Results.Json(new { success = false, error = ex.Message }, statusCode: 400);
+                // Log the detail server-side; don't echo exception text (which can
+                // carry crypto/internal specifics) back to the enrolling client.
+                app.Logger.LogWarning(ex, "signClient CSR processing failed");
+                return Results.Json(new { success = false, error = "certificate signing failed" }, statusCode: 400);
             }
         });
 

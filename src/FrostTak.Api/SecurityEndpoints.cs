@@ -23,8 +23,16 @@ public static class SecurityEndpoints
         var api = app.MapGroup("/api");
 
         // --- users --- (GET /api/users is the OTS-compat route, OtsUserEndpoints)
-        api.MapPost("/users", async (CreateUserRequest req, IAdminStore<User> store, ISystemClock clock, CancellationToken ct) =>
+        api.MapPost("/users", async (HttpContext ctx, CreateUserRequest req, IAdminStore<User> store, ISystemClock clock, CancellationToken ct) =>
         {
+            // This route shares the OTS pass-through path "/api/users" (so the
+            // portal's GET works), which means the central admin-write gate never
+            // sees it — enforce admin here, or anyone could mint an administrator.
+            if (!AuthMiddleware.IsAdmin(ctx))
+            {
+                return Results.Json(new { error = "administrator role required" }, statusCode: 403);
+            }
+
             if (string.IsNullOrWhiteSpace(req.Username))
             {
                 return Results.BadRequest(new { error = "username is required" });
@@ -299,8 +307,18 @@ public static class SecurityEndpoints
         });
 
         // Configure + (re)generate the certificate authority with branded subject fields.
-        api.MapPost("/setup/ca", (CaSettingsRequest req, DevCertificateAuthority ca) =>
+        api.MapPost("/setup/ca", async (HttpContext ctx, CaSettingsRequest req, DevCertificateAuthority ca, IAdminStore<User> users, CancellationToken ct) =>
         {
+            // Regenerating the CA invalidates every already-issued client
+            // certificate (a full re-enrollment event), so after first-run it is
+            // an administrator-only action — never anonymous. This path stays on
+            // the public allowlist so the setup wizard can reach it before any
+            // user exists; the guard closes it the moment an admin is created.
+            if ((await users.ListAsync(ct)).Any(u => u.Role == "administrator") && !AuthMiddleware.IsAdmin(ctx))
+            {
+                return Results.Json(new { error = "setup already complete" }, statusCode: 403);
+            }
+
             var info = ca.GenerateCa(new CaSettings(
                 CommonName: string.IsNullOrWhiteSpace(req.CommonName) ? "FT-TAK CA" : req.CommonName,
                 Organization: req.Organization,

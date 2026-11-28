@@ -80,7 +80,11 @@ public static class VideoEndpoints
         {
             var full = System.IO.Path.Combine(recordingsDir, path);
             var rooted = System.IO.Path.GetFullPath(full);
-            if (!rooted.StartsWith(System.IO.Path.GetFullPath(recordingsDir), StringComparison.Ordinal) || !File.Exists(rooted))
+            // Anchor the prefix to a trailing separator so a sibling directory
+            // like "recordings-x" can't satisfy the containment check.
+            var baseDir = System.IO.Path.GetFullPath(recordingsDir)
+                .TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+            if (!rooted.StartsWith(baseDir, StringComparison.Ordinal) || !File.Exists(rooted))
             {
                 return Results.NotFound();
             }

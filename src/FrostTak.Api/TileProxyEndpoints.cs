@@ -166,8 +166,70 @@ public static class TileProxyEndpoints
         }
     }
 
+    // SSRF guard: a stored map source is admin-created, but the proxy itself is
+    // public (tiles carry no bearer token), so a source template pointing at an
+    // internal/loopback/link-local host (e.g. cloud metadata 169.254.169.254)
+    // would let anyone exfiltrate internal responses as "tiles". Resolve the
+    // host and refuse any non-public address before fetching.
+    private static async Task<bool> IsPublicUpstreamAsync(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        try
+        {
+            var addrs = System.Net.IPAddress.TryParse(uri.DnsSafeHost, out var literal)
+                ? [literal]
+                : await System.Net.Dns.GetHostAddressesAsync(uri.DnsSafeHost);
+            return addrs.Length > 0 && !addrs.Any(IsPrivateOrLocal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsPrivateOrLocal(System.Net.IPAddress ip)
+    {
+        if (System.Net.IPAddress.IsLoopback(ip))
+        {
+            return true;
+        }
+
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            return IsPrivateOrLocal(ip.MapToIPv4());
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] is 0 or 10 or 127                       // this-host, 10/8, loopback
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)    // 172.16/12
+                || (b[0] == 192 && b[1] == 168)                 // 192.168/16
+                || (b[0] == 169 && b[1] == 254)                 // link-local incl. 169.254.169.254
+                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127);  // CGNAT 100.64/10
+        }
+
+        if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.Equals(System.Net.IPAddress.IPv6Any))
+        {
+            return true;
+        }
+
+        var ipv6 = ip.GetAddressBytes();
+        return (ipv6[0] & 0xFE) == 0xFC; // fc00::/7 unique-local
+    }
+
     private static async Task<byte[]?> FetchAndStoreAsync(string cacheFile, string url, TileCacheOptions opts, ILogger logger)
     {
+        if (!await IsPublicUpstreamAsync(url))
+        {
+            logger.LogWarning("Blocked tile fetch to non-public upstream {Url}", url);
+            return null;
+        }
+
         await UpstreamGate.WaitAsync();
         try
         {
