@@ -356,6 +356,13 @@ export default function MapDrawTools({ map }) {
             layout: {
               'text-field': ['get', 'name'], 'text-size': 12,
               'symbol-placement': 'line', 'text-offset': [0, -0.6],
+              // Must name the self-hosted font: MapLibre's default stack
+              // (Open Sans/Arial Unicode) isn't in /font, the SPA fallback
+              // answers the glyph fetch with index.html, the pbf parse throws
+              // ("Unimplemented type: 4", swallowed by the map error handler)
+              // and the errored tile takes the fill+line layers down with it —
+              // fences never render at all.
+              'text-font': ['Noto Sans Regular'],
             },
             paint: { 'text-color': '#f59e0b', 'text-halo-color': '#0b1016', 'text-halo-width': 1.2 },
           });
