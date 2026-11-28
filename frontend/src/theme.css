@@ -352,6 +352,150 @@ body {
   letter-spacing: 1.2px;
 }
 
+/* ---------- Map search (place / address / coordinates) ---------- */
+.map-search {
+  position: absolute;
+  top: 54px;
+  left: 70px;
+  z-index: 11;
+  width: 320px;
+  max-width: calc(100vw - 90px);
+}
+
+.map-search__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--surface-float);
+  border: 1px solid var(--border-panel);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.map-search__bar:focus-within {
+  border-color: rgba(0, 146, 143, 0.6);
+}
+
+.map-search__icon {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.map-search__input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--ink-primary);
+  font-family: var(--font-body, inherit);
+  font-size: 13px;
+}
+
+.map-search__input::placeholder {
+  color: var(--ink-muted);
+}
+
+.map-search__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.map-search__clear {
+  flex-shrink: 0;
+  background: transparent;
+  border: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.map-search__clear:hover {
+  color: var(--ink-primary);
+}
+
+.map-search__spin {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(0, 146, 143, 0.3);
+  border-top-color: var(--accent, #00928f);
+  border-radius: 50%;
+  animation: conn-pulse 0.7s linear infinite;
+  animation-name: map-search-spin;
+}
+
+@keyframes map-search-spin {
+  to { transform: rotate(360deg); }
+}
+
+.map-search__msg {
+  margin-top: 6px;
+  padding: 6px 10px;
+  background: var(--surface-float);
+  border: 1px solid var(--border-panel);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+}
+
+.map-search__results {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--surface-float);
+  border: 1px solid var(--border-panel);
+  border-radius: 3px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+
+.map-search__results li button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  padding: 8px 9px;
+  cursor: pointer;
+  color: var(--ink-primary);
+}
+
+.map-search__results li button:hover {
+  background: rgba(0, 146, 143, 0.12);
+}
+
+.map-search__r-primary {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.map-search__r-secondary {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-search__r-coord {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+  color: var(--accent, #00928f);
+}
+
 /* ---------- Map markers (DOM elements) ---------- */
 
 /* The marker box is just the dot (so centre-anchoring lands on the point);

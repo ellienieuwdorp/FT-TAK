@@ -1371,6 +1371,18 @@ export function getLogs(params = {}) {
   return getJson(`/logs${query ? `?${query}` : ''}`);
 }
 
+// ---- map search / geocoding -------------------------------------------------
+
+/**
+ * Forward-geocode a place name or address to candidate coordinates via the
+ * server's OSM Nominatim proxy. Returns an array of
+ * { name, lat, lon, type, category } (empty array on no match, null on error).
+ * Coordinate input is parsed client-side and does not call this.
+ */
+export function geocode(q) {
+  return getJson(`/geocode?q=${encodeURIComponent(q)}&limit=6`);
+}
+
 // ---- operator map defaults (server-wide) ------------------------------------
 
 /**

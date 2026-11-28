@@ -6,6 +6,7 @@ import TakMap from '../components/TakMap.jsx';
 import Roster from '../components/Roster.jsx';
 import Comms from '../components/Comms.jsx';
 import Timeline from '../components/Timeline.jsx';
+import MapSearch from '../components/MapSearch.jsx';
 import { alertTypeLabel, coord, isStale } from '../format.js';
 
 const LIVE_STATE = {
@@ -175,6 +176,8 @@ export default function Operator({
           {(mapMembers?.length ?? 0)} MEMBERS · {(mapMarkers?.length ?? 0)} MARKERS
         </span>
       </div>
+
+      <MapSearch mapRef={mapHandle} onGoTo={handleGoTo} />
 
       <Timeline onReplayChange={handleReplayChange} />
 
