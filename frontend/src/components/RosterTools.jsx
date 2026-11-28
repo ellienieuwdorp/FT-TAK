@@ -1,11 +1,12 @@
 // Roster TOOLS tab: compact right-sidebar surface for the operator map tools
 // that otherwise live only on the left rail.
 //   · Focus Area — the ingest-gate plugin's live status (same settings the
-//     ◎ FocusAreaTool reads), with "Draw on map" (arms the rail tool via a
-//     window event) and "Clear".
+//     ◎ FocusAreaTool reads), with a plugin on/off toggle (admin), per-area
+//     go-to, "Draw on map" (arms the rail tool via a window event) and Clear.
 //   · Elevation packages — active/recent DTED jobs (polls the same
-//     /api/elevation/jobs the ⛰ ElevationTool uses), "New package" arms the
-//     rail tool's box draw; admin-gated exactly like the rail button.
+//     /api/elevation/jobs the ⛰ ElevationTool uses) rendered as roster rows
+//     with live progress bars; "New package" arms the rail tool's box draw;
+//     admin-gated exactly like the rail button.
 
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -13,6 +14,7 @@ import {
   getPlugins,
   getPluginSettings,
   savePluginSettings,
+  togglePlugin,
   getElevationJobs,
   cancelElevationJob,
   getMe,
@@ -20,8 +22,34 @@ import {
 import { parseAreas } from './FocusAreaTool.jsx';
 
 const CYAN = '#22d3ee';
+const TEAL = '#35c3b0';
+const RED = '#ef4444';
+const DIM = '#64748b';
 
-export default function RosterTools({ onShowPackages }) {
+/** Small status pill, roster-chip style. */
+function Chip({ color, children }) {
+  return (
+    <span style={{
+      display: 'inline-block', padding: '1px 8px', borderRadius: 999,
+      border: `1px solid ${color}`, color, fontSize: 10, fontWeight: 700,
+      letterSpacing: '.08em', textTransform: 'uppercase', whiteSpace: 'nowrap',
+    }}>
+      {children}
+    </span>
+  );
+}
+
+/** Thin progress bar for running elevation jobs. */
+function Progress({ done, total }) {
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  return (
+    <div style={{ height: 3, borderRadius: 2, background: 'rgba(255,255,255,.08)', overflow: 'hidden' }}>
+      <div style={{ height: '100%', width: `${pct}%`, background: CYAN, transition: 'width .4s' }} />
+    </div>
+  );
+}
+
+export default function RosterTools({ onShowPackages, onGoTo }) {
   const [isAdmin, setIsAdmin] = useState(false);
 
   // --- focus area status (mirrors FocusAreaTool.refresh) -------------------
@@ -88,115 +116,213 @@ export default function RosterTools({ onShowPackages }) {
     }
   };
 
-  const fmtArea = (a) =>
+  const toggleFocusPlugin = async () => {
+    setFocusBusy(true);
+    setFocusMsg(null);
+    const res = await togglePlugin('focus-area');
+    setFocusBusy(false);
+    if (res.ok) refreshFocus();
+    else {
+      setFocusMsg({
+        ok: false,
+        msg: res.status === 403 ? 'Toggle failed — admin role required.' : res.body?.error || 'Toggle failed.',
+      });
+    }
+  };
+
+  const areaCenter = (a) =>
     a.kind === 'circle'
-      ? `circle · ${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${a.radiusKm} km`
-      : `bbox · ${a.south.toFixed(2)},${a.west.toFixed(2)} → ${a.north.toFixed(2)},${a.east.toFixed(2)}`;
+      ? { lat: a.lat, lon: a.lon }
+      : { lat: (a.north + a.south) / 2, lon: (a.east + a.west) / 2 };
 
   const recent = (jobs ?? []).slice(0, 6);
+  const running = recent.filter((j) => j.status === 'running' || j.status === 'queued').length;
+
+  const statusChip = (j) =>
+    j.status === 'done' ? <Chip color={TEAL}>done</Chip>
+      : j.status === 'error' ? <Chip color={RED}>error</Chip>
+        : j.status === 'queued' ? <Chip color={DIM}>queued</Chip>
+          : <Chip color={CYAN}>running</Chip>;
 
   return (
     <>
       <div className="roster__section-head">Focus Area · Ingest Gate</div>
-      <div style={{ padding: '6px 10px', display: 'grid', gap: 8, fontSize: 12 }}>
-        {!focusAvailable ? (
-          <div style={{ opacity: 0.7 }}>The Focus Area plugin is not installed on this server.</div>
-        ) : (
-          <>
-            <div>
-              <span style={{ opacity: 0.7 }}>Status: </span>
-              <b style={{ color: gateLive ? CYAN : undefined }}>
-                {gateLive ? 'LIVE — events outside the area are dropped'
-                  : focusEnabled ? 'enabled · no area set (gate off)' : 'plugin disabled'}
-              </b>
-            </div>
-            {areas.map((a, i) => (
-              // eslint-disable-next-line react/no-array-index-key
-              <div key={i} style={{ opacity: 0.85 }}>{fmtArea(a)}</div>
-            ))}
-            {focusMsg && (
-              <div style={{ color: focusMsg.ok ? '#35c3b0' : '#ef4444' }}>{focusMsg.msg}</div>
-            )}
-            <div className="form-actions" style={{ marginTop: 2 }}>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => {
-                  setFocusMsg(null);
-                  window.dispatchEvent(new CustomEvent('fttak:focus-draw'));
-                }}
-              >
-                {areas.length ? 'Redraw on map' : 'Draw on map'}
-              </button>
-              {areas.length > 0 && (
-                <button type="button" className="btn btn--ghost btn--sm" disabled={focusBusy} onClick={clearFocus}>
-                  Clear
-                </button>
-              )}
-            </div>
-          </>
-        )}
-      </div>
+      {!focusAvailable ? (
+        <div className="roster__empty">The Focus Area plugin is not installed on this server.</div>
+      ) : (
+        <div style={{ padding: '8px 10px 10px', display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {gateLive ? <Chip color={CYAN}>● gate live</Chip>
+              : focusEnabled ? <Chip color={DIM}>○ gate off</Chip>
+                : <Chip color={DIM}>plugin off</Chip>}
+            <span style={{ fontSize: 11, opacity: 0.7, lineHeight: 1.35 }}>
+              {gateLive
+                ? `Feed traffic outside ${areas.length === 1 ? 'the area' : `${areas.length} areas`} is dropped at ingest.`
+                : focusEnabled
+                  ? 'No area set — all traffic flows. Draw an area to arm the gate.'
+                  : 'Plugin disabled — the gate never drops anything.'}
+            </span>
+          </div>
 
-      <div className="roster__section-head">Elevation Packages</div>
-      <div style={{ padding: '6px 10px', display: 'grid', gap: 8, fontSize: 12 }}>
-        {!isAdmin ? (
-          <div style={{ opacity: 0.7 }}>Building DTED elevation packages requires the administrator role.</div>
-        ) : (
-          <>
-            <div style={{ opacity: 0.8 }}>
-              DTED from Copernicus GLO-30 — packages land on{' '}
+          {areas.map((a, i) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <div key={i} className="member obj-row" style={{ padding: '4px 0' }}>
+              <span className="member__avatar obj-chip" style={{ color: gateLive ? CYAN : undefined }}>◎</span>
+              <div className="member__main">
+                <div className="member__name" style={{ fontSize: 12 }}>
+                  {a.kind === 'circle' ? `Circle · ${a.radiusKm} km radius` : 'Rectangle'}
+                </div>
+                <div className="member__meta">
+                  {a.kind === 'circle'
+                    ? <span>{a.lat.toFixed(3)}, {a.lon.toFixed(3)}</span>
+                    : <span>{a.south.toFixed(2)},{a.west.toFixed(2)} → {a.north.toFixed(2)},{a.east.toFixed(2)}</span>}
+                </div>
+              </div>
+              <div className="obj-actions">
+                <button
+                  type="button"
+                  className="obj-btn"
+                  title="Go to on map"
+                  aria-label="Go to focus area on the map"
+                  onClick={() => onGoTo?.(areaCenter(a))}
+                >
+                  ⌖
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {focusMsg && (
+            <div style={{ fontSize: 12, color: focusMsg.ok ? TEAL : RED }}>{focusMsg.msg}</div>
+          )}
+
+          <div className="form-actions" style={{ marginTop: 2, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => {
+                setFocusMsg(null);
+                window.dispatchEvent(new CustomEvent('fttak:focus-draw'));
+              }}
+            >
+              {areas.length ? '◎ Redraw area' : '◎ Draw area'}
+            </button>
+            {areas.length > 0 && (
+              <button type="button" className="btn btn--ghost btn--sm" disabled={focusBusy} onClick={clearFocus}>
+                Clear
+              </button>
+            )}
+            {isAdmin && (
               <button
                 type="button"
                 className="btn btn--ghost btn--sm"
-                style={{ padding: '0 4px' }}
-                onClick={onShowPackages}
+                disabled={focusBusy}
+                title={focusEnabled ? 'Stop the focus-area plugin' : 'Start the focus-area plugin'}
+                onClick={toggleFocusPlugin}
               >
-                Packages
-              </button>{' '}
-              and sync to devices.
-            </div>
-            {jobs == null ? (
-              <div style={{ opacity: 0.7 }}>Loading…</div>
-            ) : recent.length === 0 ? (
-              <div style={{ opacity: 0.7 }}>No elevation jobs yet.</div>
-            ) : (
-              recent.map((j) => (
-                <div key={j.id} style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {j.name} · DTED{j.level}
-                  </span>
-                  <span style={{ opacity: 0.7, whiteSpace: 'nowrap' }}>
-                    {j.status === 'running' || j.status === 'queued'
-                      ? `${j.tilesDone}/${j.tilesTotal}${j.stage ? ` ${j.stage}` : ''}`
-                      : j.status}
-                  </span>
-                  {(j.status === 'running' || j.status === 'queued') && (
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      title="Cancel job"
-                      onClick={() => cancelElevationJob(j.id).then(refreshJobs)}
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
-            <div className="form-actions" style={{ marginTop: 2 }}>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => window.dispatchEvent(new CustomEvent('fttak:elevation-draw'))}
-              >
-                New package (draw on map)
+                {focusEnabled ? 'Disable plugin' : 'Enable plugin'}
               </button>
-              <Link className="btn btn--ghost btn--sm" to="/admin/elevation">Admin → Elevation</Link>
-            </div>
-          </>
-        )}
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="roster__section-head">
+        Elevation Packages{running > 0 ? ` · ${running} running` : ''}
       </div>
+      {!isAdmin ? (
+        <div className="roster__empty">Building DTED elevation packages requires the administrator role.</div>
+      ) : (
+        <div style={{ padding: '8px 10px 10px', display: 'grid', gap: 8 }}>
+          <div style={{ fontSize: 11, opacity: 0.7, lineHeight: 1.4 }}>
+            DTED terrain from Copernicus GLO-30 for a drawn box — finished
+            packages land under{' '}
+            <button
+              type="button"
+              onClick={onShowPackages}
+              style={{ background: 'none', border: 'none', padding: 0, color: TEAL, cursor: 'pointer', font: 'inherit' }}
+            >
+              Packages
+            </button>{' '}
+            and sync to devices.
+          </div>
+
+          {jobs == null ? (
+            <div style={{ fontSize: 12, opacity: 0.7 }}>Loading…</div>
+          ) : recent.length === 0 ? (
+            <div style={{ fontSize: 12, opacity: 0.7 }}>
+              No elevation jobs yet — draw a box to build the first package.
+            </div>
+          ) : (
+            recent.map((j) => (
+              <div key={j.id} style={{ display: 'grid', gap: 4 }}>
+                <div className="member obj-row" style={{ padding: '4px 0' }}>
+                  <span className="member__avatar obj-chip">⛰</span>
+                  <div className="member__main">
+                    <div className="member__name" style={{ fontSize: 12 }} title={j.error || j.name}>
+                      {j.name}
+                    </div>
+                    <div className="member__meta">
+                      <span>DTED{j.level}</span>
+                      {(j.status === 'running' || j.status === 'queued') && j.tilesTotal > 0 && (
+                        <>
+                          <span className="member__sep">•</span>
+                          <span>{j.tilesDone}/{j.tilesTotal} tiles{j.stage ? ` · ${j.stage}` : ''}</span>
+                        </>
+                      )}
+                      {j.status === 'error' && j.error && (
+                        <>
+                          <span className="member__sep">•</span>
+                          <span style={{ color: RED }}>{j.error}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="obj-actions" style={{ alignItems: 'center', gap: 6 }}>
+                    {statusChip(j)}
+                    {j.status === 'done' && (
+                      <button
+                        type="button"
+                        className="obj-btn"
+                        title="View in Packages"
+                        aria-label={`View ${j.name} in Packages`}
+                        onClick={onShowPackages}
+                      >
+                        ⇥
+                      </button>
+                    )}
+                    {(j.status === 'running' || j.status === 'queued') && (
+                      <button
+                        type="button"
+                        className="obj-btn obj-btn--danger"
+                        title="Cancel job"
+                        aria-label={`Cancel elevation job ${j.name}`}
+                        onClick={() => cancelElevationJob(j.id).then(refreshJobs)}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {(j.status === 'running' || j.status === 'queued') && (
+                  <Progress done={j.tilesDone ?? 0} total={j.tilesTotal ?? 0} />
+                )}
+              </div>
+            ))
+          )}
+
+          <div className="form-actions" style={{ marginTop: 2, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => window.dispatchEvent(new CustomEvent('fttak:elevation-draw'))}
+            >
+              ⛰ New package · draw a box
+            </button>
+            <Link className="btn btn--ghost btn--sm" to="/admin/elevation">Admin → Elevation</Link>
+          </div>
+        </div>
+      )}
     </>
   );
 }

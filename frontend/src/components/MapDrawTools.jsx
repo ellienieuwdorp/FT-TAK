@@ -651,24 +651,39 @@ export default function MapDrawTools({ map }) {
     };
   }, [map]);
 
+  // A destroyed Map (React dev double-mount: TakMap removes the first
+  // instance while our effects still hold it) throws from getSource — its
+  // internal style is gone. Treat it as "no source yet"; the live instance's
+  // own effect pass repopulates everything.
+  const sourceOf = (id) => {
+    try {
+      return map ? map.getSource(id) : null;
+    } catch {
+      return null;
+    }
+  };
+
   // Push stored fences into the overlay when they change.
   useEffect(() => {
-    const src = map && map.getSource(FENCE_SRC);
+    const src = sourceOf(FENCE_SRC);
     if (src) src.setData(fencesToGeoJson(fences));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, fences]);
 
   // Label size (Map settings) — rescale the fence name labels live. 100% is
   // the stock 12px; ensure() applies the same factor at layer creation.
   useEffect(() => {
-    if (map?.getLayer(`${FENCE_SRC}-label`)) {
-      map.setLayoutProperty(`${FENCE_SRC}-label`, 'text-size', 12 * labelSizeFactor());
-    }
+    try {
+      if (map?.getLayer(`${FENCE_SRC}-label`)) {
+        map.setLayoutProperty(`${FENCE_SRC}-label`, 'text-size', 12 * labelSizeFactor());
+      }
+    } catch { /* destroyed map (dev remount) */ }
   }, [map, settings.labelSize]);
 
   // Live preview while drawing: geofence/shape circle, or the clicked
   // polygon/line vertices so far.
   useEffect(() => {
-    const src = map && map.getSource(PREVIEW_SRC);
+    const src = sourceOf(PREVIEW_SRC);
     if (!src) return;
     const features = [];
     if (fenceCenter && fenceRadius > 0) {

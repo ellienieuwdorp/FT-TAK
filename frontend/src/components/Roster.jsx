@@ -1814,7 +1814,7 @@ export default function Roster({
             <ChannelFilter channels={channelList} extra={feedChannels} />
           </>
         ) : tab === 'tools' ? (
-          <RosterTools onShowPackages={() => setTab('packages')} />
+          <RosterTools onShowPackages={() => setTab('packages')} onGoTo={onGoTo} />
         ) : tab === 'casevac' ? (
           <>
             <div className="roster__section-head roster__section-head--alert">
