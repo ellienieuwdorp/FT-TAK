@@ -110,10 +110,20 @@ if (options.Enrollment.Enabled || webHttps)
         // leaf as a trust-store validation failure. Each HTTPS listener picks
         // its own cert source: "public" (the LE/uploaded cert when loaded,
         // falling back to the CA) or "selfsigned" (always the FT-TAK CA).
-        void Https(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions lo, bool usePublic) => lo.UseHttps(h =>
+        void Https(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions lo, bool usePublic, bool allowClientCert = false) => lo.UseHttps(h =>
         {
             h.ServerCertificate = (usePublic ? publicCert.Certificate : null) ?? certAuthority.ServerCertificate;
             h.ServerCertificateChain = (usePublic ? publicCert.Chain : null) ?? certAuthority.ServerChain;
+            if (allowClientCert)
+            {
+                // REQUEST (never require) a client certificate: enrolling
+                // clients have none yet and still connect, but an enrolled TAK
+                // client that calls API routes (e.g. the channel selector) on
+                // this port presents its cert, so identity-scoped Marti
+                // endpoints can resolve the caller instead of no-op'ing.
+                h.ClientCertificateMode = Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.AllowCertificate;
+                h.ClientCertificateValidation = (_, _, _) => true; // our CA's certs; revocation enforced in middleware
+            }
         });
 
         var enrollPublic = !string.Equals(options.Enrollment.CertSource, "selfsigned", StringComparison.OrdinalIgnoreCase);
@@ -135,7 +145,7 @@ if (options.Enrollment.Enabled || webHttps)
 
         if (options.Enrollment.Enabled)
         {
-            kestrel.ListenAnyIP(options.Enrollment.EnrollPort, lo => Https(lo, enrollPublic));
+            kestrel.ListenAnyIP(options.Enrollment.EnrollPort, lo => Https(lo, enrollPublic, allowClientCert: true));
             kestrel.ListenAnyIP(options.Enrollment.SecureApiPort, HttpsMtls);
         }
 

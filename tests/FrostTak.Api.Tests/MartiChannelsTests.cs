@@ -120,6 +120,49 @@ public class MartiChannelsTests(OtsParityFixture fx)
     }
 
     [Fact]
+    public async Task Put_activebits_is_the_complete_active_set_and_mutes_the_rest()
+    {
+        await CreateGroupsAsync("MartiBitsAis", "MartiBitsAdsb");
+        await AddUserAsync("marti_bits_user", "MartiBitsPw12");
+        await SubscribeAsync("marti_bits_user", "MartiBitsAis", "OUT");
+        await SubscribeAsync("marti_bits_user", "MartiBitsAdsb", "OUT");
+
+        var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
+        Assert.Contains("MartiBitsAis", routing.Resolve("marti_bits_user").In);
+
+        // The device deselects MartiBitsAis: the vector it sends back is every
+        // OTHER advertised bitpos (ATAK's channel selector semantics — absent
+        // bit = channel off).
+        var rows = await GroupsAllAsync("marti_bits_user", "MartiBitsPw12");
+        var keepBits = rows.Where(r => r.Name != "MartiBitsAis").Select(r => r.Bitpos).Distinct().ToArray();
+
+        var resp = await PutActiveBitsAsync("marti_bits_user", "MartiBitsPw12", keepBits);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var set = routing.Resolve("marti_bits_user").In;
+        Assert.DoesNotContain("MartiBitsAis", set);
+        Assert.Contains("MartiBitsAdsb", set);
+        var after = await GroupsAllAsync("marti_bits_user", "MartiBitsPw12");
+        Assert.Contains(after, r => r.Name == "MartiBitsAis" && r.Direction == "OUT" && !r.Active);
+
+        // Reselecting: the full vector turns everything back on.
+        var allBits = after.Select(r => r.Bitpos).Distinct().ToArray();
+        var reset = await PutActiveBitsAsync("marti_bits_user", "MartiBitsPw12", allBits);
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        Assert.Contains("MartiBitsAis", routing.Resolve("marti_bits_user").In);
+    }
+
+    [Fact]
+    public async Task Put_activebits_requires_a_verified_identity()
+    {
+        await AddUserAsync("marti_bits_badpw", "MartiBitsBadPw1");
+
+        var resp = await PutActiveBitsAsync("marti_bits_badpw", "wrong-password", new[] { 2 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+    }
+
+    [Fact]
     public async Task Put_active_rejects_channels_the_caller_is_not_a_member_of()
     {
         await CreateGroupsAsync("MartiForbiddenChan");
@@ -171,6 +214,14 @@ public class MartiChannelsTests(OtsParityFixture fx)
         using var req = new HttpRequestMessage(HttpMethod.Put, "/Marti/api/groups/active");
         req.Headers.Authorization = BasicHeader(username, password);
         req.Content = OtsHttp.JsonBody(body);
+        return await fx.Client.SendAsync(req);
+    }
+
+    private async Task<HttpResponseMessage> PutActiveBitsAsync(string username, string password, int[] bits)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Put, "/Marti/api/groups/activebits?clientUid=TEST-EUD-BITS");
+        req.Headers.Authorization = BasicHeader(username, password);
+        req.Content = OtsHttp.JsonBody(bits);
         return await fx.Client.SendAsync(req);
     }
 
