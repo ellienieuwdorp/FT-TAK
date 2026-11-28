@@ -1351,3 +1351,24 @@ export function getMapDefaults() {
 export function saveMapDefaults(body) {
   return sendJson('PUT', '/map-defaults', body);
 }
+
+// ---- elevation packages (DTED from Copernicus GLO-30, Admin → Elevation) ----
+
+/** { maxTiles, jobs: [{ id, name, level, status, stage, tilesDone, … }] }. */
+export function getElevationJobs() {
+  return getJson('/elevation/jobs');
+}
+
+/** Body: { name, level (0|1|2), south, west, north, east, groups: [] }.
+ *  Queues download → GDAL DTED conversion → data-package build. */
+export function createElevationPackage(body) {
+  return sendJson('POST', '/elevation/package', body);
+}
+
+export function cancelElevationJob(id) {
+  return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/cancel`);
+}
+
+export function deleteElevationJob(id) {
+  return sendJson('DELETE', `/elevation/jobs/${encodeURIComponent(id)}`);
+}

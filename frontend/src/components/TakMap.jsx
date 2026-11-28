@@ -30,6 +30,7 @@ import MapSettings from './MapSettings.jsx';
 import MapLegend from './MapLegend.jsx';
 import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
+import ElevationTool from './ElevationTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -2503,6 +2504,7 @@ export default function TakMap({
         <div className="map-rail__sep" />
         <MapDrawTools map={mapReady ? mapRef.current : null} />
         <FocusAreaTool map={mapReady ? mapRef.current : null} />
+        <ElevationTool map={mapReady ? mapRef.current : null} />
         <div className="map-rail__sep" />
         <button
           type="button"

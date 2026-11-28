@@ -26,6 +26,7 @@ import AccessControl from './pages/admin/AccessControl.jsx';
 import ApiKeys from './pages/admin/ApiKeys.jsx';
 import Network from './pages/admin/Network.jsx';
 import OfflineMaps from './pages/admin/OfflineMaps.jsx';
+import Elevation from './pages/admin/Elevation.jsx';
 import SecurityMap from './pages/admin/SecurityMap.jsx';
 import Alerts from './pages/admin/Alerts.jsx';
 import Geofences from './pages/admin/Geofences.jsx';
@@ -676,6 +677,7 @@ export default function App() {
               <Route path="apikeys" element={<ApiKeys />} />
               <Route path="network" element={<Network />} />
               <Route path="offlinemaps" element={<OfflineMaps />} />
+              <Route path="elevation" element={<Elevation />} />
               <Route path="security-map" element={<SecurityMap />} />
               <Route path="geofences" element={<Geofences />} />
               <Route path="alerts" element={<Alerts />} />

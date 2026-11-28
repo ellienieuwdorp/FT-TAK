@@ -53,6 +53,7 @@ const NAV = [
   { to: '/admin/import', icon: '⬇', label: 'Import' },
   { to: '/admin/mapsources', icon: '▦', label: 'Map Sources' },
   { to: '/admin/offlinemaps', icon: '▧', label: 'Offline Maps' },
+  { to: '/admin/elevation', icon: '⛰', label: 'Elevation' },
   { to: '/admin/packages', icon: '⇣', label: 'Packages' },
   { to: '/admin/profiles', icon: '☰', label: 'Device Profiles' },
   { to: '/admin/users', icon: '☖', label: 'Users' },
