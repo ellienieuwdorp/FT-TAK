@@ -122,10 +122,19 @@ export function validPoint(lat, lon) {
   );
 }
 
-/** Is this frame a map shape (drawing/route/circle) rather than a point? */
+/** Is this frame a map shape (drawing/route/circle/ellipse) rather than a point? */
 export function isShapeFrame(f) {
   const type = f?.type ?? '';
   if (type.startsWith('u-d-c-c') && Number(f.circleRadius) > 0 && validPoint(f.lat, f.lon)) {
+    return true;
+  }
+  // Ellipses (u-d-c-e): centre + major/minor axis lengths (+ heading angle).
+  if (
+    type.startsWith('u-d-c-e') &&
+    Number(f.ellipseMajor) > 0 &&
+    Number(f.ellipseMinor) > 0 &&
+    validPoint(f.lat, f.lon)
+  ) {
     return true;
   }
   return (

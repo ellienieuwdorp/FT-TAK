@@ -341,6 +341,38 @@ function circleRing(lat, lon, radiusM, segments = 64) {
   return ring;
 }
 
+/**
+ * Geodesic-approx ellipse ring (u-d-c-e): semi-axes in meters, heading in
+ * degrees clockwise from true north (ATAK's ellipse angle convention). Each
+ * parametric point becomes a bearing+distance destination from the centre,
+ * so it degrades exactly like circleRing does at high latitudes.
+ */
+function ellipseRing(lat, lon, semiMajorM, semiMinorM, headingDeg, segments = 64) {
+  const R = 6371000;
+  const lat1 = (lat * Math.PI) / 180;
+  const lon1 = (lon * Math.PI) / 180;
+  const head = ((headingDeg || 0) * Math.PI) / 180;
+  const ring = [];
+  for (let i = 0; i <= segments; i += 1) {
+    const t = (i / segments) * 2 * Math.PI;
+    const x = semiMajorM * Math.cos(t); // along the major axis
+    const y = semiMinorM * Math.sin(t); // along the minor axis
+    const d = Math.hypot(x, y) / R;
+    const brg = head + Math.atan2(y, x);
+    const lat2 = Math.asin(
+      Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(brg)
+    );
+    const lon2 =
+      lon1 +
+      Math.atan2(
+        Math.sin(brg) * Math.sin(d) * Math.cos(lat1),
+        Math.cos(d) - Math.sin(lat1) * Math.sin(lat2)
+      );
+    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return ring;
+}
+
 // Per-shape fill-opacity overrides (context-menu slider), persisted as one
 // JSON object keyed by CoT uid: { "<uid>": 10..100 }.
 const SHAPE_OPACITY_KEY = 'fttak.shapes.opacity';
@@ -375,7 +407,28 @@ function toShapeData(shapeFrames, fillPctFor) {
 
     let geometry = null;
     let center = null;
-    if (type.startsWith('u-d-c-c') && Number(f.circleRadius) > 0 && validPoint(f.lat, f.lon)) {
+    if (
+      type.startsWith('u-d-c-e') &&
+      Number(f.ellipseMajor) > 0 &&
+      Number(f.ellipseMinor) > 0 &&
+      validPoint(f.lat, f.lon)
+    ) {
+      // ATAK quirk: u-d-c-e major/minor are FULL axis lengths (u-d-c-c's major
+      // is the radius) — halve to semi-axes; angle = heading from true north.
+      geometry = {
+        type: 'Polygon',
+        coordinates: [
+          ellipseRing(
+            Number(f.lat),
+            Number(f.lon),
+            Number(f.ellipseMajor) / 2,
+            Number(f.ellipseMinor) / 2,
+            Number(f.ellipseAngle) || 0
+          ),
+        ],
+      };
+      center = [Number(f.lon), Number(f.lat)];
+    } else if (type.startsWith('u-d-c-c') && Number(f.circleRadius) > 0 && validPoint(f.lat, f.lon)) {
       geometry = {
         type: 'Polygon',
         coordinates: [circleRing(Number(f.lat), Number(f.lon), Number(f.circleRadius))],
