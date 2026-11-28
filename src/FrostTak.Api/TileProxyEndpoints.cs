@@ -1,0 +1,271 @@
+using System.Collections.Concurrent;
+using FrostTak.Application.Options;
+
+namespace FrostTak.Api;
+
+/// <summary>
+/// Caching tile proxy: <c>GET /api/tiles/{source}/{z}/{x}/{y}</c>. The web map
+/// pulls its basemaps and overlays through here instead of hitting the tile
+/// providers from every browser — one upstream fetch per tile serves the whole
+/// deployment from disk after that. This is also what the free providers'
+/// usage policies ask of heavy users (OSM: cache + identifying User-Agent).
+/// <c>source</c> is a built-in alias (<c>osm</c>/<c>esri</c>) or a stored map
+/// source id, so the proxy can never be pointed at arbitrary hosts.
+/// </summary>
+public static class TileProxyEndpoints
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    // Singleflight: concurrent requests for the same missing tile share one
+    // upstream fetch instead of stampeding the provider.
+    private static readonly ConcurrentDictionary<string, Lazy<Task<byte[]?>>> Inflight = new();
+
+    // A map view can demand dozens of tiles at once; trickle cache misses
+    // upstream a few at a time (OSM's policy asks for low parallelism).
+    private static readonly SemaphoreSlim UpstreamGate = new(4, 4);
+
+    private static long _bytesSincePrune = long.MaxValue / 2; // force a prune on first write
+    private static int _pruning;
+
+    // The web client's built-in basemaps (mirrors SOURCES in TakMap.jsx).
+    private static readonly Dictionary<string, (string Template, string ContentType)> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["osm"] = ("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "image/png"),
+        ["esri"] = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "image/jpeg"),
+    };
+
+    public static void MapTileProxyEndpoints(this WebApplication app, FtTakOptions options)
+    {
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("TileProxy");
+
+        app.MapGet("/api/tiles/{source}/{z:int}/{x:int}/{y:int}", async (
+            string source, int z, int x, int y, HttpContext ctx, CancellationToken ct) =>
+        {
+            var opts = options.TileCache;
+            if (!opts.Enabled)
+            {
+                return Results.NotFound(new { error = "tile cache is disabled" });
+            }
+
+            // The source becomes a cache directory name — slug only, no paths.
+            if (!System.Text.RegularExpressions.Regex.IsMatch(source, "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))
+            {
+                return Results.BadRequest(new { error = "invalid source" });
+            }
+
+            if (!TryResolve(source, options, out var template, out var contentType, out var maxZoom))
+            {
+                return Results.NotFound(new { error = "unknown tile source" });
+            }
+
+            var max = 1 << Math.Clamp(z, 0, 30);
+            if (z < 0 || z > maxZoom || x < 0 || x >= max || y < 0 || y >= max)
+            {
+                return Results.NotFound(new { error = "tile out of range" });
+            }
+
+            var ext = contentType == "image/jpeg" ? "jpg" : "png";
+            var cacheFile = Path.Combine(options.DataDir, "tiles", source.ToLowerInvariant(), z.ToString(), $"{x}_{y}.{ext}");
+
+            if (TryServeFresh(cacheFile, opts, out var cached))
+            {
+                return Tile(ctx, cached!, contentType);
+            }
+
+            var url = template
+                .Replace("{z}", z.ToString()).Replace("{x}", x.ToString()).Replace("{y}", y.ToString());
+
+            var bytes = await FetchSingleflightAsync(cacheFile, url, opts, logger, ct);
+            if (bytes is not null)
+            {
+                return Tile(ctx, bytes, contentType);
+            }
+
+            // Upstream failed — a stale copy beats a hole in the map.
+            if (File.Exists(cacheFile))
+            {
+                return Tile(ctx, await File.ReadAllBytesAsync(cacheFile, ct), contentType);
+            }
+
+            return Results.StatusCode(StatusCodes.Status502BadGateway);
+        });
+    }
+
+    /// <summary>The offline-map downloader resolves its sources the same way the proxy does.</summary>
+    internal static bool TryResolveSource(string source, FtTakOptions options, out string template, out string contentType, out int maxZoom)
+        => TryResolve(source, options, out template, out contentType, out maxZoom);
+
+    /// <summary>Every downloadable source: the built-in aliases plus stored XYZ map sources.</summary>
+    internal static IEnumerable<(string Id, string Label, int MaxZoom)> ListSources(FtTakOptions options)
+    {
+        yield return ("osm", "OpenStreetMap", 19);
+        yield return ("esri", "Esri World Imagery", 19);
+        foreach (var stored in MapSourceEndpoints.Repository(options).List())
+        {
+            if (TryResolve(stored.Id, options, out _, out _, out var maxZoom))
+            {
+                yield return (stored.Id, stored.Name, maxZoom);
+            }
+        }
+    }
+
+    private static bool TryResolve(string source, FtTakOptions options, out string template, out string contentType, out int maxZoom)
+    {
+        if (Aliases.TryGetValue(source, out var alias))
+        {
+            (template, contentType) = alias;
+            maxZoom = 19;
+            return true;
+        }
+
+        var stored = MapSourceEndpoints.Repository(options).List()
+            .FirstOrDefault(m => string.Equals(m.Id, source, StringComparison.OrdinalIgnoreCase));
+        // Only XYZ templates are proxyable; WMS-style URLs pass through untouched
+        // client-side.
+        template = stored?.Url.Replace("{$z}", "{z}").Replace("{$x}", "{x}").Replace("{$y}", "{y}") ?? "";
+        contentType = stored?.TileType == "jpg" ? "image/jpeg" : "image/png";
+        maxZoom = stored?.MaxZoom ?? 19;
+        return stored is not null
+            && template.Contains("{z}") && template.Contains("{x}") && template.Contains("{y}")
+            && Uri.TryCreate(template.Replace("{z}", "0").Replace("{x}", "0").Replace("{y}", "0"), UriKind.Absolute, out var uri)
+            && uri.Scheme is "http" or "https";
+    }
+
+    private static bool TryServeFresh(string cacheFile, TileCacheOptions opts, out byte[]? bytes)
+    {
+        bytes = null;
+        try
+        {
+            var info = new FileInfo(cacheFile);
+            if (!info.Exists || info.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-Math.Max(1, opts.TtlDays)))
+            {
+                return false;
+            }
+
+            bytes = File.ReadAllBytes(cacheFile);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false; // racing writer — treat as a miss
+        }
+    }
+
+    private static async Task<byte[]?> FetchSingleflightAsync(
+        string cacheFile, string url, TileCacheOptions opts, ILogger logger, CancellationToken ct)
+    {
+        var flight = Inflight.GetOrAdd(cacheFile, _ => new Lazy<Task<byte[]?>>(
+            () => FetchAndStoreAsync(cacheFile, url, opts, logger)));
+        try
+        {
+            return await flight.Value.WaitAsync(ct);
+        }
+        finally
+        {
+            Inflight.TryRemove(cacheFile, out _);
+        }
+    }
+
+    private static async Task<byte[]?> FetchAndStoreAsync(string cacheFile, string url, TileCacheOptions opts, ILogger logger)
+    {
+        await UpstreamGate.WaitAsync();
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", opts.UserAgent);
+            using var response = await Http.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+            {
+                logger.LogWarning("Upstream tile fetch {Url} returned {Status}", url, (int)response.StatusCode);
+                return null;
+            }
+
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(cacheFile)!);
+                // Write-then-rename so a concurrent reader never sees a torn tile.
+                var tmp = cacheFile + ".tmp" + Guid.NewGuid().ToString("N")[..8];
+                await File.WriteAllBytesAsync(tmp, bytes);
+                File.Move(tmp, cacheFile, overwrite: true);
+                MaybePrune(Path.Combine(Path.GetDirectoryName(cacheFile)!, "..", ".."), bytes.Length, opts, logger);
+            }
+            catch (IOException ex)
+            {
+                logger.LogWarning(ex, "Could not cache tile {File}", cacheFile);
+            }
+
+            return bytes;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            logger.LogWarning("Upstream tile fetch {Url} failed: {Message}", url, ex.Message);
+            return null;
+        }
+        finally
+        {
+            UpstreamGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Keep the cache under its disk cap: once enough new bytes have landed,
+    /// sweep oldest-written tiles down to 90% of the cap in the background.
+    /// </summary>
+    private static void MaybePrune(string sourceDirParent, int newBytes, TileCacheOptions opts, ILogger logger)
+    {
+        if (Interlocked.Add(ref _bytesSincePrune, newBytes) < 64L * 1024 * 1024
+            || Interlocked.Exchange(ref _pruning, 1) == 1)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _bytesSincePrune, 0);
+        var tilesRoot = Path.GetFullPath(sourceDirParent);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var capBytes = (long)Math.Max(64, opts.MaxCacheMb) * 1024 * 1024;
+                var files = new DirectoryInfo(tilesRoot)
+                    .EnumerateFiles("*", SearchOption.AllDirectories)
+                    .Select(f => (f.FullName, f.Length, f.LastWriteTimeUtc))
+                    .ToList();
+                var total = files.Sum(f => f.Length);
+                if (total <= capBytes)
+                {
+                    return;
+                }
+
+                foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+                {
+                    if (total <= capBytes * 9 / 10)
+                    {
+                        break;
+                    }
+
+                    try { File.Delete(file.FullName); total -= file.Length; }
+                    catch (IOException) { /* in use — skip */ }
+                }
+
+                logger.LogInformation("Tile cache pruned to {Mb} MB", total / 1024 / 1024);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Tile cache prune failed");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _pruning, 0);
+            }
+        });
+    }
+
+    private static IResult Tile(HttpContext ctx, byte[] bytes, string contentType)
+    {
+        // Let browsers keep their own copy for a day — repeat pans/zooms then
+        // cost the server nothing either.
+        ctx.Response.Headers.CacheControl = "public, max-age=86400";
+        return Results.File(bytes, contentType);
+    }
+}

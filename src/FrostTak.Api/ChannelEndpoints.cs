@@ -1,0 +1,279 @@
+using FrostTak.Api.Security;
+using FrostTak.Application.Abstractions;
+using FrostTak.Application.Admin;
+using FrostTak.Domain.Access;
+
+namespace FrostTak.Api;
+
+/// <summary>
+/// Channel (group) management + per-user IN/OUT subscriptions — the admin side
+/// of the TAK channels model. Channels reuse the existing <see cref="Group"/>
+/// store; subscriptions are <see cref="UserChannel"/> rows. Changing a
+/// subscription refreshes the in-memory routing so fan-out reflects it live.
+/// </summary>
+public static class ChannelEndpoints
+{
+    public static void MapChannelEndpoints(this WebApplication app)
+    {
+        var api = app.MapGroup("/api");
+
+        // Channels = non-anon groups the operator can route on. Scoped to the
+        // caller's RBAC: a non-admin sees only channels their subscriptions
+        // (IN ∪ OUT) actually cover — the same set the CoT fan-out will deliver
+        // to them — so the filter UI can't list channels they get no data on.
+        // Admins see every channel (they manage them in Access Control).
+        api.MapGet("/channels", async (
+            HttpContext ctx, IAdminStore<Group> groups, IChannelRouting routing, CancellationToken ct) =>
+        {
+            var all = (await groups.ListAsync(ct))
+                .Select(g => new { id = g.Id, name = g.Name, description = g.Description, type = g.Type });
+
+            // Native /api routes stash the validated token under "AuthToken".
+            var token = ctx.Items["AuthToken"] as Domain.Identity.AuthToken;
+            if (token?.Role == "administrator")
+            {
+                return Results.Ok(all);
+            }
+
+            var set = routing.Resolve(token?.Username);
+            var mine = set.In.Concat(set.Out).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Results.Ok(all.Where(c => mine.Contains(c.name)));
+        });
+
+        api.MapPost("/channels", async (ChannelRequest req, IAdminStore<Group> groups, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Name))
+            {
+                return Results.BadRequest(new { error = "name is required" });
+            }
+
+            var name = req.Name.Trim();
+            if ((await groups.ListAsync(ct)).Any(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Results.Conflict(new { error = "channel already exists" });
+            }
+
+            var group = new Group { Id = name, Name = name, Description = req.Description, Type = "channel" };
+            await groups.AddAsync(group, ct);
+            return Results.Ok(group);
+        });
+
+        api.MapDelete("/channels/{name}", async (
+            string name, IAdminStore<Group> groups, IAdminStore<UserChannel> subs,
+            IChannelRouting routing, CancellationToken ct) =>
+        {
+            if (string.Equals(name, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { error = "the default channel cannot be deleted" });
+            }
+
+            await groups.DeleteAsync(name, ct);
+            foreach (var s in (await subs.ListAsync(ct)).Where(s => string.Equals(s.Channel, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                await subs.DeleteAsync(s.Id, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { deleted = name });
+        });
+
+        // A user's channel subscriptions (what they receive-from / send-to).
+        api.MapGet("/users/{username}/channels", async (
+            string username, IAdminStore<UserChannel> subs, CancellationToken ct) =>
+            Results.Ok((await subs.ListAsync(ct))
+                .Where(s => string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase))
+                .Select(s => new { channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut })));
+
+        // Assign / update a subscription. canIn/canOut both false removes it.
+        api.MapPut("/users/{username}/channels/{channel}", async (
+            string username, string channel, ChannelSubRequest req,
+            IAdminStore<UserChannel> subs, IChannelRouting routing, CancellationToken ct) =>
+        {
+            var all = await subs.ListAsync(ct);
+            var existing = all.FirstOrDefault(s =>
+                string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(s.Channel, channel, StringComparison.OrdinalIgnoreCase));
+
+            var canIn = req.CanIn ?? true;
+            var canOut = req.CanOut ?? true;
+
+            if (!canIn && !canOut)
+            {
+                if (existing is not null)
+                {
+                    await subs.DeleteAsync(existing.Id, ct);
+                }
+            }
+            else if (existing is null)
+            {
+                await subs.AddAsync(new UserChannel
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Username = username,
+                    Channel = channel,
+                    CanIn = canIn,
+                    CanOut = canOut,
+                }, ct);
+            }
+            else
+            {
+                existing.CanIn = canIn;
+                existing.CanOut = canOut;
+                await subs.UpdateAsync(existing, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { username, channel, canIn, canOut });
+        });
+
+        api.MapDelete("/users/{username}/channels/{channel}", async (
+            string username, string channel, IAdminStore<UserChannel> subs, IChannelRouting routing, CancellationToken ct) =>
+        {
+            foreach (var s in (await subs.ListAsync(ct)).Where(s =>
+                         string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(s.Channel, channel, StringComparison.OrdinalIgnoreCase)))
+            {
+                await subs.DeleteAsync(s.Id, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { removed = channel });
+        });
+
+        // Full matrix for the admin UI: every channel subscription, grouped.
+        api.MapGet("/channels/subscriptions", async (IAdminStore<UserChannel> subs, CancellationToken ct) =>
+            Results.Ok((await subs.ListAsync(ct))
+                .Select(s => new { username = s.Username, channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut })));
+
+        MapGroupEndpoints(api);
+    }
+
+    // Groups (teams): named sets of users that subscribe to channels; members
+    // inherit the group's channel subscriptions.
+    private static void MapGroupEndpoints(RouteGroupBuilder api)
+    {
+        api.MapGet("/teams", async (
+            IAdminStore<UserGroup> groups, IAdminStore<GroupMember> members,
+            IAdminStore<GroupChannel> channels, CancellationToken ct) =>
+        {
+            var mem = (await members.ListAsync(ct)).ToLookup(m => m.GroupName, m => m.Username, StringComparer.OrdinalIgnoreCase);
+            var chan = (await channels.ListAsync(ct)).ToLookup(c => c.GroupName, StringComparer.OrdinalIgnoreCase);
+            return Results.Ok((await groups.ListAsync(ct)).Select(g => new
+            {
+                id = g.Id,
+                name = g.Name,
+                description = g.Description,
+                members = mem[g.Name].ToList(),
+                channels = chan[g.Name].Select(c => new { channel = c.Channel, canIn = c.CanIn, canOut = c.CanOut }).ToList(),
+            }));
+        });
+
+        api.MapPost("/teams", async (ChannelRequest req, IAdminStore<UserGroup> groups, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Name))
+            {
+                return Results.BadRequest(new { error = "name is required" });
+            }
+
+            var name = req.Name.Trim();
+            if ((await groups.ListAsync(ct)).Any(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Results.Conflict(new { error = "group already exists" });
+            }
+
+            var group = new UserGroup { Id = name, Name = name, Description = req.Description };
+            await groups.AddAsync(group, ct);
+            return Results.Ok(group);
+        });
+
+        api.MapDelete("/teams/{name}", async (
+            string name, IAdminStore<UserGroup> groups, IAdminStore<GroupMember> members,
+            IAdminStore<GroupChannel> channels, IChannelRouting routing, CancellationToken ct) =>
+        {
+            await groups.DeleteAsync(name, ct);
+            foreach (var m in (await members.ListAsync(ct)).Where(m => string.Equals(m.GroupName, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                await members.DeleteAsync(m.Id, ct);
+            }
+
+            foreach (var c in (await channels.ListAsync(ct)).Where(c => string.Equals(c.GroupName, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                await channels.DeleteAsync(c.Id, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { deleted = name });
+        });
+
+        // Members.
+        api.MapPut("/teams/{name}/members/{username}", async (
+            string name, string username, IAdminStore<GroupMember> members, IChannelRouting routing, CancellationToken ct) =>
+        {
+            var exists = (await members.ListAsync(ct)).Any(m =>
+                string.Equals(m.GroupName, name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase));
+            if (!exists)
+            {
+                await members.AddAsync(new GroupMember { Id = Guid.NewGuid().ToString("N"), GroupName = name, Username = username }, ct);
+                await routing.RefreshAsync(ct);
+            }
+
+            return Results.Ok(new { group = name, username });
+        });
+
+        api.MapDelete("/teams/{name}/members/{username}", async (
+            string name, string username, IAdminStore<GroupMember> members, IChannelRouting routing, CancellationToken ct) =>
+        {
+            foreach (var m in (await members.ListAsync(ct)).Where(m =>
+                         string.Equals(m.GroupName, name, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase)))
+            {
+                await members.DeleteAsync(m.Id, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { removed = username });
+        });
+
+        // A group's channel subscription (inherited by members).
+        api.MapPut("/teams/{name}/channels/{channel}", async (
+            string name, string channel, ChannelSubRequest req,
+            IAdminStore<GroupChannel> channels, IChannelRouting routing, CancellationToken ct) =>
+        {
+            var all = await channels.ListAsync(ct);
+            var existing = all.FirstOrDefault(c =>
+                string.Equals(c.GroupName, name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(c.Channel, channel, StringComparison.OrdinalIgnoreCase));
+            var canIn = req.CanIn ?? true;
+            var canOut = req.CanOut ?? true;
+
+            if (!canIn && !canOut)
+            {
+                if (existing is not null)
+                {
+                    await channels.DeleteAsync(existing.Id, ct);
+                }
+            }
+            else if (existing is null)
+            {
+                await channels.AddAsync(new GroupChannel
+                {
+                    Id = Guid.NewGuid().ToString("N"), GroupName = name, Channel = channel, CanIn = canIn, CanOut = canOut,
+                }, ct);
+            }
+            else
+            {
+                existing.CanIn = canIn;
+                existing.CanOut = canOut;
+                await channels.UpdateAsync(existing, ct);
+            }
+
+            await routing.RefreshAsync(ct);
+            return Results.Ok(new { group = name, channel, canIn, canOut });
+        });
+    }
+}
+
+internal sealed record ChannelRequest(string? Name, string? Description);
+
+internal sealed record ChannelSubRequest(bool? CanIn, bool? CanOut);

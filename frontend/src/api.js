@@ -1,0 +1,1323 @@
+// REST data layer for the FrostTak.Api backend. All endpoints live under
+// /api (proxied by Vite in dev, nginx in docker) and speak camelCase JSON.
+//
+// Two primitives mirror the FT-ESS frontend exactly:
+//   getJson  — returns null on any failure (an offline/partial backend is an
+//              expected state; callers render empty states / keep last data).
+//   sendJson — resolves to { ok, status, body } so mutation callers can surface
+//              the { error } a 400 validation failure returns.
+
+const BASE = '/api';
+const TOKEN_KEY = 'fttak.token';
+
+/** The stored bearer token (set at login), or null. */
+export function getToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+function authHeader() {
+  const token = getToken();
+  // Send both schemes: FT-TAK-native routes read the Bearer header, while the
+  // OTS-compatible routes (Flask-Security semantics) read Authentication-Token
+  // (or an auth_token query param, which we don't use).
+  return token ? { authorization: `Bearer ${token}`, 'authentication-token': token } : {};
+}
+
+/** Fetch JSON from the API; returns null on any failure. */
+async function getJson(path) {
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      headers: { accept: 'application/json', ...authHeader() },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+/** Send JSON; resolves to { ok, status, body } — mutations need the 400 body. */
+async function sendJson(method, path, body) {
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', accept: 'application/json', ...authHeader() },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let parsed = null;
+    try {
+      parsed = await res.json();
+    } catch {
+      /* empty body is fine */
+    }
+    return { ok: res.ok, status: res.status, body: parsed };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+// ---- system ---------------------------------------------------------------
+
+/** Server health: { status, tcpPort, provider }. */
+export function getHealth() {
+  return getJson('/health');
+}
+
+/**
+ * Authenticated principal. The backend speaks the OTS /api/me contract: 200 →
+ * the bare OTS user object (no envelope), 401 → getJson yields null. A small
+ * adapter keeps the rest of the app on a stable shape:
+ *   { authenticated, username, role, raw } — role is 'administrator' when any
+ * role carries that name, else the first role name (or null).
+ */
+export async function getMe() {
+  const body = await getJson('/me');
+  if (!body?.username) return { authenticated: false };
+  const names = (body.roles ?? [])
+    .map((r) => (typeof r === 'string' ? r : r?.name))
+    .filter(Boolean);
+  return {
+    authenticated: true,
+    username: body.username,
+    role: names.includes('administrator') ? 'administrator' : names[0] ?? null,
+    raw: body,
+  };
+}
+
+/** Log in; on success stores the bearer token. Returns { ok, status, body }. */
+export async function login(username, password) {
+  const res = await sendJson('POST', '/auth/login', { username, password });
+  if (res.ok && res.body?.token) setToken(res.body.token);
+  return res;
+}
+
+/** Log out: revoke the token server-side and clear it locally. */
+export async function logout() {
+  await sendJson('POST', '/auth/logout');
+  setToken(null);
+}
+
+/** Dashboard counters: { eudsOnline, cotStored, missions, federations, dataPackages, groups, plugins }. */
+export function getStats() {
+  return getJson('/stats');
+}
+
+/** Live process/runtime telemetry: { uptimeSeconds, startedAt, cpuPercent, processorCount, memory, threads, gc, runtime, os }. */
+export function getSystemStats() {
+  return getJson('/stats/system');
+}
+
+/** Fleet breakdown: { byPlatform:[{platform,count}], byVersion:[{platform,version,count}], devices:[…] }. */
+export function getDeviceStats() {
+  return getJson('/stats/devices');
+}
+
+// ---- live map: presence + CoT --------------------------------------------
+
+/**
+ * End User Devices with last-known presence. Default: seen in the last 5
+ * minutes (online). With includeStale, everything seen in the last 24h —
+ * the 5min-24h band renders as "standby" (device connected, ATAK backgrounded).
+ */
+export function getEuds(includeStale = false) {
+  return getJson(includeStale ? '/euds?includeStale=true' : '/euds');
+}
+
+/**
+ * EUDs via the OTS-compatible contract (paginated; unwrapped to the results
+ * array of snake_case rows): { uid, callsign, device, os, platform, version,
+ * phone_number, last_event_time (HTTP-date), last_status ("Connected" |
+ * "Disconnected"), username (owner, null when unowned), user_id, last_point,
+ * team, team_color, team_role, data_packages, config_hash }. This is the
+ * ownership-aware roster; per_page=200 sidesteps the OTS default-10 page cap.
+ */
+export async function getOtsEuds() {
+  const body = await getJson('/eud?per_page=200');
+  if (!body) return null;
+  return Array.isArray(body) ? body : body.results ?? [];
+}
+
+/** The most recent CoT events (compact CotFrame projection), newest first. */
+export function getRecentCot(limit = 200) {
+  return getJson(`/cot/recent?limit=${limit}`);
+}
+
+/** Inject a raw CoT XML document through the HTTP ingestion path (testing). */
+export function injectCot(xml) {
+  return sendJson('POST', '/cot', xml);
+}
+
+// ---- chat (GeoChat) -------------------------------------------------------
+
+/** Chat history: [{ uid, senderUid, senderCallsign, room, text, sentAt }], newest last. */
+// ---- events + audit + geofences -------------------------------------------
+
+/** COT EVENTS feed (geofence crossings, deletes, mission lifecycle, alerts), newest first. */
+export function getEvents(limit = 200) {
+  return getJson(`/events?limit=${limit}`);
+}
+
+/** AUDIT feed (admin/system actions), newest first. */
+export function getAudit(limit = 200) {
+  return getJson(`/audit?limit=${limit}`);
+}
+
+/** Configured geofences. */
+export function getGeofences() {
+  return getJson('/geofences');
+}
+
+export function createGeofence(body) {
+  return sendJson('POST', '/geofences', body);
+}
+
+export function updateGeofence(id, patch) {
+  return sendJson('PUT', `/geofences/${encodeURIComponent(id)}`, patch);
+}
+
+export function deleteGeofence(id) {
+  return sendJson('DELETE', `/geofences/${encodeURIComponent(id)}`);
+}
+
+export function getChat(limit = 200) {
+  return getJson(`/chat?limit=${limit}`);
+}
+
+/** Send a chat message to the net; sender is the logged-in user. Returns { uid }. */
+export function sendChat(text, to = null, toUid = null) {
+  return sendJson('POST', '/chat', { text, to, toUid });
+}
+
+// ---- markers (operator-placed CoT) ----------------------------------------
+
+/** Drop a marker on the board; type is a CoT atom (e.g. "a-u-G"). Returns { uid }. */
+export function createMarker({ lat, lon, type, name }) {
+  return sendJson('POST', '/markers', { lat, lon, type, name });
+}
+
+/**
+ * Edit a marker: re-issues the object with the same uid and merged fields
+ * (newest-wins everywhere). type, when sent, must be a base ground atom
+ * (a-u-G / a-f-G / a-n-G / a-h-G); omit fields to leave them unchanged.
+ */
+export function updateMarker(uid, { name, type, lat, lon } = {}) {
+  return sendJson('PUT', `/markers/${encodeURIComponent(uid)}`, { name, type, lat, lon });
+}
+
+/**
+ * Draw a shared shape on the board — every TAK client receives it as a normal
+ * ATAK drawing object. kind: polygon|line ({points:[{lat,lon}]}) or circle
+ * ({lat, lon, radiusMeters}); colors are #RRGGBB. Returns { uid }.
+ */
+export function createShape(body) {
+  return sendJson('POST', '/shapes', body);
+}
+
+/** Remove a marker/shape from the board (and the net). */
+export function deleteMarker(uid) {
+  return sendJson('DELETE', `/markers/${encodeURIComponent(uid)}`);
+}
+
+/**
+ * Re-broadcast a stored CoT object (marker, shape, chat) with fresh
+ * timestamps. callsign null = all TAK clients; set = only that contact
+ * (server-side Marti dest routing). Returns { uid, sentTo }.
+ */
+export function sendCot(uid, callsign = null) {
+  return sendJson('POST', `/cot/${encodeURIComponent(uid)}/send`, { callsign });
+}
+
+// ---- casevac (9-line MEDEVAC) ---------------------------------------------
+
+/** [{ uid, senderUid, callsign, lat, lon, timestamp, title, medevac, zmist, receivedAt }] newest first. */
+export function getCasevacs() {
+  return getJson('/casevac');
+}
+
+export function getCasevac(uid) {
+  return getJson(`/casevac/${encodeURIComponent(uid)}`);
+}
+
+/** Raise a CasEvac. fields is the 9-line key/value map (string values). Returns { uid }. */
+export function createCasevac({ title, lat, lon, senderUid, fields }) {
+  return sendJson('POST', '/casevac', { title, lat, lon, senderUid, fields });
+}
+
+export function deleteCasevac(uid) {
+  return sendJson('DELETE', `/casevac/${encodeURIComponent(uid)}`);
+}
+
+// ---- alerts (emergency beacons) -------------------------------------------
+
+/** [{ uid, type, callsign, lat, lon, active, time, receivedAt }] active first. */
+export function getAlerts(activeOnly = false) {
+  return getJson(activeOnly ? '/alerts?activeOnly=true' : '/alerts');
+}
+
+/** Clear an active alert. */
+export function cancelAlert(uid) {
+  return sendJson('POST', `/alerts/${encodeURIComponent(uid)}/cancel`);
+}
+
+// ---- missions -------------------------------------------------------------
+
+export function getMissions() {
+  return getJson('/missions');
+}
+
+/** [{ id, name, description, tool, creatorUid, createTime, itemCount, subscribers: [clientUid] }]. */
+export function getMissionsOverview() {
+  return getJson('/missions/overview');
+}
+
+/** A mission's items as CoT frames (same DTO as /api/cot/recent). */
+export function getMissionItems(name) {
+  return getJson(`/missions/${encodeURIComponent(name)}/items`);
+}
+
+/**
+ * ATAK-style mission detail: { name, description, mapItems:[CoT frames],
+ * photos:[{hash,name,size,mime,submittedAt}], files:[…], log:[{type, actor,
+ * action, target, timestamp}] (newest first), counts:{mapItems,photos,files} }.
+ */
+export function getMissionDetail(name) {
+  return getJson(`/missions/${encodeURIComponent(name)}/detail`);
+}
+
+/** Add stored objects to a mission by uid. Returns { added }. */
+export function addMissionItems(name, uids) {
+  return sendJson('POST', `/missions/${encodeURIComponent(name)}/items`, { uids });
+}
+
+/** Remove one object from a mission. Returns { removed }. */
+export function removeMissionItem(name, uid) {
+  return sendJson(
+    'DELETE',
+    `/missions/${encodeURIComponent(name)}/items/${encodeURIComponent(uid)}`
+  );
+}
+
+export function deleteMission(id) {
+  return sendJson('DELETE', `/missions/${encodeURIComponent(id)}`);
+}
+
+/** Updates a mission's description and/or tool. Name is immutable. */
+export function updateMission(id, patch) {
+  return sendJson('PUT', `/missions/${encodeURIComponent(id)}`, patch);
+}
+
+export function getMission(id) {
+  return getJson(`/missions/${encodeURIComponent(id)}`);
+}
+
+/** Create a mission; 400 returns { error }. tool is "public" | "vbm". */
+export function createMission({ name, description, tool }) {
+  return sendJson('POST', '/missions', { name, description, tool });
+}
+
+// ---- scheduled jobs -------------------------------------------------------
+
+/** Maintenance jobs: [{ id, name, kind, description, enabled, intervalMinutes,
+ *  paramDays, lastRunAt, lastResult, lastDurationMs, nextRunAt, runnable }]. */
+export function getJobs() {
+  return getJson('/jobs');
+}
+
+/** Reschedule/toggle a job; patch is { enabled?, intervalMinutes?, paramDays? }. */
+export function updateJob(id, patch) {
+  return sendJson('PUT', `/jobs/${encodeURIComponent(id)}`, patch);
+}
+
+/** Runs the job immediately; resolves { result, durationMs }. */
+export function runJob(id) {
+  return sendJson('POST', `/jobs/${encodeURIComponent(id)}/run`, {});
+}
+
+// ---- shared notes ---------------------------------------------------------
+
+/** Shared operator notes, oldest first: [{ id, text, author, createdAt, updatedAt }]. */
+export function getNotes() {
+  return getJson('/notes');
+}
+
+export function createNote(text) {
+  return sendJson('POST', '/notes', { text });
+}
+
+/** Edit a note's text — allowed for the author or an administrator. */
+export function updateNote(id, text) {
+  return sendJson('PUT', `/notes/${encodeURIComponent(id)}`, { text });
+}
+
+export function deleteNote(id) {
+  return sendJson('DELETE', `/notes/${encodeURIComponent(id)}`);
+}
+
+// ---- federations ----------------------------------------------------------
+
+export function getFederations() {
+  return getJson('/federations');
+}
+
+/** Create a federation link; protocol is "v1" | "v2". */
+export function createFederation({ name, host, port, protocol, enabled }) {
+  return sendJson('POST', '/federations', { name, host, port, protocol, enabled });
+}
+
+/** Update a federation link; omitted fields keep their value. */
+export function updateFederation(id, patch) {
+  return sendJson('PUT', `/federations/${encodeURIComponent(id)}`, patch);
+}
+
+export function deleteFederation(id) {
+  return sendJson('DELETE', `/federations/${encodeURIComponent(id)}`);
+}
+
+// ---- data packages --------------------------------------------------------
+
+export function getDataPackages() {
+  return getJson('/datapackages');
+}
+
+/** Register a data package; group is the RBAC scope. */
+export function createDataPackage({ name, hash, sizeBytes, mimeType, group }) {
+  return sendJson('POST', '/datapackages', { name, hash, sizeBytes, mimeType, group });
+}
+
+/** Rename a data package / change its RBAC group ("" clears the group). */
+export function updateDataPackage(id, patch) {
+  return sendJson('PUT', `/datapackages/${encodeURIComponent(id)}`, patch);
+}
+
+/** Delete a data package record (its blob too when no other record shares it). */
+export function deleteDataPackage(id) {
+  return sendJson('DELETE', `/datapackages/${encodeURIComponent(id)}`);
+}
+
+/** Upload a real file as a data package; hash/size/mime are computed server-side.
+ *  `groups` is an array of team names the package is visible to (empty = public). */
+export async function uploadDataPackage(file, groups = []) {
+  const fd = new FormData();
+  fd.append('file', file);
+  for (const g of groups) if (g) fd.append('groups', g);
+  try {
+    const res = await fetch(`${BASE}/datapackages/upload`, {
+      method: 'POST',
+      headers: { ...authHeader() }, // let the browser set the multipart boundary
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/**
+ * Authenticated binary GET → Blob (for previews/object URLs). Returns the
+ * Blob, or null on any failure. Callers own URL.createObjectURL/revoke.
+ */
+export async function fetchBlob(path) {
+  try {
+    const res = await fetch(`${BASE}${path}`, { headers: { ...authHeader() } });
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
+/** Authenticated binary GET → browser download via an object-URL anchor. */
+export async function downloadPath(path, filename) {
+  const blob = await fetchBlob(path);
+  if (!blob) return false;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename || 'download';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+/** Fetch a stored data package (with auth) and trigger a browser download. */
+export function downloadDataPackage(id, name) {
+  return downloadPath(`/datapackages/${encodeURIComponent(id)}/download`, name || 'package');
+}
+
+/** Download hash-addressed content (mission files/photos, etc.). */
+export function downloadContent(hash, name) {
+  return downloadPath(`/content/${encodeURIComponent(hash)}/download`, name || hash);
+}
+
+/** Fetch hash-addressed content as a Blob (for inline image previews). */
+export function fetchContentBlob(hash) {
+  return fetchBlob(`/content/${encodeURIComponent(hash)}/download`);
+}
+
+/**
+ * List a data package's zip entries. Status-aware (unlike getJson) so the
+ * explorer can tell "empty zip" from "not a zip at all" / "blob missing":
+ * resolves { ok, status, body } where body is { entries } or { error }.
+ */
+export async function getDataPackageContents(id) {
+  try {
+    const res = await fetch(`${BASE}/datapackages/${encodeURIComponent(id)}/contents`, {
+      headers: { accept: 'application/json', ...authHeader() },
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/** Download one entry out of a data package zip. */
+export function downloadDataPackageEntry(id, path) {
+  const name = String(path).split('/').pop() || 'entry';
+  return downloadPath(
+    `/datapackages/${encodeURIComponent(id)}/entry?path=${encodeURIComponent(path)}`,
+    name
+  );
+}
+
+/**
+ * Build a data package from uploaded files (and/or existing content hashes
+ * and/or map-source ids whose ATAK XML gets bundled in). Multipart: name,
+ * repeated "file", "hashes", "mapSourceIds". Returns { ok, status, body }.
+ */
+export async function buildDataPackage({ name, files, hashes, mapSourceIds }) {
+  const fd = new FormData();
+  fd.append('name', name);
+  for (const f of files ?? []) fd.append('file', f);
+  for (const h of hashes ?? []) fd.append('hashes', h);
+  for (const id of mapSourceIds ?? []) fd.append('mapSourceIds', id);
+  try {
+    const res = await fetch(`${BASE}/datapackages/build`, {
+      method: 'POST',
+      headers: { ...authHeader() },
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+// ---- map sources (ATAK-compatible tile sources) ---------------------------
+
+/** [{ id, name, url, webUrl, minZoom, maxZoom, tileType, backgroundColor, builtIn, createdAt }]. */
+export function getMapSources() {
+  return getJson('/mapsources');
+}
+
+/** Create a tile source from a web {z}/{x}/{y} URL template. */
+export function createMapSource(body) {
+  return sendJson('POST', '/mapsources', body);
+}
+
+/** Upload an ATAK <customMapSource> XML document (multipart file). */
+/** Upload one or more ATAK map-source XML files (each may hold several). */
+/** Inspect uploaded file(s) — KMZ/KML/zip/CoT/map-source, or a whole folder —
+ * into routable items. Folder picks keep their relative paths as filenames. */
+export async function inspectImport(files) {
+  const fd = new FormData();
+  for (const f of Array.isArray(files) ? files : [files]) {
+    fd.append('file', f, f.webkitRelativePath || f.name);
+  }
+  try {
+    const res = await fetch(`${BASE}/import/inspect`, { method: 'POST', headers: { ...authHeader() }, body: fd });
+    let body = null;
+    try { body = await res.json(); } catch { /* none */ }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/** Apply a routing plan: { importId, items:[{ id, action }] } — action = board | mission:<name> | mapsource | ignore. */
+export function applyImport(importId, items) {
+  return sendJson('POST', '/import/apply', { importId, items });
+}
+
+export async function uploadMapSource(files) {
+  const fd = new FormData();
+  for (const f of Array.isArray(files) ? files : [files]) fd.append('file', f);
+  try {
+    const res = await fetch(`${BASE}/mapsources/upload`, {
+      method: 'POST',
+      headers: { ...authHeader() },
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/** Download all custom (non-built-in) sources as one ATAK-importable XML. */
+export function exportMapSources() {
+  return downloadPath('/mapsources/export', 'fttak-mapsources.xml');
+}
+
+/** Download a source's ATAK customMapSource XML. */
+export function downloadMapSourceXml(id, name) {
+  return downloadPath(`/mapsources/${encodeURIComponent(id)}/xml`, `${name || 'mapsource'}.xml`);
+}
+
+export function deleteMapSource(id) {
+  return sendJson('DELETE', `/mapsources/${encodeURIComponent(id)}`);
+}
+
+// ---- offline maps (area downloads for disconnected ops) -------------------
+
+/** { maxTiles, sources: [{id,label,maxZoom}], jobs: [{id,name,status,tilesDone,…}] }. */
+export function getOfflineMaps() {
+  return getJson('/offlinemaps');
+}
+
+/** Body: { name, source, minZoom, maxZoom, minLat, minLon, maxLat, maxLon }. */
+export function estimateOfflineMap(body) {
+  return sendJson('POST', '/offlinemaps/estimate', body);
+}
+
+export function createOfflineMap(body) {
+  return sendJson('POST', '/offlinemaps', body);
+}
+
+export function cancelOfflineMap(id) {
+  return sendJson('POST', `/offlinemaps/${encodeURIComponent(id)}/cancel`);
+}
+
+export function deleteOfflineMap(id) {
+  return sendJson('DELETE', `/offlinemaps/${encodeURIComponent(id)}`);
+}
+
+/** Wrap the finished MBTiles into a data package devices can sync. */
+export function packageOfflineMap(id) {
+  return sendJson('POST', `/offlinemaps/${encodeURIComponent(id)}/package`);
+}
+
+/** Download the finished MBTiles (authenticated). */
+export function downloadOfflineMap(id, name) {
+  return downloadPath(`/offlinemaps/${encodeURIComponent(id)}/file`, `${name || 'offline-map'}.mbtiles`);
+}
+
+/** Upload an existing .mbtiles as an offline map (multipart). */
+export async function uploadOfflineMap(file, name) {
+  const fd = new FormData();
+  fd.append('file', file);
+  if (name) fd.append('name', name);
+  try {
+    const res = await fetch(`${BASE}/offlinemaps/upload`, {
+      method: 'POST',
+      headers: { ...authHeader() },
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/** Offline maps servable as web layers (any signed-in user): [{ id, name, minZoom, maxZoom, bounds, format }]. */
+export function getOfflineMapLayers() {
+  return getJson('/offlinemaps/layers');
+}
+
+// ---- network (port firewall, Admin → Network) -----------------------------
+
+/** { globalAllowList, ports: [{ key, label, port, boundAtBoot, enabled, allowList }] }. */
+export function getNetwork() {
+  return getJson('/network');
+}
+
+/** Body: { globalAllowList?, cotTcp?: {enabled, allowList}, cotTls?, marti?, enrollment? }. */
+export function updateNetwork(body) {
+  return sendJson('PUT', '/network', body);
+}
+
+/** Public (Let's Encrypt) certificate for the enrollment endpoint: status. */
+export function getPublicCert() {
+  return getJson('/network/publiccert');
+}
+
+/** Upload certbot-style fullchain.pem + privkey.pem (restart required to serve). */
+export async function uploadPublicCert(certFile, keyFile) {
+  const fd = new FormData();
+  fd.append('cert', certFile);
+  fd.append('key', keyFile);
+  try {
+    const res = await fetch(`${BASE}/network/publiccert`, {
+      method: 'POST',
+      headers: { ...authHeader() },
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+export function clearPublicCert() {
+  return sendJson('DELETE', '/network/publiccert');
+}
+
+/** Switch to auto-managed Let's Encrypt: { domain, email, termsAccepted, webAccess? }. */
+export function configureAcme(body) {
+  return sendJson('POST', '/network/publiccert/acme', body);
+}
+
+/** Ask the built-in ACME client to issue/renew right now. */
+export function renewAcme() {
+  return sendJson('POST', '/network/publiccert/acme/renew');
+}
+
+/** Toggle direct HTTPS web access; optional port persists WebHttpsPort. */
+export function setCertWebAccess(enabled, port = null) {
+  return sendJson('PUT', '/network/publiccert/webaccess', port ? { enabled, port } : { enabled });
+}
+
+/** First-run wizard: certificate mode + web access (public while unconfigured). */
+export function setupPublicCert(body) {
+  return sendJson('POST', '/setup/publiccert', body);
+}
+
+// ---- API keys (programmatic credentials, Admin → API Keys) ----------------
+
+/** [{ id, name, prefix, username, createdAt, expiresAt, lastUsedAt, disabled }]. */
+export function getApiKeys() {
+  return getJson('/apikeys');
+}
+
+/** Create a key; the response body carries the plaintext `key` exactly once. */
+export function createApiKey(body) {
+  return sendJson('POST', '/apikeys', body);
+}
+
+/** Patch { name?, disabled? }. */
+export function updateApiKey(id, body) {
+  return sendJson('PATCH', `/apikeys/${encodeURIComponent(id)}`, body);
+}
+
+export function deleteApiKey(id) {
+  return sendJson('DELETE', `/apikeys/${encodeURIComponent(id)}`);
+}
+
+// ---- device profiles (preferences pushed to TAK devices) ------------------
+
+/** [{ id, preferenceKey, preferenceValue, valueClass, enrollment, connection, active, eudUid, publishTime }]. */
+export function getProfiles() {
+  return getJson('/profiles');
+}
+
+/** Create a profile preference entry; valueClass defaults server-side to String. */
+export function createProfile(body) {
+  return sendJson('POST', '/profiles', body);
+}
+
+/** Update a profile entry (partial body ok). */
+export function updateProfile(id, body) {
+  return sendJson('PUT', `/profiles/${encodeURIComponent(id)}`, body);
+}
+
+export function deleteProfile(id) {
+  return sendJson('DELETE', `/profiles/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Preview exactly which preference entries a user/device would receive, with
+ * the same group/priority/device selection the Marti endpoints run. Returns
+ * { username, clientUid, groups, enrollment:[{key,value,scope,priority,wins}],
+ *   connection:[…] }.
+ */
+export function previewProfiles({ username, clientUid } = {}) {
+  const q = new URLSearchParams();
+  if (username) q.set('username', username);
+  if (clientUid) q.set('clientUid', clientUid);
+  return getJson(`/profiles/preview?${q.toString()}`);
+}
+
+/** Export all profiles: { exportedAt, profiles:[…] }. */
+export function exportProfiles() {
+  return getJson('/profiles/export');
+}
+
+/** Import profiles from a JSON backup or an ATAK preference.pref XML. */
+export function importProfiles({ profiles, pref, replace } = {}) {
+  return sendJson('POST', '/profiles/import', { profiles, pref, replace });
+}
+
+// ---- update-server packages (APKs served to ATAK's app manager) -----------
+
+export function getPackages() {
+  return getJson('/packages');
+}
+
+/**
+ * Upload an APK to the update server. `apk` is the required file, `icon` an
+ * optional image; remaining fields append as form values (booleans become
+ * "true"/"false"). Returns { ok, status, body } with { id, apkHash } on 200.
+ */
+export async function uploadPackage({ apk, icon, ...fields }) {
+  const fd = new FormData();
+  fd.append('apk', apk);
+  if (icon) fd.append('icon', icon);
+  for (const [k, v] of Object.entries(fields)) {
+    if (v !== undefined && v !== null && v !== '') fd.append(k, String(v));
+  }
+  try {
+    const res = await fetch(`${BASE}/packages/upload`, {
+      method: 'POST',
+      headers: { ...authHeader() }, // browser sets the multipart boundary
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+export function deletePackage(id) {
+  return sendJson('DELETE', `/packages/manage/${encodeURIComponent(id)}`);
+}
+
+// ---- access control (RBAC): groups + roles -------------------------------
+
+/**
+ * RBAC groups. The backend speaks the OTS paginated contract
+ * ({ results, total_pages, current_page, per_page, total }); this unwraps to
+ * the results array of { id, name, description, type, bitpos, created, … }.
+ */
+export async function getGroups() {
+  const body = await getJson('/groups');
+  if (!body) return null;
+  return Array.isArray(body) ? body : body.results ?? [];
+}
+
+/** Create a group/channel; type is the group kind (free text). */
+export function createGroup({ name, description, type }) {
+  return sendJson('POST', '/groups', { name, description, type });
+}
+
+export function getRoles() {
+  return getJson('/roles');
+}
+
+export function createRole({ name, description }) {
+  return sendJson('POST', '/roles', { name, description });
+}
+
+/** Update a role's description (the name doubles as its id and is immutable). */
+export function updateRole(id, description) {
+  return sendJson('PUT', `/roles/${encodeURIComponent(id)}`, { description });
+}
+
+/** Delete a role; built-ins and roles still assigned to users are refused. */
+export function deleteRole(id) {
+  return sendJson('DELETE', `/roles/${encodeURIComponent(id)}`);
+}
+
+// ---- channels (CoT pub/sub scopes) + per-user subscriptions ---------------
+
+/** [{ id, name, description, type }]. */
+export function getChannels() {
+  return getJson('/channels');
+}
+
+export function createChannel({ name, description }) {
+  return sendJson('POST', '/channels', { name, description });
+}
+
+export function deleteChannel(name) {
+  return sendJson('DELETE', `/channels/${encodeURIComponent(name)}`);
+}
+
+/** Full subscription matrix: [{ username, channel, canIn, canOut }]. */
+export function getChannelSubscriptions() {
+  return getJson('/channels/subscriptions');
+}
+
+/** One user's subscriptions: [{ channel, canIn, canOut }]. */
+export function getUserChannels(username) {
+  return getJson(`/users/${encodeURIComponent(username)}/channels`);
+}
+
+/** Set a user's subscription to a channel. Both false removes it server-side. */
+export function setUserChannel(username, channel, { canIn, canOut }) {
+  return sendJson(
+    'PUT',
+    `/users/${encodeURIComponent(username)}/channels/${encodeURIComponent(channel)}`,
+    { canIn, canOut }
+  );
+}
+
+export function deleteUserChannel(username, channel) {
+  return sendJson(
+    'DELETE',
+    `/users/${encodeURIComponent(username)}/channels/${encodeURIComponent(channel)}`
+  );
+}
+
+// ---- groups (people): members + channel grants ----------------------------
+
+/** [{ id, name, description, members:[username], channels:[{channel,canIn,canOut}] }]. */
+export function getTeams() {
+  return getJson('/teams');
+}
+
+export function createTeam({ name, description }) {
+  return sendJson('POST', '/teams', { name, description });
+}
+
+export function deleteTeam(name) {
+  return sendJson('DELETE', `/teams/${encodeURIComponent(name)}`);
+}
+
+export function addTeamMember(name, username) {
+  return sendJson(
+    'PUT',
+    `/teams/${encodeURIComponent(name)}/members/${encodeURIComponent(username)}`
+  );
+}
+
+export function removeTeamMember(name, username) {
+  return sendJson(
+    'DELETE',
+    `/teams/${encodeURIComponent(name)}/members/${encodeURIComponent(username)}`
+  );
+}
+
+/** Grant a whole group a channel. Both false removes it server-side. */
+export function setTeamChannel(name, channel, { canIn, canOut }) {
+  return sendJson(
+    'PUT',
+    `/teams/${encodeURIComponent(name)}/channels/${encodeURIComponent(channel)}`,
+    { canIn, canOut }
+  );
+}
+
+// ---- history / event replay -----------------------------------------------
+
+/** Available window: { earliest, latest } (ISO strings) or null. */
+export function getHistoryRange() {
+  return getJson('/history/range');
+}
+
+/** Replay frames (oldest-first): [{ receivedAt, frame }]. */
+export function getHistory({ from, to, uid, limit } = {}) {
+  const qs = new URLSearchParams();
+  if (from) qs.set('from', from);
+  if (to) qs.set('to', to);
+  if (uid) qs.set('uid', uid);
+  if (limit) qs.set('limit', String(limit));
+  const q = qs.toString();
+  return getJson(`/history${q ? `?${q}` : ''}`);
+}
+
+// ---- video streams + recordings -------------------------------------------
+
+/** [{ id, uid, alias, protocol, address, port, path, roverPort, rtspReliable, active, url, createdAt }]. */
+export function getVideos() {
+  return getJson('/videos');
+}
+
+/** Register a video stream; returns the created stream. */
+export function createVideo(body) {
+  return sendJson('POST', '/videos', body);
+}
+
+export function deleteVideo(id) {
+  return sendJson('DELETE', `/videos/${encodeURIComponent(id)}`);
+}
+
+/** [{ name, path, sizeBytes, recordedAt }]. */
+export function getVideoRecordings() {
+  return getJson('/videos/recordings');
+}
+
+/** Fetch a recording (range-enabled mp4) as a Blob for an inline <video>. */
+export function fetchRecordingBlob(path) {
+  const encoded = String(path).split('/').map(encodeURIComponent).join('/');
+  return fetchBlob(`/videos/recordings/${encoded}`);
+}
+
+// ---- plugins --------------------------------------------------------------
+
+export function getPlugins() {
+  return getJson('/plugins');
+}
+
+/** Flip a plugin's enabled flag server-side (starts/stops it live). */
+export function togglePlugin(id) {
+  return sendJson('POST', `/plugins/${encodeURIComponent(id)}/toggle`);
+}
+
+/** Remove a plugin (built-in: deactivated + hidden; uploaded: deleted). */
+export function removePlugin(id) {
+  return sendJson('DELETE', `/plugins/${encodeURIComponent(id)}`);
+}
+
+/** Re-add a previously removed built-in plugin. */
+export function installPlugin(id) {
+  return sendJson('POST', `/plugins/${encodeURIComponent(id)}/install`);
+}
+
+/** Upload a plugin .zip bundle (plugin.json manifest + assemblies). */
+export async function uploadPlugin(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await fetch(`${BASE}/plugins/upload`, {
+      method: 'POST',
+      headers: { ...authHeader() }, // let the browser set the multipart boundary
+      body: fd,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* no body */
+    }
+    return { ok: res.ok, status: res.status, body };
+  } catch {
+    return { ok: false, status: 0, body: null };
+  }
+}
+
+/** Download an uploaded plugin's .zip bundle (built-ins have none). */
+export function downloadPlugin(id, filename) {
+  return downloadPath(`/plugins/${encodeURIComponent(id)}/download`, filename || `${id}.zip`);
+}
+
+/** A plugin's settings page data: { schema: [field…], values: {…} }. */
+export function getPluginSettings(id) {
+  return getJson(`/plugins/${encodeURIComponent(id)}/settings`);
+}
+
+export function savePluginSettings(id, values) {
+  return sendJson('PUT', `/plugins/${encodeURIComponent(id)}/settings`, values);
+}
+
+/** Live plugin status: { running, lastError, status }. */
+export function getPluginStatus(id) {
+  return getJson(`/plugins/${encodeURIComponent(id)}/status`);
+}
+
+// ---- development / plugin SDK introspection --------------------------------
+
+/**
+ * Developer info for the admin Development page (admin-only):
+ * { sdkVersion, capabilities[], pluginEndpoints[], pluginJobs[] }. null on failure.
+ */
+export function getDevInfo() {
+  return getJson('/dev/info');
+}
+
+// ---- documentation (admin Docs page) ---------------------------------------
+
+/** List the shipped docs (admin-only): { docs: [{ id, title, category }] }. */
+export function getDocList() {
+  return getJson('/manual');
+}
+
+/** Raw Markdown for one doc: { id, title, markdown }. null on failure. */
+export function getDoc(id) {
+  return getJson(`/manual/content?doc=${encodeURIComponent(id)}`);
+}
+
+// ---- meshtastic channels (OTS-compatible routes) ---------------------------
+
+/**
+ * Meshtastic channels (OTS paginated shape); unwrapped results array of
+ * { psk, name, uplink_enabled, downlink_enabled, position_precision,
+ *   lora_region, lora_hop_limit, lora_tx_enabled, lora_tx_power,
+ *   lora_sx126x_rx_boosted_gain, modem_preset, url }. psk is null for
+ * unencrypted channels. per_page=50 sidesteps the OTS default-10 page cap.
+ */
+export async function getMeshtasticChannels() {
+  const body = await getJson('/meshtastic/channel?per_page=50');
+  if (!body) return null;
+  return Array.isArray(body) ? body : body.results ?? [];
+}
+
+/**
+ * Add channel(s) from a meshtastic.org share URL. The backend splits a
+ * multi-channel URL into one row per channel (each with its own canonical
+ * URL), so callers should refetch the list rather than trust the response.
+ * 400 → { success: false, error }.
+ */
+export function createMeshtasticChannel({ url, name }) {
+  return sendJson('POST', '/meshtastic/channel', name ? { url, name } : { url });
+}
+
+/** Delete a channel by its stored canonical URL (percent-encoded — the #fragment must survive the query parser). */
+export function deleteMeshtasticChannel(url) {
+  return sendJson('DELETE', `/meshtastic/channel?url=${encodeURIComponent(url)}`);
+}
+
+/** Mint a random 32-byte PSK: { success, psk } — nothing is stored server-side. */
+export function generateMeshtasticPsk() {
+  return getJson('/meshtastic/generate_psk');
+}
+
+// ---- users ----------------------------------------------------------------
+
+/**
+ * Accounts. The backend speaks the OTS paginated contract; this unwraps to the
+ * results array of OTS user objects — snake_case, keyed by username:
+ * { id, username, email, active, roles:[{name,…}], last_login_at, … }.
+ * (No displayName/createdAt/enabled — those were the old native shape.)
+ */
+export async function getUsers() {
+  const body = await getJson('/users');
+  if (!body) return null;
+  return Array.isArray(body) ? body : body.results ?? [];
+}
+
+/** Create a user; role is "administrator" | "operator" | "viewer". */
+export function createUser({ username, displayName, role, enabled, password }) {
+  return sendJson('POST', '/users', { username, displayName, role, enabled, password });
+}
+
+// The OTS-compatible account mutations are keyed by username (the OTS list
+// shape carries no FT-TAK-native user id). 400s return { success, error }.
+
+/** Enable a disabled account. */
+export function activateUser(username) {
+  return sendJson('POST', '/user/activate', { username });
+}
+
+/** Disable an account (kills its sessions/tokens until re-activated). */
+export function deactivateUser(username) {
+  return sendJson('POST', '/user/deactivate', { username });
+}
+
+/** Admin reset of a user's password. */
+export function resetUserPassword(username, newPassword) {
+  return sendJson('POST', '/user/password/reset', { username, new_password: newPassword });
+}
+
+/** Delete an account (and its EUDs/certificates, per the OTS contract). */
+export function deleteUserByName(username) {
+  return sendJson('POST', '/user/delete', { username });
+}
+
+// ---- certificates (PKI) ---------------------------------------------------
+
+/** { ca: { subject, notBefore, notAfter }, issued: IssuedCertificate[] }. */
+export function getCerts() {
+  return getJson('/certs');
+}
+
+/** Issue a client certificate from the CA; returns { ..., pem, pfxBase64 }. */
+export function issueCert(commonName) {
+  return sendJson('POST', '/certs', { commonName });
+}
+
+/** Revoke a certificate by serial: blocks reconnection + drops the live session. */
+export function revokeCert(serial) {
+  return sendJson('POST', `/certs/${encodeURIComponent(serial)}/revoke`);
+}
+
+/** Restore a previously revoked certificate. */
+export function unrevokeCert(serial) {
+  return sendJson('POST', `/certs/${encodeURIComponent(serial)}/unrevoke`);
+}
+
+/**
+ * Delete a certificate record from the ledger: { deleted, serialNumber }.
+ * The server refuses while the cert is still active — 409 { error: "…revoke
+ * it before deleting" } — so callers should gate on revoked/expired.
+ */
+export function deleteCert(serial) {
+  return sendJson('DELETE', `/certs/${encodeURIComponent(serial)}`);
+}
+
+/** Remove an EUD from the roster (revoke its cert too to block reconnection). */
+export function deleteEud(uid) {
+  return sendJson('DELETE', `/eud?uid=${encodeURIComponent(uid)}`);
+}
+
+/** Download the CA truststore (.p12) to import into a TAK client's truststore. */
+export async function downloadTruststore() {
+  try {
+    const res = await fetch(`${BASE}/certs/truststore`, { headers: { ...authHeader() } });
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fttak-truststore.p12';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Download a ready-to-import ATAK/iTAK enrollment data package (.zip): CA
+ * truststore + a connection profile pointing at this server's TLS port with
+ * certificate enrollment. `host` defaults to the server's own hostname.
+ */
+export async function downloadEnrollmentPackage(client, name, host, cn) {
+  try {
+    const qs = new URLSearchParams();
+    qs.set('client', client === 'itak' ? 'itak' : 'atak');
+    if (name) qs.set('name', name);
+    if (host) qs.set('host', host);
+    if (cn) qs.set('cn', cn);
+    const res = await fetch(`${BASE}/enrollment/package?${qs.toString()}`, {
+      headers: { ...authHeader() },
+    });
+    if (!res.ok) return false;
+    const blob = await res.blob();
+    const cd = res.headers.get('content-disposition') || '';
+    // Prefer RFC 5987 filename*=UTF-8''… (decode it); else plain filename= up to
+    // the next ';'. The old regex grabbed everything after filename=, pulling the
+    // filename*= part into the name.
+    let filename = `${(name || 'FT-TAK').replace(/[^a-z0-9._-]+/gi, '_')}.zip`;
+    const star = cd.match(/filename\*=(?:UTF-8'')?([^;]+)/i);
+    const plain = cd.match(/filename=\s*"?([^";]+?)"?\s*(?:;|$)/i);
+    if (star) {
+      try { filename = decodeURIComponent(star[1].trim()); } catch { filename = star[1].trim(); }
+    } else if (plain) {
+      filename = plain[1].trim();
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---- server settings ------------------------------------------------------
+
+/** { baseHostname, tlsPort, tcpPort, enrollPort, secureApiPort, httpPort }. */
+export function getSettings() {
+  return getJson('/settings');
+}
+
+/** Update editable server settings (e.g. { baseHostname }). */
+export function updateSettings(patch) {
+  return sendJson('PUT', '/settings', patch);
+}
+
+/** Run a CoT-journal retention sweep immediately; returns { deleted }. */
+export function runRetentionSweep() {
+  return sendJson('POST', '/settings/retention/sweep');
+}
+
+// ---- first-run setup wizard ----------------------------------------------
+
+/** { configured, userCount, adminCount, caReady }. */
+export function getSetupStatus() {
+  return getJson('/setup/status');
+}
+
+/** Create the first administrator (completes setup). */
+export function createSetupAdmin({ username, displayName, password }) {
+  return sendJson('POST', '/setup/admin', { username, displayName, password });
+}
+
+/** Configure + regenerate the certificate authority (setup wizard). */
+export function createSetupCa(settings) {
+  return sendJson('POST', '/setup/ca', settings);
+}
+
+// ---- system restart ---------------------------------------------------------
+
+/** { pending } — true when a saved change needs a server restart. Admin-only. */
+export function getRestartPending() {
+  return getJson('/system/restart-pending');
+}
+
+/** Cleanly restart the server (docker brings it back). Admin-only. */
+export function restartServer() {
+  return sendJson('POST', '/system/restart');
+}
+
+// ---- service ports (Admin → Network) ---------------------------------------
+
+/**
+ * Configure service ports and per-listener cert sources (admin; restart applies).
+ * Body (all optional): { httpPort, enrollPort, secureApiPort, tlsPort, tcpPort,
+ * enrollmentCertSource, webCertSource } — sources are "selfsigned" | "public".
+ */
+export function setNetworkPorts(body) {
+  return sendJson('PUT', '/network/ports', body);
+}
+
+// ---- server logs (Admin → Logs) ---------------------------------------------
+
+/**
+ * Live log tail (admin). params: { after?, limit?, level?, q? } — poll with
+ * after=lastSeq for only-newer entries. → { entries: [{ seq, timestamp, level,
+ * category, message, exception }], lastSeq } or null.
+ */
+export function getLogs(params = {}) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, v);
+  }
+  const query = qs.toString();
+  return getJson(`/logs${query ? `?${query}` : ''}`);
+}

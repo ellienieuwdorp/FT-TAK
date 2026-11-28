@@ -1,0 +1,89 @@
+# FT-TAK — local dev / test stack.
+#
+#   docker compose up --build
+#     http://localhost:5080/api/health   REST + SignalR (/hub/cot)
+#     tcp://localhost:8087               plaintext CoT stream for TAK clients
+#
+# Uses Postgres (the realistic server stack); the zero-dependency SQLite path is
+# `dotnet run --project src/FrostTak.Api`. Config precedence:
+# appsettings.json < environment < /data/settings.json. The schema is created at
+# first boot (EnsureCreated), so there is no separate migration step.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: fttak
+      POSTGRES_PASSWORD: fttak
+      POSTGRES_DB: fttak
+    volumes:
+      - fttak-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fttak -d fttak"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    environment:
+      Logging__LogLevel__FrostTak: Debug
+      # Request logging while diagnosing device-profile fetches (temporary).
+      Logging__LogLevel__Microsoft.AspNetCore.Hosting.Diagnostics: Information
+      FtTak__DataDir: /data
+      # Public address TAK clients dial. Baked into data-package connectStrings
+      # AND into the server cert's SAN — iTAK rejects the TLS handshake unless the
+      # address it connected to is in the SAN (ATAK is lenient). Set this to the
+      # host's LAN IP or a DNS name reachable by your devices.
+      FtTak__BaseHostname: "192.168.50.29"
+      FtTak__Database__Provider: postgres
+      FtTak__Database__ConnectionString: "Host=postgres;Database=fttak;Username=fttak;Password=fttak"
+      FtTak__Tcp__Port: "8087"
+      FtTak__Tls__Port: "8089"
+    ports:
+      - "5080:8080"   # HTTP + SignalR (web/nginx talks to this)
+      - "8080:8080"   # HTTP Marti API for plaintext TCP clients (localhost:8080/Marti)
+      - "8087:8087"   # plaintext CoT stream
+      - "8089:8089"   # mTLS CoT stream
+      - "8446:8446"   # HTTPS certificate enrollment (TAK clients)
+      - "8443:8443"   # HTTPS secure Marti API
+    volumes:
+      # Host bind mount (gitignored): the CA, issued client certs, settings.json
+      # and uploaded data packages live in ./.data on your machine. This survives
+      # `docker compose down -v`, is inspectable, and is trivially backed up by
+      # copying the folder. Losing the CA would invalidate every enrolled device,
+      # so keeping it out of a disposable Docker volume is deliberate.
+      - ./.data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The aspnet image ships no curl/wget; bash /dev/tcp proves the port listens.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    restart: unless-stopped
+
+  # FT-TAK web client (operator map + admin console), nginx-served, proxying
+  # /api and /hub to the api container.
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "8088:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  # Postgres keeps a named volume — reliable ownership/permissions across
+  # platforms, and it persists across up/down/rebuild. Back it up with
+  # `docker compose exec -T postgres pg_dump -U fttak fttak > backup.sql`.
+  # (The API data dir is a host bind mount; see the api service above.)
+  fttak-pg:

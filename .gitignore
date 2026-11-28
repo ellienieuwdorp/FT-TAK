@@ -1,0 +1,26 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Data / runtime
+src/FrostTak.Api/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Secrets / local config
+**/settings.json
+.env
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# OS
+.DS_Store
+
+# Local dev persistent data (CA, certs, settings, uploads)
+.data/
+backups/

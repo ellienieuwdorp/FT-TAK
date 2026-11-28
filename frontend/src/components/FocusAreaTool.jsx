@@ -1,0 +1,453 @@
+import { useEffect, useRef, useState } from 'react';
+import { getPlugins, getPluginSettings, savePluginSettings, togglePlugin } from '../api.js';
+
+// Operator map tool for the built-in Focus Area plugin (server-wide ingest
+// gate). One rail button opens a status panel (current areas, enabled state,
+// clear), and arms a draw mode: click centre → move for radius → click to set
+// → confirm panel saves `circle: lat, lon, radiusKm` into the plugin's
+// `areas` setting (PUT merges per-key, so typePrefixes/pluginSourcesOnly are
+// untouched). The current focus area renders as a dashed cyan ring overlay.
+//
+// Self-contained like MapDrawTools: owns its rail button, map interactions,
+// preview + overlay sources, and the panels.
+
+const PLUGIN_ID = 'focus-area';
+const AREA_SRC = 'fttak-focus-area';
+const AREA_PREVIEW_SRC = 'fttak-focus-preview';
+const CYAN = '#22d3ee';
+
+// Geodesic circle ring as [lon,lat] pairs (same maths as MapDrawTools).
+function circleRing(lat, lon, radiusM, segments = 72) {
+  const R = 6371000;
+  const d = radiusM / R;
+  const latR = (lat * Math.PI) / 180;
+  const lonR = (lon * Math.PI) / 180;
+  const ring = [];
+  for (let i = 0; i <= segments; i++) {
+    const brng = (2 * Math.PI * i) / segments;
+    const lat2 = Math.asin(Math.sin(latR) * Math.cos(d) + Math.cos(latR) * Math.sin(d) * Math.cos(brng));
+    const lon2 =
+      lonR + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(latR), Math.cos(d) - Math.sin(latR) * Math.sin(lat2));
+    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return ring;
+}
+
+function haversineM(aLat, aLon, bLat, bLon) {
+  const R = 6371000;
+  const toRad = (x) => (x * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLon = toRad(bLon - aLon);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// Parse the plugin's `areas` textarea the way FocusAreaPlugin does:
+//   circle: lat, lon, radiusKm   ·   bbox: south, west, north, east
+// (bare 4-number lines count as bbox; '#' lines and blanks are skipped).
+function parseAreas(text) {
+  const areas = [];
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const isCircle = /^circle/i.test(line);
+    const numbersPart = line.includes(':') ? line.slice(line.indexOf(':') + 1) : line;
+    const nums = numbersPart.split(',').map((p) => Number(p.trim()));
+    if (isCircle && nums.length === 3 && nums.every(Number.isFinite) && nums[2] > 0) {
+      areas.push({ kind: 'circle', lat: nums[0], lon: nums[1], radiusKm: nums[2] });
+    } else if (!isCircle && nums.length === 4 && nums.every(Number.isFinite)) {
+      areas.push({ kind: 'bbox', south: nums[0], west: nums[1], north: nums[2], east: nums[3] });
+    }
+  }
+  return areas;
+}
+
+function areasToGeoJson(areas) {
+  const features = [];
+  for (const a of areas) {
+    let ring = null;
+    if (a.kind === 'circle') {
+      ring = circleRing(a.lat, a.lon, a.radiusKm * 1000);
+    } else {
+      ring = [
+        [a.west, a.south], [a.east, a.south], [a.east, a.north], [a.west, a.north], [a.west, a.south],
+      ];
+    }
+    features.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function emptyFc() {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+export default function FocusAreaTool({ map }) {
+  const [drawing, setDrawing] = useState(false);
+  const [center, setCenter] = useState(null); // { lat, lon }
+  const [radius, setRadius] = useState(0); // metres, live while drawing
+  const [form, setForm] = useState(null); // { lat, lon, radius } | null
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  // Plugin state: enabled flag from the list, parsed areas from its settings.
+  const [enabled, setEnabled] = useState(false);
+  const [available, setAvailable] = useState(true); // plugin known to the host
+  const [areas, setAreas] = useState([]);
+  const areasRef = useRef([]);
+  areasRef.current = areas;
+
+  const drawingRef = useRef(drawing);
+  drawingRef.current = drawing;
+  const centerRef = useRef(center);
+  centerRef.current = center;
+
+  const refresh = async () => {
+    const [settings, plugins] = await Promise.all([getPluginSettings(PLUGIN_ID), getPlugins()]);
+    if (settings) setAreas(parseAreas(settings.values?.areas));
+    setAvailable(settings != null);
+    const row = Array.isArray(plugins) ? plugins.find((p) => p.id === PLUGIN_ID) : null;
+    if (row) setEnabled(row.enabled === true && row.removed !== true);
+  };
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  // --- overlay (dashed cyan ring), resilient to basemap style swaps ----------
+  useEffect(() => {
+    if (!map) return undefined;
+
+    const ensure = () => {
+      const refill = !map.getSource(AREA_SRC); // style swap wiped our sources
+      if (!map.getSource(AREA_SRC)) {
+        map.addSource(AREA_SRC, { type: 'geojson', data: emptyFc() });
+        map.addLayer({
+          id: `${AREA_SRC}-fill`, type: 'fill', source: AREA_SRC,
+          paint: { 'fill-color': CYAN, 'fill-opacity': 0.04 },
+        });
+        map.addLayer({
+          id: `${AREA_SRC}-line`, type: 'line', source: AREA_SRC,
+          paint: {
+            'line-color': CYAN, 'line-width': 2.5,
+            'line-dasharray': [3, 2], 'line-opacity': 0.9,
+          },
+        });
+      }
+      if (!map.getSource(AREA_PREVIEW_SRC)) {
+        map.addSource(AREA_PREVIEW_SRC, { type: 'geojson', data: emptyFc() });
+        map.addLayer({
+          id: `${AREA_PREVIEW_SRC}-fill`, type: 'fill', source: AREA_PREVIEW_SRC,
+          paint: { 'fill-color': CYAN, 'fill-opacity': 0.1 },
+        });
+        map.addLayer({
+          id: `${AREA_PREVIEW_SRC}-line`, type: 'line', source: AREA_PREVIEW_SRC,
+          paint: { 'line-color': CYAN, 'line-width': 2, 'line-dasharray': [3, 2] },
+        });
+      }
+
+      // A style swap recreated the sources EMPTY — re-push the current areas
+      // immediately instead of waiting for the next refresh.
+      if (refill) {
+        const src = map.getSource(AREA_SRC);
+        if (src) src.setData(areasToGeoJson(areasRef.current));
+      }
+    };
+
+    ensure();
+    map.on('styledata', ensure);
+    return () => map.off('styledata', ensure);
+  }, [map]);
+
+  // Push the stored focus areas into the overlay when they change.
+  useEffect(() => {
+    const src = map && map.getSource(AREA_SRC);
+    if (src) src.setData(areasToGeoJson(areas));
+  }, [map, areas]);
+
+  // Live preview circle while drawing (and while the confirm form tunes it).
+  useEffect(() => {
+    const src = map && map.getSource(AREA_PREVIEW_SRC);
+    if (!src) return;
+    const c = form ? { lat: form.lat, lon: form.lon } : center;
+    const r = form ? form.radius : radius;
+    if (c && r > 0) {
+      src.setData({
+        type: 'FeatureCollection',
+        features: [{
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [circleRing(c.lat, c.lon, r)] },
+          properties: {},
+        }],
+      });
+    } else {
+      src.setData(emptyFc());
+    }
+  }, [map, center, radius, form]);
+
+  // --- map interaction: click centre → move for radius → click to set --------
+  useEffect(() => {
+    if (!map) return undefined;
+
+    const onClick = (e) => {
+      if (!drawingRef.current) return;
+      if (!centerRef.current) {
+        setCenter({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+        setRadius(0);
+      } else {
+        const c = centerRef.current;
+        const r = Math.max(100, Math.round(haversineM(c.lat, c.lon, e.lngLat.lat, e.lngLat.lng)));
+        setForm({ lat: c.lat, lon: c.lon, radius: r });
+        setRadius(r);
+        setDrawing(false);
+      }
+    };
+
+    const onMove = (e) => {
+      if (drawingRef.current && centerRef.current) {
+        const c = centerRef.current;
+        setRadius(Math.round(haversineM(c.lat, c.lon, e.lngLat.lat, e.lngLat.lng)));
+      }
+    };
+
+    map.on('click', onClick);
+    map.on('mousemove', onMove);
+    return () => {
+      map.off('click', onClick);
+      map.off('mousemove', onMove);
+    };
+  }, [map]);
+
+  // Escape cancels an armed draw.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape' && drawingRef.current) {
+        setDrawing(false);
+        setCenter(null);
+        setRadius(0);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Crosshair cursor while armed.
+  useEffect(() => {
+    if (!map || !drawing) return undefined;
+    const canvas = map.getCanvas();
+    const prev = canvas.style.cursor;
+    canvas.style.cursor = 'crosshair';
+    return () => { canvas.style.cursor = prev; };
+  }, [map, drawing]);
+
+  const resetDraft = () => {
+    setDrawing(false);
+    setCenter(null);
+    setRadius(0);
+    setForm(null);
+  };
+
+  const onRailClick = () => {
+    if (drawing || form) {
+      resetDraft();
+      return;
+    }
+    setFeedback(null);
+    setPanelOpen((v) => {
+      if (!v) refresh();
+      return !v;
+    });
+  };
+
+  const armDraw = () => {
+    setPanelOpen(false);
+    setFeedback(null);
+    setCenter(null);
+    setRadius(0);
+    setForm(null);
+    setDrawing(true);
+  };
+
+  // Save the drawn circle as the plugin's focus area (replaces any existing
+  // `areas` lines; the other settings keys are left untouched by the merge).
+  const save = async (andEnable) => {
+    if (!form) return;
+    setBusy(true);
+    setFeedback(null);
+    const km = Math.max(0.01, Number((form.radius / 1000).toFixed(3)));
+    const line = `circle: ${form.lat.toFixed(5)}, ${form.lon.toFixed(5)}, ${km}`;
+    const res = await savePluginSettings(PLUGIN_ID, { areas: line });
+    let ok = res.ok;
+    if (ok && andEnable && !enabled) {
+      ok = (await togglePlugin(PLUGIN_ID)).ok;
+    }
+    setBusy(false);
+    if (ok) {
+      resetDraft();
+      setFeedback({ ok: true, msg: andEnable ? 'Focus area saved and plugin enabled.' : 'Focus area saved.' });
+      refresh();
+    } else {
+      setFeedback({
+        ok: false,
+        msg: res.status === 403 ? 'Save failed — admin role required.' : res.body?.error || 'Save failed.',
+      });
+    }
+  };
+
+  const clearArea = async () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm('Clear the focus area? The ingest gate turns off and all traffic flows again.')) return;
+    setBusy(true);
+    const res = await savePluginSettings(PLUGIN_ID, { areas: '' });
+    setBusy(false);
+    if (res.ok) {
+      setFeedback({ ok: true, msg: 'Focus area cleared — gate off.' });
+      refresh();
+    } else {
+      setFeedback({
+        ok: false,
+        msg: res.status === 403 ? 'Clear failed — admin role required.' : res.body?.error || 'Clear failed.',
+      });
+    }
+  };
+
+  const gateLive = enabled && areas.length > 0;
+  const active = drawing || panelOpen || form != null || gateLive;
+  const hint = drawing
+    ? (center ? 'Move and click again to set the focus radius · Esc cancels' : 'Click the map to set the focus area centre')
+    : null;
+
+  const fmtArea = (a) =>
+    a.kind === 'circle'
+      ? `circle · ${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${a.radiusKm} km`
+      : `bbox · ${a.south.toFixed(2)},${a.west.toFixed(2)} → ${a.north.toFixed(2)},${a.east.toFixed(2)}`;
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`map-rail__tool ${active ? 'map-rail__tool--active' : ''}`}
+        onClick={onRailClick}
+        title={gateLive
+          ? 'Focus area — ingest gate LIVE (events outside the ring are dropped)'
+          : 'Focus area — draw a server-wide ingest gate'}
+        aria-label="Focus area"
+      >
+        ◎
+      </button>
+
+      {hint && <div className="map-rail__hint">{hint}</div>}
+
+      {panelOpen && !form && (
+        <FocusPanel title="Focus area" onClose={() => setPanelOpen(false)}>
+          {!available ? (
+            <div style={{ fontSize: 13, opacity: 0.7 }}>
+              The Focus Area plugin is not installed on this server.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div style={{ fontSize: 13 }}>
+                Server-wide ingest gate: positioned events outside the focus area are dropped
+                before they reach the map or TAK clients.
+              </div>
+              <div style={{ fontSize: 12 }}>
+                <span style={{ opacity: 0.7 }}>Status: </span>
+                <b style={{ color: gateLive ? CYAN : undefined }}>
+                  {gateLive ? 'LIVE' : enabled ? 'enabled · no area set (gate off)' : 'plugin disabled'}
+                </b>
+              </div>
+              {areas.length > 0 && (
+                <div style={{ fontSize: 12, display: 'grid', gap: 2 }}>
+                  {areas.map((a, i) => (
+                    // eslint-disable-next-line react/no-array-index-key
+                    <div key={i} style={{ opacity: 0.85 }}>{fmtArea(a)}</div>
+                  ))}
+                </div>
+              )}
+              {feedback && (
+                <div style={{ fontSize: 12, color: feedback.ok ? '#35c3b0' : '#ef4444' }}>{feedback.msg}</div>
+              )}
+              <div className="form-actions">
+                <button className="btn btn--sm" type="button" onClick={armDraw}>
+                  {areas.length ? 'Redraw on map' : 'Draw on map'}
+                </button>
+                {areas.length > 0 && (
+                  <button className="btn btn--ghost btn--sm" type="button" disabled={busy} onClick={clearArea}>
+                    Clear focus area
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </FocusPanel>
+      )}
+
+      {form && (
+        <FocusPanel title="Set focus area" onClose={resetDraft}>
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save(!enabled);
+            }}
+          >
+            <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 6 }}>
+              Centre {form.lat.toFixed(4)}, {form.lon.toFixed(4)}
+              {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
+            </div>
+            <label className="field">
+              <span className="field__label">Radius (km)</span>
+              <input
+                className="field__input"
+                type="number"
+                min="0.1"
+                step="0.1"
+                autoFocus
+                value={Number((form.radius / 1000).toFixed(3))}
+                onChange={(ev) => {
+                  const km = Math.max(0.1, Number(ev.target.value) || 0);
+                  setForm({ ...form, radius: Math.round(km * 1000) });
+                }}
+              />
+            </label>
+            {feedback && !feedback.ok && (
+              <div style={{ fontSize: 12, color: '#ef4444' }}>{feedback.msg}</div>
+            )}
+            <div className="form-actions">
+              <button className="btn" type="submit" disabled={busy}>
+                {busy ? 'Saving…' : enabled ? 'Save' : 'Save & enable'}
+              </button>
+              {!enabled && (
+                <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => save(false)}>
+                  Save only
+                </button>
+              )}
+              <button className="btn btn--ghost" type="button" onClick={resetDraft}>Cancel</button>
+            </div>
+          </form>
+        </FocusPanel>
+      )}
+    </>
+  );
+}
+
+// A floating card anchored beside the map rail (same look as DrawPanel).
+function FocusPanel({ title, onClose, children, width = 300 }) {
+  return (
+    <div
+      style={{
+        position: 'absolute', top: 12, left: 60, zIndex: 20, width,
+        background: 'var(--panel, #11191f)', border: '1px solid var(--line, #26303a)',
+        borderRadius: 10, padding: 14, boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <strong style={{ fontSize: 14 }}>{title}</strong>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onClose} aria-label="Close">✕</button>
+      </div>
+      {children}
+    </div>
+  );
+}

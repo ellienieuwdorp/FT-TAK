@@ -1,0 +1,485 @@
+using System.IO.Compression;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using FrostTak.Api.Security;
+using FrostTak.Application.Abstractions;
+using FrostTak.Application.Options;
+using FrostTak.Domain.Packages;
+using FrostTak.Domain.Profiles;
+using FrostTak.Infrastructure.Persistence;
+using FrostTak.Infrastructure.Pki;
+
+namespace FrostTak.Api;
+
+/// <summary>
+/// Device profiles, wire-compatible with OpenTAKServer: ATAK fetches
+/// <c>/Marti/api/tls/profile/enrollment</c> right after certificate enrollment
+/// and <c>/Marti/api/device/profile/connection</c> (with <c>syncSecago</c>/
+/// <c>clientUid</c>) on connect. The profile is a mission-package zip holding a
+/// <c>preference.pref</c> (update-server wiring + admin-defined preference
+/// entries), the CA truststore, and any APKs flagged install-on-enrollment /
+/// -connection. Admin CRUD manages the preference entries; storage is a JSON
+/// file under the data dir (no DB migration).
+/// </summary>
+public static class DeviceProfileEndpoints
+{
+    // Same fixed folder id OTS uses inside profile packages.
+    private const string Folder = "5c2bfcae3d98c9f4d262172df99ebac5";
+
+    public static void MapDeviceProfileEndpoints(this WebApplication app, FtTakOptions options)
+    {
+        var repo = new JsonFileRepository<DeviceProfile>(Path.Combine(options.DataDir, "profiles", "profiles.json"));
+        var packages = UpdateServerEndpoints.PackageRepository(options);
+        var packagesDir = Path.Combine(options.DataDir, "packages");
+
+        // --- device-facing (Marti; outside the /api bearer gate) ---
+
+        var enrollmentHandler = async (
+            HttpContext ctx, HttpRequest request, DevCertificateAuthority ca,
+            Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
+            Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf, CancellationToken ct) =>
+        {
+            var groups = await CallerGroupsAsync(ctx, groupMembers, dbf, clientUid: null, ct);
+            var entries = SelectProfiles(
+                repo.List().Where(p => p.Active && p.Enrollment && p.EudUid is null), groups, clientUid: null);
+            var apks = packages.List().Where(p => p.InstallOnEnrollment).ToList();
+            // Server map sources ride along on enrollment (OTS: OTS_PROFILE_MAP_SOURCES)
+            // so a freshly enrolled ATAK imports the same imagery the web map has.
+            var maps = MapSourceEndpoints.Repository(options).List();
+            app.Logger.LogInformation(
+                "Enrollment profile for groups [{Groups}]: {Entries} prefs, {Apks} APKs, {Maps} map sources",
+                string.Join(",", groups), entries.Count, apks.Count, maps.Count);
+            return ProfileZip(request, options, ca, entries, apks, packagesDir, maps);
+        };
+
+        var connectionHandler = async (
+            HttpContext ctx, HttpRequest request, DevCertificateAuthority ca, ISystemClock clock,
+            Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
+            Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
+            int? syncSecago, string? clientUid, CancellationToken ct) =>
+        {
+            var cutoff = syncSecago is > 0 ? clock.UtcNow.AddSeconds(-syncSecago.Value) : (DateTimeOffset?)null;
+            var groups = await CallerGroupsAsync(ctx, groupMembers, dbf, clientUid, ct);
+            var entries = SelectProfiles(
+                repo.List()
+                    .Where(p => p.Active && p.Connection)
+                    .Where(p => cutoff is null || p.PublishTime >= cutoff),
+                groups, clientUid);
+            var apks = packages.List()
+                .Where(p => p.InstallOnConnection)
+                .Where(p => cutoff is null || p.PublishTime >= cutoff)
+                .ToList();
+            app.Logger.LogInformation(
+                "Connection profile for {ClientUid} (secago {Secago}, groups [{Groups}]): {Entries} prefs, {Apks} APKs",
+                clientUid ?? "?", syncSecago ?? -1, string.Join(",", groups), entries.Count, apks.Count);
+            return ProfileZip(request, options, ca, entries, apks, packagesDir, maps: []);
+        };
+
+        app.MapMethods("/Marti/api/tls/profile/enrollment", ["GET", "HEAD"], enrollmentHandler);
+        app.MapMethods("/Marti/api/device/profile/connection", ["GET", "HEAD"], connectionHandler);
+        // OTS also answers the short alias — some ATAK builds call it.
+        app.MapMethods("/api/connection", ["GET", "HEAD"], connectionHandler);
+
+        // --- admin CRUD (bearer-gated under /api) ---
+
+        app.MapGet("/api/profiles", () => Results.Ok(repo.List().OrderBy(p => p.PreferenceKey)));
+
+        // Export: the full profile set as JSON (the frontend offers it as a
+        // download). It round-trips through import below, preserving scope,
+        // priority and flags.
+        app.MapGet("/api/profiles/export", (ISystemClock clock) =>
+            Results.Ok(new { exportedAt = clock.UtcNow, profiles = repo.List() }));
+
+        // Import: accepts either a JSON backup ({ profiles:[…] }) or a raw ATAK
+        // preference.pref XML ({ pref:"<preferences>…" }). replace=true clears
+        // the existing set first. Fixed system keys (update-server wiring) are
+        // never imported — they're always injected server-side.
+        app.MapPost("/api/profiles/import", (ProfileImportRequest req, ISystemClock clock) =>
+        {
+            var protectedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "appMgmtEnableUpdateServer", "atakUpdateServerUrl", "repoStartupSync",
+                "deviceProfileEnableOnConnect", "updateServerCaLocation", "updateServerCaPassword",
+                "prefs_enable_channels",
+            };
+
+            var incoming = new List<DeviceProfile>();
+
+            if (req.Profiles is { Count: > 0 })
+            {
+                foreach (var p in req.Profiles)
+                {
+                    if (string.IsNullOrWhiteSpace(p.PreferenceKey) || protectedKeys.Contains(p.PreferenceKey.Trim()))
+                    {
+                        continue;
+                    }
+
+                    incoming.Add(new DeviceProfile
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        PreferenceKey = p.PreferenceKey.Trim(),
+                        PreferenceValue = p.PreferenceValue ?? "",
+                        ValueClass = string.IsNullOrWhiteSpace(p.ValueClass) ? "class java.lang.String" : p.ValueClass,
+                        Enrollment = p.Enrollment ?? true,
+                        Connection = p.Connection ?? false,
+                        Active = p.Active ?? true,
+                        EudUid = string.IsNullOrWhiteSpace(p.EudUid) ? null : p.EudUid.Trim(),
+                        AssignAll = p.AssignAll ?? (p.Groups is not { Count: > 0 }),
+                        Groups = p.Groups?.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct().ToList() ?? [],
+                        Priority = Math.Clamp(p.Priority ?? 500, 0, 1000),
+                        PublishTime = clock.UtcNow,
+                    });
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(req.Pref))
+            {
+                try
+                {
+                    // <preferences><preference><entry key class>value</entry>…
+                    var root = System.Xml.Linq.XElement.Parse(req.Pref);
+                    foreach (var e in root.Descendants("entry"))
+                    {
+                        var key = (string?)e.Attribute("key");
+                        if (string.IsNullOrWhiteSpace(key) || protectedKeys.Contains(key.Trim()))
+                        {
+                            continue;
+                        }
+
+                        incoming.Add(new DeviceProfile
+                        {
+                            Id = Guid.NewGuid().ToString(),
+                            PreferenceKey = key.Trim(),
+                            PreferenceValue = e.Value,
+                            ValueClass = (string?)e.Attribute("class") ?? "class java.lang.String",
+                            Enrollment = true,
+                            Connection = true,
+                            Active = true,
+                            AssignAll = true,
+                            Priority = 500,
+                            PublishTime = clock.UtcNow,
+                        });
+                    }
+                }
+                catch (System.Xml.XmlException ex)
+                {
+                    return Results.BadRequest(new { error = $"invalid preference.pref XML: {ex.Message}" });
+                }
+            }
+            else
+            {
+                return Results.BadRequest(new { error = "provide 'profiles' (JSON) or 'pref' (preference.pref XML)" });
+            }
+
+            if (req.Replace == true)
+            {
+                foreach (var existing in repo.List().ToList())
+                {
+                    repo.Remove(p => p.Id == existing.Id);
+                }
+            }
+
+            foreach (var p in incoming)
+            {
+                repo.Add(p);
+            }
+
+            return Results.Ok(new { imported = incoming.Count, replaced = req.Replace == true });
+        });
+
+        // "Preview as device": resolve exactly which preference entries a given
+        // user/device would receive — same group/priority/EudUid selection the
+        // Marti endpoints run — so an admin can debug delivery from the UI.
+        // Returns, per mode, the ordered entries each tagged with its scope and
+        // whether it WINS its key (first occurrence after priority ordering).
+        app.MapGet("/api/profiles/preview", async (
+            string? username, string? clientUid,
+            Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers, CancellationToken ct) =>
+        {
+            var groups = string.IsNullOrWhiteSpace(username)
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                : (await groupMembers.ListAsync(ct))
+                    .Where(m => string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase))
+                    .Select(m => m.GroupName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            object View(bool enrollment)
+            {
+                var ordered = SelectProfiles(
+                    repo.List().Where(p => p.Active && (enrollment ? p.Enrollment && p.EudUid is null : p.Connection)),
+                    groups, clientUid);
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var rows = ordered.Select(p => new
+                {
+                    key = p.PreferenceKey,
+                    value = p.PreferenceValue,
+                    scope = p.EudUid is not null ? $"device:{p.EudUid}" : p.AssignAll ? "all" : $"groups:{string.Join("/", p.Groups)}",
+                    priority = Math.Clamp(p.Priority, 0, 1000),
+                    wins = seenKeys.Add(p.PreferenceKey), // first occurrence per key wins
+                }).ToList();
+                return rows;
+            }
+
+            return Results.Ok(new
+            {
+                username,
+                clientUid,
+                groups = groups.OrderBy(g => g).ToList(),
+                enrollment = View(true),
+                connection = View(false),
+            });
+        });
+
+        app.MapPost("/api/profiles", (DeviceProfileRequest req, ISystemClock clock) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.PreferenceKey))
+            {
+                return Results.BadRequest(new { error = "preferenceKey is required" });
+            }
+
+            var profile = new DeviceProfile
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                PreferenceKey = req.PreferenceKey.Trim(),
+                PreferenceValue = req.PreferenceValue ?? "",
+                ValueClass = string.IsNullOrWhiteSpace(req.ValueClass) ? "class java.lang.String" : req.ValueClass.Trim(),
+                Enrollment = req.Enrollment ?? true,
+                Connection = req.Connection ?? false,
+                Active = req.Active ?? true,
+                EudUid = string.IsNullOrWhiteSpace(req.EudUid) ? null : req.EudUid.Trim(),
+                AssignAll = req.AssignAll ?? (req.Groups is not { Count: > 0 }),
+                Groups = req.Groups?.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct().ToList() ?? [],
+                Priority = Math.Clamp(req.Priority ?? 500, 0, 1000),
+                PublishTime = clock.UtcNow,
+            };
+            repo.Add(profile);
+            return Results.Ok(profile);
+        });
+
+        app.MapPut("/api/profiles/{id}", (string id, DeviceProfileRequest req, ISystemClock clock) =>
+        {
+            var found = repo.Update(p => p.Id == id, p =>
+            {
+                p.PreferenceKey = string.IsNullOrWhiteSpace(req.PreferenceKey) ? p.PreferenceKey : req.PreferenceKey.Trim();
+                p.PreferenceValue = req.PreferenceValue ?? p.PreferenceValue;
+                p.ValueClass = string.IsNullOrWhiteSpace(req.ValueClass) ? p.ValueClass : req.ValueClass.Trim();
+                p.Enrollment = req.Enrollment ?? p.Enrollment;
+                p.Connection = req.Connection ?? p.Connection;
+                p.Active = req.Active ?? p.Active;
+                p.EudUid = req.EudUid is null ? p.EudUid : (req.EudUid.Trim().Length == 0 ? null : req.EudUid.Trim());
+                p.AssignAll = req.AssignAll ?? p.AssignAll;
+                if (req.Groups is not null)
+                {
+                    p.Groups = req.Groups.Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct().ToList();
+                }
+
+                p.Priority = req.Priority is { } pr ? Math.Clamp(pr, 0, 1000) : p.Priority;
+                p.PublishTime = clock.UtcNow;
+                return p;
+            });
+            return found ? Results.Ok() : Results.NotFound();
+        });
+
+        app.MapDelete("/api/profiles/{id}", (string id) =>
+            repo.Remove(p => p.Id == id) ? Results.Ok(new { deleted = id }) : Results.NotFound());
+    }
+
+    /// <summary>
+    /// Resolve the calling device's GROUP (team) memberships — people-groups
+    /// from Access Control, NOT routing channels. Identity, in precedence
+    /// order: mTLS client-cert CN (CN == username by the enrollment invariant)
+    /// → HTTP Basic username (what ATAK sends on the cert-less enrollment
+    /// port) → the EUD's recorded owner via <paramref name="clientUid"/>.
+    /// Unknown callers belong to no group — only AssignAll profiles apply.
+    /// </summary>
+    private static async Task<HashSet<string>> CallerGroupsAsync(
+        HttpContext ctx, Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
+        Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
+        string? clientUid, CancellationToken ct)
+    {
+        var user = ctx.Connection.ClientCertificate?.GetNameInfo(X509NameType.SimpleName, false);
+
+        if (string.IsNullOrEmpty(user))
+        {
+            var header = ctx.Request.Headers.Authorization.ToString();
+            if (header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
+                    var sep = decoded.IndexOf(':');
+                    if (sep > 0)
+                    {
+                        user = decoded[..sep];
+                    }
+                }
+                catch (FormatException)
+                {
+                    // malformed header — stay anonymous
+                }
+            }
+        }
+
+        if (string.IsNullOrEmpty(user) && !string.IsNullOrEmpty(clientUid))
+        {
+            await using var db = await dbf.CreateDbContextAsync(ct);
+            user = (await db.Euds.FirstOrDefaultAsync(e => e.Uid == clientUid, ct))?.Username;
+        }
+
+        if (string.IsNullOrEmpty(user))
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        return (await groupMembers.ListAsync(ct))
+            .Where(m => string.Equals(m.Username, user, StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.GroupName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Pick the profiles that target this caller and order them for emission:
+    /// Priority ascending (0 = highest wins), ties broken by specificity
+    /// (device &gt; group &gt; all) then newest publish. <see cref="ProfileZip"/>
+    /// emits each preference key once, first occurrence wins, so the winning
+    /// value is deterministic server-side.
+    /// </summary>
+    private static List<DeviceProfile> SelectProfiles(
+        IEnumerable<DeviceProfile> candidates, HashSet<string> callerGroups, string? clientUid)
+    {
+        return candidates
+            .Where(p => p.EudUid is null || p.EudUid == clientUid)
+            .Where(p => p.AssignAll || p.Groups.Any(callerGroups.Contains))
+            .OrderBy(p => Math.Clamp(p.Priority, 0, 1000))
+            .ThenBy(p => p.EudUid is not null ? 0 : !p.AssignAll ? 1 : 2) // most specific first
+            .ThenByDescending(p => p.PublishTime)
+            .ToList();
+    }
+
+    private static IResult ProfileZip(
+        HttpRequest request, FtTakOptions options, DevCertificateAuthority ca,
+        IReadOnlyList<DeviceProfile> entries, IReadOnlyList<ProductPackage> apks, string packagesDir,
+        IReadOnlyList<Domain.Maps.MapSource> maps)
+    {
+        var host = !string.IsNullOrWhiteSpace(options.BaseHostname) ? options.BaseHostname : request.Host.Host;
+
+        var pref = new StringBuilder();
+        pref.Append("<?xml version='1.0' standalone='yes'?><preferences>");
+        pref.Append("<preference version=\"1\" name=\"com.atakmap.app_preferences\">");
+        AddEntry(pref, "appMgmtEnableUpdateServer", "class java.lang.Boolean", "true");
+        AddEntry(pref, "atakUpdateServerUrl", "class java.lang.String",
+            $"https://{host}:{options.Enrollment.SecureApiPort}/api/packages");
+        AddEntry(pref, "repoStartupSync", "class java.lang.Boolean", "true");
+        AddEntry(pref, "deviceProfileEnableOnConnect", "class java.lang.Boolean", "true");
+        AddEntry(pref, "updateServerCaLocation", "class java.lang.String",
+            "/storage/emulated/0/atak/cert/truststore-root.p12");
+        AddEntry(pref, "updateServerCaPassword", "class java.lang.String", "atakatak");
+        // Channels UI wiring, as OTS sends it (host-scoped enable + global flag).
+        AddEntry(pref, $"prefs_enable_channels_host-{host}", "class java.lang.String", "true");
+        AddEntry(pref, "prefs_enable_channels", "class java.lang.String", "true");
+
+        // Entries arrive priority-ordered (SelectProfiles); emit each key once,
+        // first occurrence wins — so priority 0 beats 500 beats 1000, and no
+        // profile can override the fixed update-server wiring above.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "appMgmtEnableUpdateServer", "atakUpdateServerUrl", "repoStartupSync",
+            "deviceProfileEnableOnConnect", "updateServerCaLocation", "updateServerCaPassword",
+            $"prefs_enable_channels_host-{host}", "prefs_enable_channels",
+        };
+        foreach (var e in entries)
+        {
+            if (seen.Add(e.PreferenceKey))
+            {
+                AddEntry(pref, e.PreferenceKey, e.ValueClass, e.PreferenceValue);
+            }
+        }
+
+        pref.Append("</preference></preferences>");
+
+        var manifest = new StringBuilder();
+        manifest.Append("<MissionPackageManifest version=\"2\"><Configuration>");
+        manifest.Append($"<Parameter name=\"uid\" value=\"{Guid.NewGuid()}\"/>");
+        manifest.Append("<Parameter name=\"name\" value=\"Device Profile\"/>");
+        manifest.Append("<Parameter name=\"onReceiveDelete\" value=\"true\"/>");
+        manifest.Append("</Configuration><Contents>");
+        manifest.Append($"<Content ignore=\"false\" zipEntry=\"{Folder}/preference.pref\"/>");
+        manifest.Append($"<Content ignore=\"false\" zipEntry=\"{Folder}/truststore-root.p12\"/>");
+        foreach (var apk in apks)
+        {
+            manifest.Append($"<Content ignore=\"false\" zipEntry=\"{Folder}/{X(apk.FileName)}\"/>");
+        }
+
+        var mapEntries = new List<(string Entry, string Xml)>();
+        foreach (var m in maps)
+        {
+            var safe = string.Concat(m.Name.Where(char.IsLetterOrDigit));
+            if (safe.Length == 0)
+            {
+                safe = m.Id;
+            }
+
+            var entryName = $"maps/{safe}.xml";
+            if (mapEntries.Any(e => e.Entry == entryName))
+            {
+                continue;
+            }
+
+            mapEntries.Add((entryName, MapSourceEndpoints.BuildXml(m)));
+            manifest.Append($"<Content ignore=\"false\" zipEntry=\"{X(entryName)}\"/>");
+        }
+
+        manifest.Append("</Contents></MissionPackageManifest>");
+
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteEntry(zip, "MANIFEST/manifest.xml", Encoding.UTF8.GetBytes(manifest.ToString()));
+            WriteEntry(zip, $"{Folder}/preference.pref", Encoding.UTF8.GetBytes(pref.ToString()));
+            WriteEntry(zip, $"{Folder}/truststore-root.p12", ca.TruststorePfx());
+            foreach (var (entryName, xml) in mapEntries)
+            {
+                WriteEntry(zip, entryName, Encoding.UTF8.GetBytes(xml));
+            }
+            foreach (var apk in apks)
+            {
+                var path = Path.Combine(packagesDir, Path.GetFileName(apk.FileName));
+                if (File.Exists(path))
+                {
+                    zip.CreateEntryFromFile(path, $"{Folder}/{apk.FileName}");
+                }
+            }
+        }
+
+        return Results.File(ms.ToArray(), "application/zip", "profile.zip");
+    }
+
+    private static void AddEntry(StringBuilder sb, string key, string valueClass, string value) =>
+        sb.Append($"<entry key=\"{X(key)}\" class=\"{X(valueClass)}\">{X(value)}</entry>");
+
+    private static void WriteEntry(ZipArchive zip, string path, byte[] bytes)
+    {
+        var entry = zip.CreateEntry(path, CompressionLevel.Optimal);
+        using var s = entry.Open();
+        s.Write(bytes, 0, bytes.Length);
+    }
+
+    private static string X(string value) => System.Security.SecurityElement.Escape(value) ?? value;
+}
+
+internal sealed record DeviceProfileRequest(
+    string? PreferenceKey,
+    string? PreferenceValue,
+    string? ValueClass,
+    bool? Enrollment,
+    bool? Connection,
+    bool? Active,
+    string? EudUid,
+    bool? AssignAll,
+    List<string>? Groups,
+    int? Priority);
+
+internal sealed record ProfileImportRequest(
+    List<DeviceProfileRequest>? Profiles,
+    string? Pref,
+    bool? Replace);

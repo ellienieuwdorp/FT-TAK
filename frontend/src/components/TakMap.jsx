@@ -1,0 +1,2605 @@
+// Full-bleed MapLibre GL map with imperatively-managed TAK markers.
+//
+// The React tree owns the data (members = EUDs, markers = live CoT events);
+// this component diffs that data against the live maplibre-gl Marker instances
+// so incoming `cot` frames move pins without tearing the DOM down (elements
+// are only rebuilt when a pin's rendered signature actually changes — see the
+// reconcile effect). Base layer is key-free raster (OSM / Esri satellite).
+//
+// Symbology: CoT atoms render as MIL-STD-2525 symbols (milsymbol, see
+// milsym.js); non-atom point CoT keeps the coloured dot. Frames that carry a
+// vertex ring (drawing shapes u-d-*, routes b-m-r-*) or a circle radius
+// (u-d-c-c) render as GeoJSON fill/line layers under the icon overlay.
+//
+// Marker placement: an "Add marker" toolbar toggle arms a one-shot mode —
+// clicking the map opens a small inline form (name + affiliation) that posts
+// to /api/markers; the pin itself then arrives through the normal CoT flow.
+//
+// The basemap choice and camera (center+zoom) persist to localStorage and are
+// restored before first render, so a refresh returns to the same view.
+
+import { useEffect, useRef, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import {
+  addMissionItems, createMarker, updateMarker, sendCot, getMapSources, getToken,
+  getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
+  getGeofences, updateGeofence, deleteGeofence,
+} from '../api.js';
+import { Field, SelectField } from './Field.jsx';
+import MapSettings from './MapSettings.jsx';
+import ChannelFilter from './ChannelFilter.jsx';
+import MapLegend from './MapLegend.jsx';
+import MapDrawTools from './MapDrawTools.jsx';
+import FocusAreaTool from './FocusAreaTool.jsx';
+import { cotTypeToSidc, sidcIcon } from '../milsym.js';
+import { getSettings, useSettings } from '../settings.js';
+import {
+  affiliationColor,
+  alertTypeLabel,
+  argbToRgb,
+  argbToRgba,
+  baseMarkerType,
+  casevacUrgency,
+  isAlertType,
+  isCasevacType,
+  isShapeFrame,
+  isAirType,
+  altitudeFt,
+  isStale,
+  coord,
+  dateTime,
+  affiliationLabel,
+  teamColor,
+  validPoint,
+  MARKER_TYPES,
+  STANDBY_COLOR,
+} from '../format.js';
+
+const EMERGENCY_RED = '#ef4444';
+
+// Base maps — all key-free. "Dark" is OpenStreetMap darkened with raster paint
+// (so it matches the control-surface theme without a paid dark-tile key),
+// plus plain Street and Esri Satellite, switchable in-map.
+//
+// Tiles go through the server's caching proxy (/api/tiles) rather than straight
+// to the providers: one upstream fetch serves every client of this deployment,
+// which is what OSM's tile usage policy asks for. transformRequest (below)
+// attaches the bearer token the proxy requires.
+const tileProxyUrl = (source) => `${window.location.origin}/api/tiles/${source}/{z}/{x}/{y}`;
+
+const SOURCES = {
+  osm: {
+    type: 'raster',
+    tiles: [tileProxyUrl('osm')],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: '© OpenStreetMap contributors',
+  },
+  esri: {
+    type: 'raster',
+    tiles: [tileProxyUrl('esri')],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: 'Esri, Maxar',
+  },
+};
+const BASEMAPS = [
+  { id: 'street', label: 'Street', icon: '🗺', source: 'osm', paint: {} },
+  { id: 'dark', label: 'Dark', icon: '🌙', source: 'osm', paint: { 'raster-brightness-max': 0.7, 'raster-saturation': -0.35 } },
+  { id: 'satellite', label: 'Satellite', icon: '🛰', source: 'esri', paint: {} },
+];
+const DEFAULT_BASE = 'street';
+
+/** Rough source-protocol tag for the Layers panel (display only). */
+function sourceKind(url = '') {
+  const u = url.toLowerCase();
+  if (u.includes('wmts') || u.includes('/wmts')) return 'WMTS';
+  if (u.includes('service=wms') || u.includes('/wms')) return 'WMS';
+  return 'XYZ';
+}
+
+// ---- render distance ----
+// Only objects within the viewport plus this margin become DOM markers; the
+// margin keeps ordinary pans seamless while sparing the DOM from rendering
+// the whole world's pins. The GPU track layer culls itself and is untouched.
+// The margin is the operator-tunable "Render distance" setting (km beyond
+// each view edge); out-of-range/garbage values fall back to the default.
+const RENDER_KM_DEFAULT = 20;
+
+function renderMarginKm(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 5 && n <= 200 ? n : RENDER_KM_DEFAULT;
+}
+
+/** Current viewport expanded by the render margin (degrees, lat clamped). */
+function expandedBounds(map, marginKm = RENDER_KM_DEFAULT) {
+  const b = map.getBounds();
+  // km → degrees: 1° lat ≈ 111 km; longitude shrinks by cos(lat), guarded
+  // near the poles so the pad never explodes to infinity.
+  const latMargin = marginKm / 111;
+  const midLat = (b.getNorth() + b.getSouth()) / 2;
+  const lonMargin = marginKm / (111 * Math.max(0.2, Math.cos((midLat * Math.PI) / 180)));
+  return {
+    w: b.getWest() - lonMargin,
+    e: b.getEast() + lonMargin,
+    s: Math.max(-85, b.getSouth() - latMargin),
+    n: Math.min(85, b.getNorth() + latMargin),
+  };
+}
+
+// MapLibre bounds can run past ±180 when panned across the antimeridian, so
+// check the point and both wrapped copies.
+const inRenderDistance = (lat, lon, b) =>
+  lat >= b.s && lat <= b.n &&
+  ((lon >= b.w && lon <= b.e) ||
+    (lon + 360 >= b.w && lon + 360 <= b.e) ||
+    (lon - 360 >= b.w && lon - 360 <= b.e));
+
+// Per-source overlay prefs ({ [id]: { on, opacity } }), persisted per browser.
+const OVERLAY_KEY = 'fttak.map.overlays';
+
+function loadOverlayPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(OVERLAY_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+// localStorage keys for map persistence (basemap + camera).
+const BASE_KEY = 'fttak.map.base';
+const VIEW_KEY = 'fttak.map.view';
+
+/**
+ * The basemap to show: an explicit in-map choice wins, then the settings
+ * panel's default, then street.
+ */
+function savedBase() {
+  const b = localStorage.getItem(BASE_KEY);
+  if (BASEMAPS.some((x) => x.id === b)) return b;
+  const d = getSettings().basemap;
+  return BASEMAPS.some((x) => x.id === d) ? d : DEFAULT_BASE;
+}
+
+/**
+ * The persisted camera ({ lng, lat, zoom, bearing, pitch }) or null — the
+ * full pose round-trips so a rotated/tilted view survives refresh exactly.
+ */
+function savedView() {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY));
+    if (
+      v &&
+      Number.isFinite(v.lng) &&
+      Number.isFinite(v.lat) &&
+      Number.isFinite(v.zoom) &&
+      Math.abs(v.lat) <= 90
+    ) {
+      return {
+        ...v,
+        bearing: Number.isFinite(v.bearing) ? v.bearing : 0,
+        pitch: Number.isFinite(v.pitch) ? v.pitch : 0,
+      };
+    }
+  } catch {
+    /* corrupt entry — fall through */
+  }
+  return null;
+}
+
+function buildStyle(initialBase) {
+  return {
+    version: 8,
+    // Glyph source for GL text layers (the GPU track-label layer). Without it,
+    // MapLibre silently renders no symbol text. Self-hosted from the web build
+    // (frontend/public/font/) so labels work with no external dependency and in
+    // air-gapped deployments — Noto Sans Regular, ASCII + Latin ranges, which
+    // cover callsigns.
+    glyphs: `${import.meta.env.BASE_URL}font/{fontstack}/{range}.pbf`,
+    sources: SOURCES,
+    layers: BASEMAPS.map((b) => ({
+      id: `base-${b.id}`,
+      type: 'raster',
+      source: b.source,
+      layout: { visibility: b.id === initialBase ? 'visible' : 'none' },
+      paint: b.paint,
+    })),
+  };
+}
+
+class BasemapControl {
+  constructor(initialBase) {
+    this._active = initialBase;
+    this._buttons = new Map();
+    // All selectable base-layer ids — built-ins plus server map sources added
+    // at runtime via addDynamic().
+    this._ids = BASEMAPS.map((b) => b.id);
+  }
+
+  onAdd(map) {
+    this._map = map;
+    const el = document.createElement('div');
+    el.className = 'maplibregl-ctrl maplibregl-ctrl-group basemap-ctrl';
+    el.style.cssText = 'display:flex;overflow:hidden';
+    for (const b of BASEMAPS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = b.icon; // compact icon; full name in the tooltip
+      btn.title = b.label;
+      btn.setAttribute('aria-label', b.label);
+      btn.style.cssText =
+        'padding:4px 8px;border:none;background:#15171b;color:#c3c9cf;font-size:14px;line-height:1;' +
+        'cursor:pointer;width:auto;height:auto';
+      btn.onclick = () => {
+        this.activate(b.id);
+        localStorage.setItem(BASE_KEY, b.id); // explicit choice wins over the default
+      };
+      this._buttons.set(b.id, btn);
+      el.appendChild(btn);
+    }
+    this._el = el;
+    this._paintButtons();
+    return el;
+  }
+
+  /** Switch the visible base layer + button highlight (does not persist). */
+  activate(id) {
+    if (!this._ids.includes(id) || !this._map) return;
+    this._active = id;
+    try {
+      for (const bid of this._ids) {
+        this._map.setLayoutProperty(`base-${bid}`, 'visibility', bid === id ? 'visible' : 'none');
+      }
+    } catch {
+      /* style not ready — initial visibility already matches */
+    }
+    this._paintButtons();
+  }
+
+  _paintButtons() {
+    for (const [id, btn] of this._buttons) {
+      btn.style.background = id === this._active ? '#00928f' : '#15171b';
+      btn.style.color = id === this._active ? '#fff' : '#c3c9cf';
+    }
+  }
+
+  onRemove() {
+    this._el?.remove();
+    this._map = null;
+  }
+}
+
+/**
+ * Explicit 2D/3D toggle: 3D tilts to ~60° pitch (bearing untouched), 2D
+ * animates flat. State is just the live camera (persisted with the view),
+ * so the button label tracks every pitch change, however it was made.
+ */
+class PitchControl {
+  onAdd(map) {
+    this._map = map;
+    const el = document.createElement('div');
+    el.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.style.cssText =
+      'padding:4px 10px;border:none;background:#15171b;color:#c3c9cf;font:600 11px/1 Lato,sans-serif;' +
+      'letter-spacing:.5px;text-transform:uppercase;cursor:pointer;width:auto;height:auto';
+    btn.onclick = () => {
+      const to3d = this._map.getPitch() <= 5;
+      this._map.easeTo({ pitch: to3d ? 60 : 0, duration: 500 });
+    };
+    this._btn = btn;
+    this._onPitch = () => this._paint();
+    map.on('pitch', this._onPitch);
+    el.appendChild(btn);
+    this._el = el;
+    this._paint();
+    return el;
+  }
+
+  _paint() {
+    if (!this._map || !this._btn) return;
+    const is3d = this._map.getPitch() > 5;
+    this._btn.textContent = is3d ? '2D' : '3D';
+    this._btn.title = is3d ? 'Flatten view (2D)' : 'Tilt view (3D)';
+    this._btn.style.background = is3d ? '#00928f' : '#15171b';
+    this._btn.style.color = is3d ? '#fff' : '#c3c9cf';
+  }
+
+  onRemove() {
+    this._map?.off('pitch', this._onPitch);
+    this._el?.remove();
+    this._map = null;
+  }
+}
+
+const DEFAULT_CENTER = [11.5, 48.1];
+const DEFAULT_ZOOM = 5;
+
+// ---------- Shapes (drawing polygons, routes, circles) ----------
+// (isShapeFrame / validPoint live in format.js — the roster needs them too.)
+
+/** Geodesic circle ring (≈64 segments) around [lat, lon], radius in meters. */
+function circleRing(lat, lon, radiusM, segments = 64) {
+  const R = 6371000;
+  const d = radiusM / R;
+  const lat1 = (lat * Math.PI) / 180;
+  const lon1 = (lon * Math.PI) / 180;
+  const ring = [];
+  for (let i = 0; i <= segments; i += 1) {
+    const brg = (i / segments) * 2 * Math.PI;
+    const lat2 = Math.asin(
+      Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(brg)
+    );
+    const lon2 =
+      lon1 +
+      Math.atan2(
+        Math.sin(brg) * Math.sin(d) * Math.cos(lat1),
+        Math.cos(d) - Math.sin(lat1) * Math.sin(lat2)
+      );
+    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return ring;
+}
+
+// Per-shape fill-opacity overrides (context-menu slider), persisted as one
+// JSON object keyed by CoT uid: { "<uid>": 10..100 }.
+const SHAPE_OPACITY_KEY = 'fttak.shapes.opacity';
+
+function loadShapeOverrides() {
+  try {
+    const v = JSON.parse(localStorage.getItem(SHAPE_OPACITY_KEY));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Build GeoJSON features + centered label descriptors for shape frames.
+ * Fill colour is the ARGB's RGB only — fill opacity is governed by the
+ * priority chain per-shape override > settings default > 20%, regardless of
+ * ATAK's alpha. Stroke keeps the full ARGB stroke colour. Missing colours
+ * fall back to the affiliation colour; stale shapes dim like stale pins.
+ *
+ * fillPctFor(uid) resolves the effective fill percentage for a shape.
+ */
+function toShapeData(shapeFrames, fillPctFor) {
+  const features = [];
+  const labels = [];
+  for (const f of shapeFrames) {
+    const type = f.type ?? '';
+    const stroke = argbToRgba(f.strokeColor) ?? affiliationColor(f.affiliation);
+    const fill = argbToRgb(f.fillColor) ?? argbToRgb(f.strokeColor) ?? affiliationColor(f.affiliation);
+    const dim = f.stale === true ? 0.55 : 1; // same dim factor as stale pins
+    const fillOpacity = (fillPctFor(f.uid) / 100) * dim;
+
+    let geometry = null;
+    let center = null;
+    if (type.startsWith('u-d-c-c') && Number(f.circleRadius) > 0 && validPoint(f.lat, f.lon)) {
+      geometry = {
+        type: 'Polygon',
+        coordinates: [circleRing(Number(f.lat), Number(f.lon), Number(f.circleRadius))],
+      };
+      center = [Number(f.lon), Number(f.lat)];
+    } else {
+      // Vertex list arrives as [lat, lon] pairs — flip to GeoJSON [lon, lat].
+      const coords = f.points
+        .filter((p) => Array.isArray(p) && validPoint(p[0], p[1]))
+        .map((p) => [Number(p[1]), Number(p[0])]);
+      if (coords.length < 2) continue;
+      center = [
+        coords.reduce((s, c) => s + c[0], 0) / coords.length,
+        coords.reduce((s, c) => s + c[1], 0) / coords.length,
+      ];
+      const isRoute = type.startsWith('b-m-r');
+      if (!isRoute && coords.length >= 3) {
+        const ring = coords.slice();
+        const [x0, y0] = ring[0];
+        const [xn, yn] = ring[ring.length - 1];
+        if (x0 !== xn || y0 !== yn) ring.push([x0, y0]); // close the ring
+        geometry = { type: 'Polygon', coordinates: [ring] };
+      } else {
+        geometry = { type: 'LineString', coordinates: coords };
+      }
+    }
+
+    features.push({
+      type: 'Feature',
+      geometry,
+      properties: {
+        uid: f.uid,
+        label: f.callsign || f.uid,
+        fill,
+        fillOpacity,
+        stroke,
+        strokeOpacity: dim,
+      },
+    });
+    labels.push({
+      id: `s:${f.uid}`,
+      uid: f.uid,
+      lat: center[1],
+      lon: center[0],
+      kind: 'shape',
+      color: stroke,
+      label: f.callsign || f.uid,
+      stale: f.stale === true,
+      detail: null,
+    });
+  }
+  return { fc: { type: 'FeatureCollection', features }, labels };
+}
+
+const SHAPE_SOURCE = 'tak-shapes';
+
+/** Create the shape source + fill/line layers once per map (idempotent). */
+function ensureShapeLayers(map) {
+  if (map.getSource(SHAPE_SOURCE)) return;
+  map.addSource(SHAPE_SOURCE, {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: [] },
+  });
+  // Appended above the base rasters; the icon overlay is DOM (maplibregl.Marker
+  // elements) and therefore always renders above these canvas layers.
+  map.addLayer({
+    id: 'tak-shapes-fill',
+    type: 'fill',
+    source: SHAPE_SOURCE,
+    filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: {
+      'fill-color': ['get', 'fill'],
+      'fill-opacity': ['get', 'fillOpacity'],
+    },
+  });
+  map.addLayer({
+    id: 'tak-shapes-line',
+    type: 'line',
+    source: SHAPE_SOURCE,
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: {
+      'line-color': ['get', 'stroke'],
+      'line-width': 2,
+      'line-opacity': ['get', 'strokeOpacity'],
+    },
+  });
+}
+
+// ---------- High-volume track layer (GPU) ----------
+
+// Dense automated feeds — aircraft (air dimension) and vessels (surface/sea) —
+// render on a MapLibre GL layer instead of DOM markers. A thousand ADS-B/AIS
+// tracks as DOM elements repositioned every frame janks the main thread; on the
+// GPU they're effectively free. EUDs and operator-placed markers (few, and
+// interactive) keep the DOM-marker path.
+const TRACK_SOURCE = 'tak-tracks';
+
+// Level-of-detail threshold. Below this zoom the viewport covers so much ground
+// that individual glyphs/stems are unreadable anyway, so ALL feed tracks (air
+// included, glyph icons included) ride the cheap GPU dot layer, and
+// non-critical DOM pins are suppressed past a budget. Hardcoded (not a setting)
+// because the GL layer filter below bakes the value in at layer creation.
+const LOD_ZOOM = 8;
+
+/** True for air/sea atoms — the feed-driven, high-cardinality CoT. */
+function isTrackFrame(f) {
+  return /^a-.-[AS]/.test(String(f?.type ?? ''));
+}
+
+/** Build the track source's GeoJSON (one Point feature per track). */
+function toTrackData(trackFrames, includeGlyphs = false) {
+  const features = [];
+  for (const f of trackFrames ?? []) {
+    if (!validPoint(f.lat, f.lon)) continue;
+    // Any non-dot icon (vessel/aircraft/symbol) is drawn as a DOM marker — never
+    // also as a GPU dot, so picking an icon never leaves a dot behind it.
+    // Exception: below LOD_ZOOM (includeGlyphs) those frames ARE the GPU dots —
+    // the layer filter still hides them once zoomed back past the threshold.
+    if (!includeGlyphs && f.icon && f.icon !== 'dot') continue;
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [Number(f.lon), Number(f.lat)] },
+      properties: {
+        uid: f.uid,
+        label: f.callsign || f.uid,
+        color: f.iconColor || affiliationColor(f.affiliation),
+        air: /^a-.-A/.test(String(f.type ?? '')) ? 1 : 0,
+        icon: f.icon || 'dot',
+      },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+/** Create the track source + circle/label layers once per map (idempotent). */
+function ensureTrackLayers(map) {
+  if (map.getSource(TRACK_SOURCE)) return;
+  map.addSource(TRACK_SOURCE, {
+    type: 'geojson',
+    data: { type: 'FeatureCollection', features: [] },
+  });
+  map.addLayer({
+    id: 'tak-tracks-dot',
+    type: 'circle',
+    source: TRACK_SOURCE,
+    // GL-level guarantee: a frame with a non-dot icon NEVER renders a dot,
+    // regardless of which JS path fed the source (live, poll, cache, replay).
+    // Below LOD_ZOOM everything renders as a dot — glyph tracks are routed into
+    // this source at low zoom (see the reconcile's lowLod split) because DOM
+    // glyphs at that scale are unreadable and expensive.
+    filter: ['any', ['<', ['zoom'], LOD_ZOOM], ['==', ['coalesce', ['get', 'icon'], 'dot'], 'dot']],
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.5, 10, 5, 14, 7],
+      'circle-color': ['get', 'color'],
+      'circle-stroke-color': '#0b0d10',
+      'circle-stroke-width': 1,
+      'circle-opacity': 0.9,
+    },
+  });
+  map.addLayer({
+    id: 'tak-tracks-label',
+    type: 'symbol',
+    source: TRACK_SOURCE,
+    // Labels only when zoomed in, so dense feeds don't carpet the map. The
+    // threshold is user-tunable (Map settings → Track labels from zoom); the
+    // live value is applied via setLayerZoomRange in the settings effect.
+    minzoom: Number(getSettings().trackLabelZoom) || 9,
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 10,
+      'text-offset': [0, 1.1],
+      'text-anchor': 'top',
+      'text-allow-overlap': false,
+      'text-optional': true,
+    },
+    paint: {
+      'text-color': '#cfd6dd',
+      'text-halo-color': '#0b0d10',
+      'text-halo-width': 1.2,
+    },
+  });
+}
+
+// ---------- Point pins ----------
+
+/** Flatten members + point markers into a uniform list of plottable pins.
+ *  ctx carries emergency context: { alertUids, casevacByUid } so CasEvac and
+ *  active-alert CoT render as distinct, manageable markers. */
+function toPins(members, pointFrames, ctx = {}) {
+  const { alertUids, casevacByUid } = ctx;
+  const pins = [];
+  for (const m of members ?? []) {
+    const lat = m.lastPoint?.lat;
+    const lon = m.lastPoint?.lon;
+    if (!validPoint(lat, lon)) continue;
+    // EUDs render ATAK-style: a round dot in the member's TAK team colour
+    // (not a 2525 symbol) with the contrast ring from the dot styling.
+    // Team colour is reserved for live members — standby (stale) pins go
+    // neutral grey (plus the usual dimming) until the device reports again.
+    const stale = isStale(m.lastSeen);
+    const color = stale ? STANDBY_COLOR : teamColor(m.teamName, m.affiliation ?? 'Friendly');
+    pins.push({
+      id: `m:${m.uid}`,
+      uid: m.uid,
+      type: m.type ?? null,
+      lat: Number(lat),
+      lon: Number(lon),
+      kind: 'member',
+      color,
+      sidc: null,
+      label: m.callsign || m.uid,
+      stale,
+      detail: {
+        callsign: m.callsign || m.uid,
+        line1: `${m.teamName || 'NO TEAM'} · ${m.teamRole || 'TEAM MEMBER'}`,
+        line2: m.platform || 'EUD',
+        coord: coord(lat, lon),
+        time: dateTime(m.lastSeen),
+        color,
+        aff: 'FRIENDLY',
+      },
+    });
+  }
+  for (const c of pointFrames ?? []) {
+    if (!validPoint(c.lat, c.lon)) continue;
+
+    // CasEvac — a distinct, unmistakable medevac marker.
+    if (isCasevacType(c.type)) {
+      const rec = casevacByUid?.get(c.uid);
+      const urg = casevacUrgency(rec?.medevac);
+      const title = rec?.title || c.callsign || 'CASEVAC';
+      pins.push({
+        id: `c:${c.uid}`,
+        uid: c.uid,
+        type: c.type,
+        lat: Number(c.lat),
+        lon: Number(c.lon),
+        kind: 'casevac',
+        color: EMERGENCY_RED,
+        sidc: null,
+        label: title,
+        stale: c.stale === true,
+        detail: {
+          callsign: title,
+          line1: `MEDEVAC${urg.key !== 'unknown' ? ` · ${urg.label}` : ''}`,
+          line2: rec?.medevac?.hlz_marking ? `HLZ: ${rec.medevac.hlz_marking}` : '',
+          coord: coord(c.lat, c.lon),
+          time: dateTime(c.time),
+          color: EMERGENCY_RED,
+          aff: 'MEDEVAC',
+        },
+      });
+      continue;
+    }
+
+    // Emergency alert — render only while active (uid in the active set); a
+    // cancelled/cleared alert's last frame is dropped.
+    if (isAlertType(c.type)) {
+      if (!alertUids || !alertUids.has(c.uid)) continue;
+      const label = alertTypeLabel(c.type);
+      pins.push({
+        id: `c:${c.uid}`,
+        uid: c.uid,
+        type: c.type,
+        lat: Number(c.lat),
+        lon: Number(c.lon),
+        kind: 'alert',
+        color: EMERGENCY_RED,
+        sidc: null,
+        alert: true, // reuse the pulsing-red halo
+        label,
+        stale: false,
+        detail: {
+          callsign: c.callsign || c.uid,
+          line1: label,
+          line2: '',
+          coord: coord(c.lat, c.lon),
+          time: dateTime(c.time),
+          color: EMERGENCY_RED,
+          aff: 'EMERGENCY',
+        },
+      });
+      continue;
+    }
+
+    pins.push({
+      id: `c:${c.uid}`,
+      uid: c.uid,
+      type: c.type ?? null,
+      lat: Number(c.lat),
+      lon: Number(c.lon),
+      kind: 'cot',
+      // Feed icon colour override (AIS/ADS-B) wins over the affiliation colour.
+      color: c.iconColor || affiliationColor(c.affiliation),
+      // Atoms get 2525 symbols; frames with only an ATAK iconsetPath still use
+      // the 2525 fallback (no iconset bitmap loading yet). Non-atoms keep dots.
+      sidc: cotTypeToSidc(c.type),
+      // Feed icon override (AIS/ADS-B 'Map icon' setting): dot | vessel | aircraft.
+      icon: c.icon || null,
+      // Air tracks (CoT dimension 'A') carry altitude: render an altitude stem
+      // in 3D so planes sit above their ground point at their real height.
+      air: isAirType(c.type),
+      hae: Number(c.hae) || 0,
+      label: c.callsign || c.type || c.uid,
+      stale: c.stale === true,
+      detail: {
+        callsign: c.callsign || c.uid,
+        line1: c.type || '—',
+        line2: c.teamName ? `${c.teamName} · ${c.teamRole || ''}` : '',
+        coord: coord(c.lat, c.lon),
+        time: dateTime(c.time),
+        color: affiliationColor(c.affiliation),
+        aff: affiliationLabel(c.affiliation),
+      },
+    });
+  }
+  return pins;
+}
+
+// Feed icon SVGs (AIS/ADS-B 'Map icon' setting) — crisp Material-style glyphs
+// that honour the pin colour (fill: currentColor). Unicode emoji (⛴/✈) rendered
+// inconsistently across platforms ("weird"), so these are inline SVG instead.
+// 'dot' is not here — it falls through to the normal coloured dot.
+const FEED_SVG = {
+  vessel:
+    '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M20 21c-1.39 0-2.78-.47-4-1.32-2.44 1.71-5.56 1.71-8 0C6.78 20.53 5.39 21 4 21H2v2h2c1.38 0 2.74-.35 4-.99 2.52 1.29 5.48 1.29 8 0 1.26.65 2.62.99 4 .99h2v-2h-2zM3.95 19H4c1.6 0 3.02-.88 4-2 .98 1.12 2.4 2 4 2s3.02-.88 4-2c.98 1.12 2.4 2 4 2h.05l1.89-6.68c.08-.26.06-.54-.06-.78s-.34-.42-.6-.5L20 10.62V6c0-1.1-.9-2-2-2h-3V1H9v3H6c-1.1 0-2 .9-2 2v4.62l-1.29.42c-.26.08-.48.26-.6.5s-.15.52-.06.78L3.95 19zM6 6h12v3.97L12 8 6 9.97V6z"/></svg>',
+  aircraft:
+    '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
+};
+
+function buildMarkerEl(pin) {
+  const el = document.createElement('div');
+  // Feed icon override: 'vessel'/'aircraft' draw an SVG glyph; 'symbol' (or no
+  // override) draws the MIL-STD-2525 symbol; 'dot' draws a plain coloured dot.
+  // So any non-dot icon suppresses the plain dot.
+  const glyph = pin.icon ? FEED_SVG[pin.icon] : null; // vessel/aircraft only
+  const wantSym = (!pin.icon || pin.icon === 'symbol') && pin.kind !== 'shape' && pin.sidc;
+  const icon = !glyph && wantSym ? sidcIcon(pin.sidc) : null;
+
+  const alertCls = pin.alert ? ' tak-marker--alert' : '';
+
+  if (pin.kind === 'shape') {
+    // Centered shape callsign — label only, the geometry lives in GL layers.
+    el.className = `tak-marker tak-marker--shape${pin.stale ? ' tak-marker--stale' : ''}${alertCls}`;
+    const label = document.createElement('div');
+    label.className = 'tak-marker__label tak-marker__label--shape';
+    label.textContent = pin.label;
+    el.append(label);
+    return el;
+  }
+
+  // CasEvac / alert — a bold emergency glyph rather than a plain dot.
+  if (pin.kind === 'casevac' || pin.kind === 'alert') {
+    el.className = `tak-marker tak-marker--${pin.kind}${pin.stale ? ' tak-marker--stale' : ''}${alertCls}`;
+    const glyph = document.createElement('div');
+    glyph.className = `tak-marker__emergency tak-marker__emergency--${pin.kind}`;
+    glyph.textContent = pin.kind === 'casevac' ? '✚' : '⚠';
+    const label = document.createElement('div');
+    label.className = 'tak-marker__label';
+    label.textContent = pin.label;
+    el.append(glyph, label);
+    return el;
+  }
+
+  const airCls = pin.air ? ' tak-marker--air' : '';
+  el.className = `tak-marker tak-marker--${pin.kind}${pin.stale ? ' tak-marker--stale' : ''}${icon ? ' tak-marker--sym' : ''}${alertCls}${airCls}`;
+
+  // Air track: a vertical stem from the ground point up to the lifted icon,
+  // plus a ground shadow — the ATAK-style altitude leader line. Heights are
+  // driven by --lift (set live from altitude + pitch), so it collapses flat in
+  // 2D and grows as you tilt. Appended first so the icon paints on top.
+  if (pin.air) {
+    const shadow = document.createElement('div');
+    shadow.className = 'tak-marker__ground';
+    const stem = document.createElement('div');
+    stem.className = 'tak-marker__stem';
+    el.append(shadow, stem);
+  }
+
+  if (glyph) {
+    // Feed glyph (vessel/aircraft) — an inline SVG tinted to the pin colour;
+    // uses the dot class so the zoom-scale + air-lift transforms still apply.
+    const g = document.createElement('div');
+    g.className = 'tak-marker__feedglyph'; // NO __dot class — nothing circle-shaped to leak through
+    g.style.color = pin.color;
+    g.innerHTML = glyph;
+    el.append(g);
+  } else if (icon) {
+    el.style.width = `${icon.width}px`;
+    el.style.height = `${icon.height}px`;
+    const img = document.createElement('img');
+    img.className = 'tak-marker__sym';
+    img.src = icon.url;
+    img.width = icon.width;
+    img.height = icon.height;
+    img.alt = '';
+    img.draggable = false;
+    el.append(img);
+  } else {
+    const dot = document.createElement('div');
+    dot.className = 'tak-marker__dot';
+    dot.style.background = pin.color;
+    el.append(dot);
+  }
+  const label = document.createElement('div');
+  label.className = 'tak-marker__label';
+  // Air tracks append their altitude (ft) so the leader line reads like ATAK.
+  label.textContent = pin.air && pin.hae ? `${pin.label}  ${altitudeFt(pin.hae).toLocaleString()}ft` : pin.label;
+  el.append(label);
+  return el;
+}
+
+/**
+ * What a pin looks like on screen — compared between reconciles so marker DOM
+ * (and popup HTML) is only rebuilt when something visible actually changed.
+ * Rebuilding every tick was the source of the reported screen flicker.
+ */
+function pinSignature(pin) {
+  // ONLY fields that change the pin's visual element belong here. `pin.detail`
+  // (callsign popup: coord + time) changes on every position update, so
+  // including it rebuilt the icon's DOM on every move — a constant flicker with
+  // a live feed. Detail is refreshed on the popup separately, without a rebuild.
+  return JSON.stringify([pin.kind, pin.color, pin.sidc ?? null, pin.icon ?? null, pin.label, pin.stale, pin.alert ?? false]);
+}
+
+function popupHtml(d) {
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  return `
+    <div class="map-popup">
+      <div class="map-popup__head">
+        <span class="map-popup__dot" style="background:${esc(d.color)}"></span>
+        <span class="map-popup__name">${esc(d.callsign)}</span>
+      </div>
+      <div class="map-popup__aff" style="color:${esc(d.color)}">${esc(d.aff)}</div>
+      <div class="map-popup__line">${esc(d.line1)}</div>
+      ${d.line2 ? `<div class="map-popup__line">${esc(d.line2)}</div>` : ''}
+      <div class="map-popup__kv"><span>POS</span><b>${esc(d.coord)}</b></div>
+      <div class="map-popup__kv"><span>TIME</span><b>${esc(d.time)}</b></div>
+    </div>`;
+}
+
+// The inline marker form, floated at the click position and keyed by the
+// draft so each open starts clean. Two modes, same surface:
+//   create (no draft.uid): POST /api/markers at draft.lat/lon.
+//   edit   (draft.uid):    PUT /api/markers/{uid} — name always sent, type
+//                          only when the select moved off its pre-filled
+//                          value (so longer atoms stay unchanged unless the
+//                          operator explicitly re-affiliates the marker).
+function MarkerForm({ draft, onClose, onDone }) {
+  const editing = Boolean(draft.uid);
+  const initialType = draft.type ?? 'a-u-G';
+  const [name, setName] = useState(draft.name ?? '');
+  const [type, setType] = useState(initialType);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    const res = editing
+      ? await updateMarker(draft.uid, {
+          name: trimmed,
+          ...(type !== initialType ? { type } : {}),
+        })
+      : await createMarker({ lat: draft.lat, lon: draft.lon, type, name: trimmed });
+    setBusy(false);
+    if (res.ok) onDone();
+    else {
+      setError(
+        res.body?.error ||
+          (editing ? 'Update failed — check the link and try again.' : 'Placement failed — check the link and try again.')
+      );
+    }
+  };
+
+  return (
+    <form className="marker-form" style={{ left: draft.x, top: draft.y }} onSubmit={submit}>
+      <div className="marker-form__title">{editing ? 'Edit Marker' : 'New Marker'}</div>
+      <div className="marker-form__coord">{coord(draft.lat, draft.lon)}</div>
+      <Field label="Name" value={name} onChange={setName} placeholder="Callsign" autoFocus maxLength={64} />
+      <SelectField label="Affiliation" value={type} onChange={setType} options={MARKER_TYPES} />
+      {error && <div className="form-feedback form-feedback--error">{error}</div>}
+      <div className="marker-form__actions">
+        <button type="submit" className="btn btn--sm" disabled={busy || !name.trim()}>
+          {busy ? (editing ? 'Saving' : 'Placing') : editing ? 'Save' : 'Place'}
+        </button>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// The Layers-panel "Download new area" flow: after the admin drags a box, this
+// dialog picks source/zooms, shows the server's tile estimate, and queues the
+// download (it lands in Admin → Offline Maps, and in the Layers panel when done).
+function AreaDownloadForm({ area, onClose }) {
+  const [name, setName] = useState('');
+  const [sources, setSources] = useState([]);
+  const [source, setSource] = useState('osm');
+  const [minZoom, setMinZoom] = useState('10');
+  const [maxZoom, setMaxZoom] = useState('14');
+  const [estimate, setEstimate] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [queued, setQueued] = useState(null);
+
+  useEffect(() => {
+    getOfflineMaps().then((r) => {
+      if (r?.sources) setSources(r.sources);
+    });
+  }, []);
+
+  const body = () => ({
+    name: name.trim() || 'Offline area',
+    source,
+    minZoom: Number(minZoom),
+    maxZoom: Number(maxZoom),
+    minLat: area.minLat,
+    minLon: area.minLon,
+    maxLat: area.maxLat,
+    maxLon: area.maxLon,
+  });
+
+  useEffect(() => {
+    let gone = false;
+    if (!Number.isFinite(Number(minZoom)) || !Number.isFinite(Number(maxZoom))) return undefined;
+    estimateOfflineMap(body()).then((r) => {
+      if (!gone) setEstimate(r.ok ? r.body : null);
+    });
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, minZoom, maxZoom]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await createOfflineMap(body());
+    setBusy(false);
+    if (res.ok) setQueued(res.body);
+    else setError(res.body?.error || 'Could not queue the download.');
+  };
+
+  return (
+    <form
+      className="marker-form"
+      style={{ left: '50%', top: 96, transform: 'translateX(-50%)' }}
+      onSubmit={submit}
+    >
+      <div className="marker-form__title">Download Offline Map</div>
+      <div className="marker-form__coord">
+        {area.minLat.toFixed(3)}, {area.minLon.toFixed(3)} → {area.maxLat.toFixed(3)}, {area.maxLon.toFixed(3)}
+      </div>
+      {queued ? (
+        <>
+          <div className="form-feedback form-feedback--ok">
+            Queued “{queued.name}” ({queued.tilesTotal.toLocaleString()} tiles). Track it in
+            Admin → Offline Maps; once done it appears here under Layers → Offline maps.
+          </div>
+          <div className="marker-form__actions">
+            <button type="button" className="btn btn--sm" onClick={onClose}>
+              Close
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <Field label="Name" value={name} onChange={setName} placeholder="AO name" autoFocus maxLength={64} />
+          <SelectField
+            label="Map source"
+            value={source}
+            onChange={setSource}
+            options={sources.length
+              ? sources.map((s) => ({ value: s.id, label: `${s.label} (max z${s.maxZoom})` }))
+              : [{ value: 'osm', label: 'OpenStreetMap' }]}
+          />
+          <Field label="Min zoom" value={minZoom} onChange={setMinZoom} />
+          <Field label="Max zoom" value={maxZoom} onChange={setMaxZoom} />
+          {estimate && (
+            <div className="marker-form__coord">
+              ≈ {estimate.tiles.toLocaleString()} tiles · ~{Math.max(1, Math.round(estimate.approxMb))} MB
+              {estimate.tiles > estimate.maxTiles ? ' — over the cap, lower the zoom' : ''}
+            </div>
+          )}
+          {error && <div className="form-feedback form-feedback--error">{error}</div>}
+          <div className="marker-form__actions">
+            <button type="submit" className="btn btn--sm" disabled={busy || !name.trim()}>
+              {busy ? 'Queuing' : 'Download'}
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
+
+export default function TakMap({
+  members,
+  markers,
+  onReady,
+  onDeleteMarker,
+  missions,
+  onMissionsChanged,
+  hiddenUids,
+  alertUids,
+  channels,
+  casevacs,
+  onDeleteCasevac,
+  onCancelAlert,
+}) {
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerMapRef = useRef(new Map());
+  const loadedRef = useRef(false);
+  const fittedRef = useRef(false);
+  const shapeDataRef = useRef(null); // latest shape FeatureCollection
+  const shapeJsonRef = useRef(''); // its serialised form, to skip no-op setData
+  const trackDataRef = useRef(null); // latest GPU track FeatureCollection
+  const trackJsonRef = useRef(''); // its serialised form, to skip no-op setData
+  const baseCtrlRef = useRef(null); // BasemapControl instance (live default switch)
+  const [failed, setFailed] = useState(false);
+  const settings = useSettings();
+
+  // Add-marker mode: the toolbar arms it, the next map click opens the form.
+  // The map's click handler is registered once, so it reads the mode via a ref.
+  const [addMode, setAddMode] = useState(false);
+  // Flips true once the map instance is live, so rail children that need it
+  // (the geofence/casevac draw tools) mount with a real map.
+  const [mapReady, setMapReady] = useState(false);
+  // Bumped on moveend so the reconcile re-runs viewport culling after pans/zooms.
+  const [viewEpoch, setViewEpoch] = useState(0);
+  // DOM pins suppressed by the low-zoom LOD budget — drives the "Zoom in to
+  // load N more markers" chip. 0 whenever zoom >= LOD_ZOOM or under budget.
+  const [lodSuppressed, setLodSuppressed] = useState(0);
+  const [draft, setDraft] = useState(null); // { id, lat, lon, x, y }
+  const addModeRef = useRef(false);
+  addModeRef.current = addMode;
+
+  // Right-click context menu + per-shape fill-opacity overrides.
+  const [menu, setMenu] = useState(null); // { kind:'map'|'pin'|'shape', x, y, ... }
+  const [shapeOverrides, setShapeOverrides] = useState(loadShapeOverrides);
+  const [sendOpen, setSendOpen] = useState(false); // "Send to…" contact list expanded
+  const [missionOpen, setMissionOpen] = useState(false); // "Add to mission ›" list expanded
+  const [sendState, setSendState] = useState(null); // { ok, label } action feedback
+  // Multi-select: arm 'box' (drag a rectangle) or 'lasso' (freehand ring),
+  // release computes the hit set; a floating bar offers bulk actions.
+  const [selectMode, setSelectMode] = useState(null); // 'box' | 'lasso' | null
+  const [selected, setSelected] = useState(() => new Set()); // pin uids
+  const selectModeRef = useRef(null);
+  const [bulkState, setBulkState] = useState(null); // transient feedback line
+
+  // Layers drawer: closed unless the user left it open — remembered per browser.
+  const [layersOpen, setLayersOpen] = useState(() => localStorage.getItem('fttak.map.layersOpen') === '1');
+  const toggleLayers = (next) => {
+    setLayersOpen((prev) => {
+      const v = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem('fttak.map.layersOpen', v ? '1' : '0');
+      } catch {
+        /* storage disabled */
+      }
+      return v;
+    });
+  };
+  const [mapSources, setMapSources] = useState([]); // server map sources, for the panel
+  const [overlays, setOverlays] = useState({}); // { [sourceId]: { on, opacity } }
+  const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
+  const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
+  const [activeBase, setActiveBase] = useState(savedBase()); // selected layer id
+  const menuElRef = useRef(null);
+  const openMenuRef = useRef(null); // map-level opener (map/shape targets)
+  const pinMenuRef = useRef(null); // pin-element opener (reads live pin data)
+  const applyAltitudeRef = useRef(null); // lift air tracks after a reconcile
+
+  const openMenu = (m) => {
+    setSendOpen(false);
+    setMissionOpen(false);
+    setSendState(null);
+    setMenu(m);
+  };
+
+  /** Clamp a menu anchor so the panel stays inside the map viewport (the
+   *  layered menu — object section + map section — can reach ~300px tall). */
+  const clampMenu = (m) => {
+    const box = mapRef.current?.getContainer();
+    if (!box) return m;
+    return {
+      ...m,
+      x: Math.min(Math.max(m.x, 8), Math.max(8, box.clientWidth - 212)),
+      y: Math.min(Math.max(m.y, 8), Math.max(8, box.clientHeight - (m.object ? 300 : 110))),
+    };
+  };
+  // Menu payload is layered: { x, y, lat, lon, object } — lat/lon are always
+  // the clicked map location (so the generic "Add marker here" / "Copy
+  // coordinates" section is available everywhere), object is the hit pin or
+  // shape (topmost) or null on empty map.
+  openMenuRef.current = (m) => openMenu(clampMenu(m));
+  pinMenuRef.current = (id, ev) => {
+    const entry = markerMapRef.current.get(id);
+    const map = mapRef.current;
+    if (!entry?.pin || !map) return;
+    const p = entry.pin;
+    const rect = map.getContainer().getBoundingClientRect();
+    const pos = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+    const ll = map.unproject([pos.x, pos.y]); // the actual clicked spot
+    let object;
+    if (p.kind === 'shape') {
+      object = { kind: 'shape', uid: p.uid, label: p.label };
+    } else if (p.kind === 'casevac' || p.kind === 'alert') {
+      object = { kind: p.kind, uid: p.uid, label: p.label, lat: p.lat, lon: p.lon };
+    } else {
+      // Never offer edit/delete on live EUD self-position pins: roster
+      // members (kind 'member') and presence-typed atoms.
+      const isEud = p.kind === 'member' || String(p.type ?? '').startsWith('a-f-G-U');
+      object = {
+        kind: 'pin',
+        uid: p.uid,
+        label: p.label,
+        type: p.type,
+        lat: p.lat,
+        lon: p.lon,
+        deletable: !isEud,
+      };
+    }
+    openMenu(clampMenu({ ...pos, lat: ll.lat, lon: ll.lng, object }));
+  };
+
+  // Create the map once. WebGL can be unavailable (headless, blocked GPU, old
+  // browser) — a failure here must not blank the whole operator view, so fall
+  // back to a notice and keep the roster/comms usable.
+  useEffect(() => {
+    let map;
+    const view = savedView();
+    // A restored camera wins over the one-time auto-fit to fielded positions.
+    if (view) fittedRef.current = true;
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: buildStyle(savedBase()),
+        center: view ? [view.lng, view.lat] : DEFAULT_CENTER,
+        zoom: view ? view.zoom : DEFAULT_ZOOM,
+        bearing: view ? view.bearing : 0,
+        pitch: view ? view.pitch : 0,
+        attributionControl: { compact: true },
+        // The server's tile proxy sits behind the API auth gate — attach the
+        // bearer token to its requests (and only its requests).
+        transformRequest: (url) => {
+          if (url.includes('/api/tiles/') || url.includes('/api/offlinemaps/')) {
+            const token = getToken();
+            if (token) return { url, headers: { Authorization: `Bearer ${token}` } };
+          }
+          return undefined;
+        },
+      });
+    } catch (err) {
+      console.error('MapLibre init failed', err);
+      setFailed(true);
+      return undefined;
+    }
+    map.on('error', () => {}); // swallow transient raster tile errors
+    // Top-left maplibre stack, aligned to one gutter: the compact basemap
+    // switcher, then the zoom/compass cluster, then the 2D/3D toggle — a single
+    // tidy column under the LIVE chip. The action icons sit just to its right.
+    const baseCtrl = new BasemapControl(savedBase());
+    map.addControl(baseCtrl, 'top-left');
+    baseCtrlRef.current = baseCtrl;
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
+      'top-left'
+    );
+    map.addControl(new PitchControl(), 'top-left');
+
+    // Scale bar (bottom-left). Clicking it cycles the unit on the fly:
+    // metric → imperial → nautical. The chosen unit persists per browser.
+    const scaleUnits = ['metric', 'imperial', 'nautical'];
+    const storedUnit = localStorage.getItem('fttak.map.scaleUnit');
+    const scaleCtrl = new maplibregl.ScaleControl({
+      maxWidth: 120,
+      unit: scaleUnits.includes(storedUnit) ? storedUnit : 'metric',
+    });
+    map.addControl(scaleCtrl, 'bottom-left');
+    const scaleEl = scaleCtrl._container;
+    if (scaleEl) {
+      scaleEl.style.cursor = 'pointer';
+      scaleEl.title = 'Click to switch units (metric / imperial / nautical)';
+      scaleEl.addEventListener('click', () => {
+        const next =
+          scaleUnits[(scaleUnits.indexOf(scaleCtrl.options.unit) + 1) % scaleUnits.length];
+        scaleCtrl.setUnit(next);
+        localStorage.setItem('fttak.map.scaleUnit', next);
+      });
+    }
+
+    // Right-click: suppress the browser menu and open ours. Pins handle their
+    // own contextmenu (and stop propagation), so this path only has to
+    // distinguish shape geometry (hit-test the GL layers) from empty map.
+    map.on('contextmenu', (e) => {
+      e.originalEvent?.preventDefault();
+      const layers = ['tak-shapes-fill', 'tak-shapes-line'].filter((l) => map.getLayer(l));
+      const hits = layers.length ? map.queryRenderedFeatures(e.point, { layers }) : [];
+      const shape = hits.find((h) => h.properties?.uid); // topmost hit wins
+      // Geofences render in MapDrawTools under their own source; a shape hit
+      // wins (it draws above), otherwise offer the fence menu.
+      const fenceLayers = ['fttak-geofences-fill', 'fttak-geofences-line'].filter((l) => map.getLayer(l));
+      const fenceHits = !shape && fenceLayers.length
+        ? map.queryRenderedFeatures(e.point, { layers: fenceLayers })
+        : [];
+      const fence = fenceHits.find((h) => h.properties?.id != null);
+      openMenuRef.current?.({
+        x: e.point.x,
+        y: e.point.y,
+        lat: e.lngLat.lat,
+        lon: e.lngLat.lng,
+        object: shape
+          ? { kind: 'shape', uid: shape.properties.uid, label: shape.properties.label }
+          : fence
+            ? {
+                kind: 'fence',
+                id: fence.properties.id,
+                label: fence.properties.name,
+                active: fence.properties.active === true || fence.properties.active === 'true',
+              }
+            : null,
+      });
+    });
+
+    map.on('click', (e) => {
+      if (!addModeRef.current) return;
+      // Keep the placement form on-screen: clamp the anchor so the panel
+      // (≈240×250) never slides off the right/bottom edge of the map.
+      const box = map.getContainer();
+      const x = Math.min(Math.max(e.point.x, 12), Math.max(12, box.clientWidth - 252));
+      const y = Math.min(Math.max(e.point.y, 12), Math.max(12, box.clientHeight - 262));
+      setDraft({ id: Date.now(), lat: e.lngLat.lat, lon: e.lngLat.lng, x, y });
+    });
+
+    // Persist the camera on moveend (debounced — fitBounds/flyTo and drag
+    // gestures can fire several times in quick succession).
+    let viewTimer = null;
+    // Shrink DOM pins as the camera zooms out (full size at z≥13, down to 50%
+    // by z≤10) via a CSS var — MapLibre owns each marker root's transform, so
+    // the children scale instead (see .tak-marker > * in theme.css).
+    const applyMarkerScale = () => {
+      const z = map.getZoom();
+      const el = containerRef.current;
+      if (!el) return;
+      // Full size at z≥13, shrinking to a 35% floor by regional zoom.
+      el.style.setProperty('--marker-scale', Math.max(0.35, Math.min(1, (z - 5) / 8)).toFixed(3));
+      // Wide zooms: hundreds of callsign labels (e.g. an AIS feed) bury the
+      // map — auto-hide them below z11; hovering a pin still reveals its name.
+      el.classList.toggle('operator__map--far', z < 11);
+    };
+    map.on('zoom', applyMarkerScale);
+    applyMarkerScale();
+
+    // Altitude stem: lift each air track's icon off the ground by the true
+    // screen projection of its altitude at the current tilt — hae metres ÷
+    // metres-per-pixel × sin(pitch). Collapses to 0 in 2D (sin 0), grows as you
+    // tilt into 3D. Clamped so a high-altitude track zoomed in stays on-screen.
+    const applyAltitude = () => {
+      const pitch = map.getPitch();
+      const zoom = map.getZoom();
+      const sinP = Math.sin((pitch * Math.PI) / 180);
+      for (const entry of markerMapRef.current.values()) {
+        const pin = entry.pin;
+        const elm = entry.marker.getElement();
+        if (!pin?.air || !elm) continue;
+        const lat = pin.lat ?? map.getCenter().lat;
+        const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+        const liftPx = Math.max(0, Math.min(600, ((pin.hae || 0) / mpp) * sinP));
+        elm.style.setProperty('--lift', `${liftPx.toFixed(1)}px`);
+        // Keep the altitude readout live without rebuilding the icon. Only write
+        // when the text actually changes — assigning textContent replaces the
+        // text node even if the string is identical, which flickered the label
+        // on every reconcile/move (the reported ~5s flash, ADS-B update rate).
+        const lbl = elm.querySelector('.tak-marker__label');
+        const next = pin.hae ? `${pin.label}  ${altitudeFt(pin.hae).toLocaleString()}ft` : pin.label;
+        if (lbl && lbl.textContent !== next) {
+          lbl.textContent = next;
+        }
+      }
+    };
+    applyAltitudeRef.current = applyAltitude;
+    map.on('zoom', applyAltitude);
+    map.on('pitch', applyAltitude);
+    map.on('move', applyAltitude);
+    applyAltitude();
+
+    map.on('moveend', () => {
+      clearTimeout(viewTimer);
+      viewTimer = setTimeout(() => {
+        try {
+          const c = map.getCenter();
+          localStorage.setItem(
+            VIEW_KEY,
+            JSON.stringify({
+              lng: c.lng,
+              lat: c.lat,
+              zoom: map.getZoom(),
+              bearing: map.getBearing(),
+              pitch: map.getPitch(),
+            })
+          );
+        } catch {
+          /* map gone or storage unavailable */
+        }
+      }, 300);
+    });
+
+    map.on('load', () => {
+      loadedRef.current = true;
+      ensureShapeLayers(map);
+      if (shapeDataRef.current) {
+        map.getSource(SHAPE_SOURCE).setData(shapeDataRef.current);
+      }
+      ensureTrackLayers(map);
+      if (trackDataRef.current) {
+        map.getSource(TRACK_SOURCE).setData(trackDataRef.current);
+      }
+      map.resize();
+      if (onReady) onReady(map);
+
+      // Server-defined ATAK map sources become selectable base layers in the
+      // switcher. Built-ins (OSM/Esri) are skipped — Street/Dark/Satellite
+      // already cover them — so only user-added sources appear.
+      // Server-defined ATAK map sources become toggleable raster OVERLAYS with
+      // per-source opacity (the Layers panel's checkbox+slider rows), rendered
+      // above the base map but under every marker/shape layer.
+      getMapSources().then((sources) => {
+        const m = mapRef.current;
+        if (!Array.isArray(sources) || !m) return;
+        const custom = sources.filter((s) => !s.builtIn && s.webUrl);
+        const prefs = loadOverlayPrefs();
+        const firstNonBase = m.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+        const state = {};
+        for (const s of custom) {
+          const st = { on: prefs[s.id]?.on ?? false, opacity: prefs[s.id]?.opacity ?? 100 };
+          // Plain XYZ sources route through the server's tile cache; anything
+          // the proxy can't template (WMS-style URLs) stays direct.
+          const isXyz = ['{z}', '{x}', '{y}'].every((p) => s.webUrl.includes(p));
+          try {
+            if (!m.getSource(`src-${s.id}`)) {
+              m.addSource(`src-${s.id}`, {
+                type: 'raster',
+                tiles: [isXyz ? tileProxyUrl(s.id) : s.webUrl],
+                tileSize: 256,
+                maxzoom: s.maxZoom ?? 19,
+              });
+            }
+            if (!m.getLayer(`ovl-${s.id}`)) {
+              m.addLayer({
+                id: `ovl-${s.id}`,
+                type: 'raster',
+                source: `src-${s.id}`,
+                layout: { visibility: st.on ? 'visible' : 'none' },
+                paint: { 'raster-opacity': st.opacity / 100 },
+              }, firstNonBase);
+            }
+          } catch {
+            continue; // malformed url — skip this source, keep the rest
+          }
+          state[s.id] = st;
+        }
+        setMapSources(custom.map((s) => ({ id: s.id, name: s.name, type: sourceKind(s.webUrl) })));
+        setOverlays((prev) => ({ ...prev, ...state }));
+      });
+
+      // Offline maps stored on the server become toggleable layers too, served
+      // straight from their MBTiles — they keep working with no internet.
+      getOfflineMapLayers().then((layers) => {
+        const m = mapRef.current;
+        if (!Array.isArray(layers) || !m) return;
+        const prefs = loadOverlayPrefs();
+        const firstNonBase = m.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+        const state = {};
+        for (const l of layers) {
+          const key = `off-${l.id}`;
+          const st = { on: prefs[key]?.on ?? false, opacity: prefs[key]?.opacity ?? 100 };
+          try {
+            if (!m.getSource(`src-${key}`)) {
+              m.addSource(`src-${key}`, {
+                type: 'raster',
+                tiles: [`${window.location.origin}/api/offlinemaps/${l.id}/tiles/{z}/{x}/{y}`],
+                tileSize: 256,
+                // maxzoom lets MapLibre overzoom the deepest stored level, so
+                // the layer stays readable past what was downloaded.
+                maxzoom: l.maxZoom ?? 19,
+                bounds: Array.isArray(l.bounds) && l.bounds.length === 4 ? l.bounds : undefined,
+              });
+            }
+            if (!m.getLayer(`ovl-${key}`)) {
+              m.addLayer({
+                id: `ovl-${key}`,
+                type: 'raster',
+                source: `src-${key}`,
+                layout: { visibility: st.on ? 'visible' : 'none' },
+                paint: { 'raster-opacity': st.opacity / 100 },
+              }, firstNonBase);
+            }
+          } catch {
+            continue;
+          }
+          state[key] = st;
+        }
+        setOfflineLayers(layers);
+        setOverlays((prev) => ({ ...prev, ...state }));
+      });
+
+      // The download-area tool is admin-only (it queues server-side downloads).
+      getMe().then((who) => setIsAdminUser(who?.role === 'administrator'));
+    });
+    mapRef.current = map;
+    setMapReady(true);
+    map.on('moveend', () => setViewEpoch((v) => v + 1)); // re-cull DOM pins to the new view
+
+    // MapLibre sizes its canvas from the container at construction time, which
+    // can be before flex layout settles (→ a short map). Keep the canvas matched
+    // to the container with a ResizeObserver (also handles the roster collapse).
+    const observer = new ResizeObserver(() => {
+      try {
+        map.resize();
+      } catch {
+        /* map gone */
+      }
+    });
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
+    }
+
+    return () => {
+      observer.disconnect();
+      clearTimeout(viewTimer);
+      try {
+        map.remove();
+      } catch {
+        /* already gone */
+      }
+      mapRef.current = null;
+      setMapReady(false);
+      baseCtrlRef.current = null;
+      markerMapRef.current.clear();
+      loadedRef.current = false;
+      fittedRef.current = false;
+      shapeDataRef.current = null;
+      shapeJsonRef.current = '';
+      trackDataRef.current = null;
+      trackJsonRef.current = '';
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Crosshair cursor while placing.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor = addMode ? 'crosshair' : '';
+  }, [addMode]);
+
+  // ---- multi-select (box / lasso) ----
+  // While a mode is armed the map pan is suspended so the drag draws the
+  // selection region instead of moving the camera; Esc cancels.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    selectModeRef.current = selectMode;
+    if (selectMode) {
+      map.dragPan.disable();
+      map.getCanvas().style.cursor = 'crosshair';
+    } else {
+      map.dragPan.enable();
+      map.getCanvas().style.cursor = addMode ? 'crosshair' : '';
+    }
+  }, [selectMode, addMode]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+
+    let overlay = null; // the drawn rect (div) or lasso (svg path)
+    let pts = []; // px points of the drag
+    let dragging = false;
+
+    const relative = (ev) => {
+      const r = el.getBoundingClientRect();
+      return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    };
+
+    const clearOverlay = () => {
+      overlay?.remove();
+      overlay = null;
+    };
+
+    const insideRect = (p, a, b) =>
+      p.x >= Math.min(a.x, b.x) && p.x <= Math.max(a.x, b.x) &&
+      p.y >= Math.min(a.y, b.y) && p.y <= Math.max(a.y, b.y);
+
+    // Standard ray-cast point-in-polygon on the px ring.
+    const insidePoly = (p, ring) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+        const a = ring[i];
+        const b = ring[j];
+        if ((a.y > p.y) !== (b.y > p.y) &&
+            p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+
+    const finish = () => {
+      const map = mapRef.current;
+      const mode = selectModeRef.current;
+      if (!map || !mode || pts.length < 2) {
+        clearOverlay();
+        dragging = false;
+        return;
+      }
+
+      // The download-area tool reuses the box drag, but the result is a bbox
+      // for the offline-map dialog rather than a selection.
+      if (mode === 'area') {
+        const a = map.unproject([pts[0].x, pts[0].y]);
+        const b = map.unproject([pts[pts.length - 1].x, pts[pts.length - 1].y]);
+        setAreaDraft({
+          minLat: Math.min(a.lat, b.lat),
+          maxLat: Math.max(a.lat, b.lat),
+          minLon: Math.min(a.lng, b.lng),
+          maxLon: Math.max(a.lng, b.lng),
+        });
+        setSelectMode(null);
+        clearOverlay();
+        dragging = false;
+        return;
+      }
+
+      const hit = new Set();
+      for (const entry of markerMapRef.current.values()) {
+        const pin = entry.pin;
+        if (!pin?.uid) continue;
+        const px = map.project(entry.marker.getLngLat());
+        const isIn = mode === 'box'
+          ? insideRect(px, pts[0], pts[pts.length - 1])
+          : insidePoly(px, pts);
+        if (isIn) hit.add(pin.uid);
+      }
+
+      setSelected(hit);
+      setSelectMode(null); // one-shot: release returns the map to normal
+      clearOverlay();
+      dragging = false;
+    };
+
+    const onDown = (ev) => {
+      if (!selectModeRef.current || ev.button !== 0) return;
+      ev.preventDefault();
+      dragging = true;
+      pts = [relative(ev)];
+      if (selectModeRef.current !== 'lasso') {
+        overlay = document.createElement('div');
+        overlay.className = 'select-rect';
+        el.appendChild(overlay);
+      } else {
+        overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        overlay.setAttribute('class', 'select-lasso');
+        overlay.innerHTML = '<path d="" />';
+        el.appendChild(overlay);
+      }
+    };
+
+    const onMove = (ev) => {
+      if (!dragging || !overlay) return;
+      const p = relative(ev);
+      if (selectModeRef.current !== 'lasso') {
+        pts = [pts[0], p];
+        const [a, b] = pts;
+        Object.assign(overlay.style, {
+          left: `${Math.min(a.x, b.x)}px`,
+          top: `${Math.min(a.y, b.y)}px`,
+          width: `${Math.abs(b.x - a.x)}px`,
+          height: `${Math.abs(b.y - a.y)}px`,
+        });
+      } else {
+        pts.push(p);
+        overlay.querySelector('path')?.setAttribute(
+          'd', `M${pts.map((q) => `${q.x} ${q.y}`).join('L')}`);
+      }
+    };
+
+    const onUp = () => {
+      if (dragging) finish();
+    };
+
+    const onKey = (ev) => {
+      if (ev.key !== 'Escape') return;
+      if (selectModeRef.current) {
+        setSelectMode(null);
+        clearOverlay();
+        dragging = false;
+      } else {
+        setSelected((prev) => (prev.size ? new Set() : prev));
+      }
+    };
+
+    el.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      el.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('keydown', onKey);
+      clearOverlay();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Paint selection state onto the live marker elements (reapplied after
+  // reconciles, which rewrite className).
+  useEffect(() => {
+    for (const entry of markerMapRef.current.values()) {
+      entry.marker.getElement()?.classList.toggle(
+        'tak-marker--selected', selected.has(entry.pin?.uid));
+    }
+  }, [selected, members, markers]);
+
+  // Callsign labels toggle — applied via a class on the map container (which
+  // hosts the marker DOM) so it never touches React's className on the div
+  // (MapLibre adds its own classes to the same element).
+  useEffect(() => {
+    containerRef.current?.classList.toggle('operator__map--no-labels', !settings.showLabels);
+  }, [settings.showLabels]);
+
+  // Track-label zoom threshold (Map settings) — applied live to the GL layer.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.getLayer('tak-tracks-label')) return;
+    const z = Math.min(16, Math.max(3, Number(settings.trackLabelZoom) || 9));
+    map.setLayerZoomRange('tak-tracks-label', z, 24);
+  }, [settings.trackLabelZoom, mapReady]);
+
+  // Default-basemap setting applies live, but only while the user hasn't made
+  // an explicit in-map choice (which persists under BASE_KEY and wins).
+  useEffect(() => {
+    if (!localStorage.getItem(BASE_KEY)) baseCtrlRef.current?.activate(settings.basemap);
+  }, [settings.basemap]);
+
+  // Context menu dismissal: click-away, Escape, or any map movement (the menu
+  // is screen-anchored and would drift off its target).
+  useEffect(() => {
+    if (!menu) return undefined;
+    const onDown = (ev) => {
+      if (!menuElRef.current?.contains(ev.target)) setMenu(null);
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') setMenu(null);
+    };
+    const onMove = () => setMenu(null);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    const map = mapRef.current;
+    map?.on('movestart', onMove);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      map?.off('movestart', onMove);
+    };
+  }, [menu]);
+
+  // Track the render-distance window: viewport + margin, refreshed when the
+  // camera settles (moveend fires once per gesture, so this stays cheap) and
+  // when the operator moves the Render distance slider.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map) return undefined;
+    const km = renderMarginKm(settings.renderDistanceKm);
+    const update = () => setViewBounds(expandedBounds(map, km));
+    update();
+    map.on('moveend', update);
+    return () => {
+      map.off('moveend', update);
+    };
+  }, [mapReady, settings.renderDistanceKm]);
+
+  // Reconcile shapes + pins on every data change. Updates are diffed against
+  // what is already on the map: the GeoJSON source only gets setData() when
+  // the shape data really changed, and a marker's DOM/popup is only rebuilt
+  // when its rendered signature changed (both were full rebuilds every 5s
+  // poll tick before — the cause of the reported screen flicker).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    // Hidden-mission filtering first: objects whose uid belongs to a hidden
+    // mission (and no visible one) don't render at all — pins and shapes.
+    const frames =
+      hiddenUids && hiddenUids.size > 0
+        ? (markers ?? []).filter((f) => !hiddenUids.has(f.uid))
+        : markers ?? [];
+    // Split CoT frames three ways: vertex-ring / circle frames become GL
+    // geometry; dense air/sea feed tracks (ADS-B/AIS) render on the GPU track
+    // layer; the rest stay DOM point pins (EUDs, operator markers — few and
+    // interactive). Routing the high-cardinality feeds off the DOM is what lets
+    // the map stay smooth under a thousand-track load.
+    const shapeFrames = frames.filter(isShapeFrame);
+    // Sea tracks ride the GPU track layer (AIS is high-cardinality). AIR tracks,
+    // and any track the feed tagged with a glyph icon (vessel/aircraft), stay
+    // DOM pins so they can carry the altitude stem / glyph — the default 'dot'
+    // keeps AIS on the fast GPU layer.
+    // Any explicit non-dot icon (vessel/aircraft/symbol) rides the DOM layer so
+    // it can carry the glyph / 2525 symbol — only the default 'dot' stays on the
+    // fast GPU dot layer.
+    const glyphIcon = (f) => !!f.icon && f.icon !== 'dot';
+    // Level-of-detail: below LOD_ZOOM the glyph/air exceptions are pointless
+    // (icons and altitude stems are sub-pixel noise at that scale), so every
+    // feed track rides the GPU dot layer and the DOM stays light.
+    let zoom = null;
+    try { zoom = map.getZoom(); } catch { /* map torn down mid-style-swap */ }
+    const lowLod = Number.isFinite(zoom) && zoom < LOD_ZOOM;
+    const domTrack = (f) => !lowLod && (isAirType(f.type) || glyphIcon(f));
+    const trackFrames = frames.filter((f) => !isShapeFrame(f) && isTrackFrame(f) && !domTrack(f));
+    let pointFrames = frames.filter((f) => !isShapeFrame(f) && (!isTrackFrame(f) || domTrack(f)));
+    // Render-distance cull: DOM pins outside the current view plus the
+    // operator's Render distance margin (km beyond each edge, default 20) are
+    // not built at all, so pans still reveal neighbours without a pop-in beat.
+    // GPU track dots are already cheap; this bounds the expensive DOM count.
+    if (loadedRef.current && map && pointFrames.length > 80) {
+      try {
+        const b = map.getBounds();
+        const km = renderMarginKm(settings.renderDistanceKm);
+        const midLat = (b.getNorth() + b.getSouth()) / 2;
+        const latPad = km / 111;
+        const lonPad = km / (111 * Math.max(0.2, Math.cos((midLat * Math.PI) / 180)));
+        const s = b.getSouth() - latPad, n = b.getNorth() + latPad;
+        const w = b.getWest() - lonPad, e = b.getEast() + lonPad;
+        pointFrames = pointFrames.filter((f) => {
+          const lat = Number(f.lat), lon = Number(f.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return true;
+          return lat >= s && lat <= n && lon >= w && lon <= e;
+        });
+      } catch { /* bounds unavailable mid-style-swap — render all */ }
+    }
+    // LOD pin budget: zoomed out past LOD_ZOOM the km-based cull can cover the
+    // whole world, so cap DOM pins — keep only critical ones (CasEvac, alerts;
+    // members arrive via toPins' separate arg and are never dropped) and count
+    // the rest for the "Zoom in to load N more markers" chip.
+    let suppressed = 0;
+    if (lowLod && pointFrames.length > 150) {
+      const critical = pointFrames.filter(
+        (f) => isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid))
+      );
+      suppressed = pointFrames.length - critical.length;
+      pointFrames = critical;
+    }
+    setLodSuppressed(suppressed);
+    // Fill opacity priority: per-shape override > settings default > 20%.
+    const fillPctFor = (uid) => {
+      const o = Number(shapeOverrides[uid]);
+      if (Number.isFinite(o) && o >= 10 && o <= 100) return o;
+      const d = Number(settings.fillOpacity);
+      return Number.isFinite(d) && d >= 10 && d <= 100 ? d : 20;
+    };
+    const { fc, labels } = toShapeData(shapeFrames, fillPctFor);
+
+    const shapeJson = JSON.stringify(fc);
+    if (shapeJson !== shapeJsonRef.current) {
+      shapeJsonRef.current = shapeJson;
+      shapeDataRef.current = fc;
+      if (loadedRef.current) {
+        ensureShapeLayers(map);
+        map.getSource(SHAPE_SOURCE).setData(fc);
+      } // else: applied by the 'load' handler
+    }
+
+    // Dense track feeds → GPU layer. setData on a GeoJSON source is cheap even
+    // for thousands of points; no per-track DOM churn.
+    const trackData = toTrackData(trackFrames, lowLod);
+    const trackJson = JSON.stringify(trackData);
+    if (trackJson !== trackJsonRef.current) {
+      trackJsonRef.current = trackJson;
+      trackDataRef.current = trackData;
+      if (loadedRef.current) {
+        ensureTrackLayers(map);
+        map.getSource(TRACK_SOURCE).setData(trackData);
+      }
+    }
+
+    const casevacByUid = new Map((casevacs ?? []).map((r) => [r.uid, r]));
+    const pins = [...toPins(members, pointFrames, { alertUids, casevacByUid }), ...labels];
+    // Flag pins belonging to an active emergency alert for the pulsing-red
+    // treatment (included in the signature so the class survives rebuilds).
+    if (alertUids && alertUids.size > 0) {
+      for (const p of pins) if (alertUids.has(p.uid)) p.alert = true;
+    }
+    const live = markerMapRef.current;
+    const seen = new Set();
+
+    // Render distance: only pins inside the viewport + the Render distance
+    // margin become DOM markers; offscreen ones drop out below (not in `seen`) and
+    // re-materialize on the next moveend. The auto-fit further down still
+    // sees the FULL pin set, so first-load framing is unaffected.
+    const culled = viewBounds
+      ? pins.filter((p) => inRenderDistance(p.lat, p.lon, viewBounds))
+      : pins;
+
+    for (const pin of culled) {
+      seen.add(pin.id);
+      const sig = pinSignature(pin);
+      const existing = live.get(pin.id);
+      if (existing) {
+        existing.pin = pin; // keep context-menu data current
+        if (existing.lon !== pin.lon || existing.lat !== pin.lat) {
+          existing.marker.setLngLat([pin.lon, pin.lat]);
+          existing.lon = pin.lon;
+          existing.lat = pin.lat;
+        }
+        if (existing.sig !== sig) {
+          // Look changed (colour/symbol/label/stale) — rebuild the element
+          // contents in place. This no longer runs on mere position/time
+          // updates (detail left out of the signature), so moving markers do
+          // NOT rebuild their icon — the flicker fix.
+          const fresh = buildMarkerEl(pin);
+          const el = existing.marker.getElement();
+          el.className = fresh.className;
+          // Copy only our own inline props — MapLibre owns the root's
+          // transform, and assigning cssText wholesale erases it, so the pin
+          // jumps off its geographic point until the next map render (visible
+          // as drift while rotating the map).
+          el.style.width = fresh.style.width;
+          el.style.height = fresh.style.height;
+          el.innerHTML = fresh.innerHTML;
+          existing.sig = sig;
+        }
+        // Keep the popup content live (coord/time) without rebuilding the icon.
+        // Only the open popup is visible, so skip the work for closed ones.
+        if (pin.detail) {
+          const popup = existing.marker.getPopup();
+          if (popup?.isOpen()) popup.setHTML(popupHtml(pin.detail));
+        }
+      } else {
+        const el = buildMarkerEl(pin);
+        // Right-click on the pin element: open the pin/shape context menu and
+        // keep the event away from the map's own contextmenu handler. The
+        // listener survives content refreshes (reconcile replaces innerHTML,
+        // never the root element) and reads current pin data via the ref.
+        el.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          pinMenuRef.current?.(pin.id, ev);
+        });
+        // Billboard behaviour: markers stay upright and anchored to their
+        // geographic point under any bearing/pitch (maplibregl.Marker
+        // repositions on every render frame, including rotation).
+        const marker = new maplibregl.Marker({
+          element: el,
+          anchor: 'center',
+          rotationAlignment: 'viewport',
+          pitchAlignment: 'viewport',
+        }).setLngLat([pin.lon, pin.lat]);
+        if (pin.detail) {
+          marker.setPopup(
+            new maplibregl.Popup({
+              offset: 16,
+              closeButton: false,
+              className: 'tak-popup',
+            }).setHTML(popupHtml(pin.detail))
+          );
+        }
+        marker.addTo(map);
+        live.set(pin.id, { marker, sig, lat: pin.lat, lon: pin.lon, pin });
+      }
+    }
+
+    // Drop markers no longer present.
+    for (const [id, entry] of live) {
+      if (!seen.has(id)) {
+        entry.marker.remove();
+        live.delete(id);
+      }
+    }
+
+    // One-time auto-fit to the fielded positions (skipped when a persisted
+    // camera was restored).
+    if (!fittedRef.current && pins.length > 0) {
+      const bounds = new maplibregl.LngLatBounds();
+      pins.forEach((p) => bounds.extend([p.lon, p.lat]));
+      const fit = () =>
+        map.fitBounds(bounds, { padding: { top: 90, bottom: 300, left: 90, right: 370 }, maxZoom: 13, duration: 0 });
+      if (loadedRef.current) fit();
+      else map.once('load', fit);
+      fittedRef.current = true;
+    }
+
+    // Lift any air tracks (new or moved) to their current altitude projection.
+    applyAltitudeRef.current?.();
+  }, [members, markers, settings.fillOpacity, settings.renderDistanceKm, shapeOverrides, hiddenUids, alertUids, casevacs, viewBounds, viewEpoch]);
+
+  // Bulk-action feedback auto-clears. Every hook must sit ABOVE the failed
+  // early-return below, or the skipped hooks crash React ("rendered fewer
+  // hooks") the moment the map can't initialise.
+  useEffect(() => {
+    if (!bulkState) return undefined;
+    const t = setTimeout(() => setBulkState(null), 3000);
+    return () => clearTimeout(t);
+  }, [bulkState]);
+
+  if (failed) {
+    return (
+      <div
+        className="operator__map"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--surface-page, #0f1114)',
+        }}
+      >
+        <div style={{ textAlign: 'center', fontFamily: 'var(--font-label, Lato), sans-serif' }}>
+          <div style={{ letterSpacing: '2px', color: 'var(--ink-secondary, #c3c9cf)', fontSize: 13 }}>
+            MAP UNAVAILABLE
+          </div>
+          <div style={{ marginTop: 6, color: 'var(--ink-muted, #8b929e)', fontSize: 12, maxWidth: 360 }}>
+            WebGL is not available in this context — the roster and comms remain live.
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const exitPlacement = () => {
+    setDraft(null);
+    setAddMode(false);
+  };
+
+  // ---- context menu actions ----
+
+  const menuAddHere = () => {
+    const m = menu;
+    setMenu(null);
+    const box = mapRef.current?.getContainer();
+    const x = Math.min(Math.max(m.x, 12), Math.max(12, (box?.clientWidth ?? 600) - 252));
+    const y = Math.min(Math.max(m.y, 12), Math.max(12, (box?.clientHeight ?? 400) - 262));
+    setDraft({ id: Date.now(), lat: m.lat, lon: m.lon, x, y });
+  };
+
+  const menuCopyCoords = () => {
+    const m = menu;
+    setMenu(null);
+    try {
+      navigator.clipboard?.writeText(`${m.lat.toFixed(6)}, ${m.lon.toFixed(6)}`);
+    } catch {
+      /* clipboard unavailable (insecure context) */
+    }
+  };
+
+  const menuCenterHere = () => {
+    const o = menu.object;
+    mapRef.current?.easeTo({ center: [o.lon, o.lat] });
+    setMenu(null);
+  };
+
+  // "Edit…": the same inline form as placement, pre-filled from the pin and
+  // submitted as PUT /api/markers/{uid}. The updated frame returns through
+  // the normal CoT flow — closing the form is the only local effect.
+  const menuEdit = () => {
+    const m = menu;
+    const o = m.object;
+    setMenu(null);
+    const box = mapRef.current?.getContainer();
+    const x = Math.min(Math.max(m.x, 12), Math.max(12, (box?.clientWidth ?? 600) - 252));
+    const y = Math.min(Math.max(m.y, 12), Math.max(12, (box?.clientHeight ?? 400) - 262));
+    setDraft({
+      id: Date.now(),
+      uid: o.uid,
+      name: o.label ?? '',
+      type: baseMarkerType(o.type),
+      lat: o.lat,
+      lon: o.lon,
+      x,
+      y,
+    });
+  };
+
+  const menuDelete = (noun) => {
+    const o = menu.object;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete ${noun} ${o.label || o.uid} from the board?`)) return;
+    setMenu(null);
+    if (onDeleteMarker) onDeleteMarker(o.uid);
+  };
+
+  const menuDeleteCasevac = () => {
+    const o = menu.object;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete CasEvac ${o.label || o.uid}?`)) return;
+    setMenu(null);
+    if (onDeleteCasevac) onDeleteCasevac(o.uid);
+  };
+
+  const menuCancelAlert = () => {
+    const o = menu.object;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Cancel alert ${o.label || o.uid}?`)) return;
+    setMenu(null);
+    if (onCancelAlert) onCancelAlert(o.uid);
+  };
+
+  // Geofence actions. The fence overlay and the roster's Fences tab each keep
+  // their own copy of the list, so mutations announce themselves on a window
+  // event both listen for.
+  const fencesChanged = () => window.dispatchEvent(new CustomEvent('fttak:geofences-changed'));
+
+  const menuDeleteFence = async () => {
+    const o = menu.object;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete geofence ${o.label || o.id}?`)) return;
+    setMenu(null);
+    await deleteGeofence(o.id);
+    fencesChanged();
+  };
+
+  const menuToggleFence = async () => {
+    const o = menu.object;
+    setMenu(null);
+    // The GL feature only carries id/name/active — fetch the full record so
+    // the PUT doesn't clobber trigger/radius.
+    const list = await getGeofences();
+    const g = Array.isArray(list) ? list.find((x) => x.id === o.id) : null;
+    if (!g) return;
+    const patch = { name: g.name, trigger: g.trigger, active: g.active === false };
+    if (g.shape !== 'polygon' && g.radiusMeters > 0) patch.radiusMeters = Math.round(g.radiusMeters);
+    await updateGeofence(g.id, patch);
+    fencesChanged();
+  };
+
+  const setShapeOpacity = (uid, pct) => {
+    setShapeOverrides((prev) => {
+      const next = { ...prev, [uid]: pct };
+      try {
+        localStorage.setItem(SHAPE_OPACITY_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable — override stays session-local */
+      }
+      return next;
+    });
+  };
+
+  // ---- re-broadcast / send-to-contact (POST /api/cot/{uid}/send) ----
+
+  const onlineContacts = [
+    ...new Set(
+      (members ?? [])
+        .filter((m) => !isStale(m.lastSeen) && String(m.callsign ?? '').trim())
+        .map((m) => m.callsign.trim())
+    ),
+  ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  const menuSend = async (callsign) => {
+    const current = menu;
+    setSendOpen(false);
+    setSendState(null);
+    const res = await sendCot(current.object.uid, callsign);
+    if (res.ok) {
+      setSendState({ ok: true, label: callsign ? `SENT → ${callsign}` : 'SENT TO ALL' });
+      // Brief success feedback, then close — unless another menu replaced us.
+      setTimeout(() => setMenu((m) => (m === current ? null : m)), 1100);
+    } else {
+      setSendState({ ok: false, label: 'SEND FAILED' });
+    }
+  };
+
+  const menuAddToMission = async (name) => {
+    const current = menu;
+    setMissionOpen(false);
+    setSendState(null);
+    const res = await addMissionItems(name, [current.object.uid]);
+    if (res.ok) {
+      setSendState({ ok: true, label: `ADDED → ${name}` });
+      if (onMissionsChanged) onMissionsChanged();
+      setTimeout(() => setMenu((m) => (m === current ? null : m)), 1100);
+    } else {
+      setSendState({ ok: false, label: 'ADD FAILED' });
+    }
+  };
+
+  const missionNames = (missions ?? []).map((m) => m.name);
+
+  // Broadcast / Send-to / Add-to-mission block shared by pin and shape menus.
+  const sendActions = (
+    <>
+      <button type="button" className="map-menu__item" onClick={() => menuSend(null)}>
+        Broadcast
+      </button>
+      <button
+        type="button"
+        className="map-menu__item"
+        onClick={() => {
+          setMissionOpen(false);
+          setSendOpen((v) => !v);
+        }}
+      >
+        Send to…
+      </button>
+      {sendOpen && (
+        <div className="map-menu__contacts">
+          {onlineContacts.length === 0 ? (
+            <div className="map-menu__none">No online contacts</div>
+          ) : (
+            onlineContacts.map((cs) => (
+              <button
+                key={cs}
+                type="button"
+                className="map-menu__item map-menu__item--contact"
+                onClick={() => menuSend(cs)}
+              >
+                {cs}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+      <button
+        type="button"
+        className="map-menu__item"
+        onClick={() => {
+          setSendOpen(false);
+          setMissionOpen((v) => !v);
+        }}
+      >
+        Add to mission ›
+      </button>
+      {missionOpen && (
+        <div className="map-menu__contacts">
+          {missionNames.length === 0 ? (
+            <div className="map-menu__none">No missions</div>
+          ) : (
+            missionNames.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className="map-menu__item map-menu__item--contact"
+                onClick={() => menuAddToMission(n)}
+              >
+                {n}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+      {sendState && (
+        <div className={`map-menu__feedback ${sendState.ok ? '' : 'map-menu__feedback--fail'}`}>
+          {sendState.label}
+        </div>
+      )}
+    </>
+  );
+
+  // Switch the base/source layer from the Layers panel (reuses the BasemapControl
+  // engine; its own icon buttons are hidden in favour of this panel).
+  const selectLayer = (id) => {
+    baseCtrlRef.current?.activate(id);
+    try {
+      localStorage.setItem(BASE_KEY, id);
+    } catch {
+      /* storage disabled */
+    }
+    setActiveBase(id);
+  };
+
+  // Overlay rows (Layers panel): checkbox toggles visibility, slider sets
+  // raster opacity; both persist and apply to the live layer immediately.
+  const patchOverlay = (id, patch) => {
+    setOverlays((prev) => {
+      const cur = prev[id] ?? { on: false, opacity: 100 };
+      const next = { ...prev, [id]: { ...cur, ...patch } };
+      const m = mapRef.current;
+      try {
+        m?.setLayoutProperty(`ovl-${id}`, 'visibility', next[id].on ? 'visible' : 'none');
+        m?.setPaintProperty(`ovl-${id}`, 'raster-opacity', next[id].opacity / 100);
+      } catch {
+        /* layer missing (bad source) — state still tracks intent */
+      }
+      try {
+        localStorage.setItem(OVERLAY_KEY, JSON.stringify(next));
+      } catch {
+        /* storage disabled */
+      }
+      return next;
+    });
+  };
+
+  // Live EUD positions are never bulk-deletable (same rule as the pin menu).
+  const deletableSelection = () => {
+    const out = new Set();
+    for (const entry of markerMapRef.current.values()) {
+      const p = entry.pin;
+      if (!p?.uid || !selected.has(p.uid)) continue;
+      const isEud = p.kind === 'member' || String(p.type ?? '').startsWith('a-f-G-U');
+      if (!isEud) out.add(p.uid);
+    }
+    return [...out];
+  };
+
+  const bulkDelete = async () => {
+    const uids = deletableSelection();
+    if (uids.length === 0) {
+      setBulkState({ ok: false, label: 'Nothing deletable selected (live EUDs are protected)' });
+      return;
+    }
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete ${uids.length} selected object${uids.length === 1 ? '' : 's'} from the board?`)) return;
+    let ok = 0;
+    for (const uid of uids) {
+      try {
+        await onDeleteMarker?.(uid);
+        ok += 1;
+      } catch {
+        /* keep deleting the rest */
+      }
+    }
+    setBulkState({ ok: true, label: `Deleted ${ok}/${uids.length}` });
+    setSelected(new Set());
+  };
+
+  const bulkAddToMission = async (name) => {
+    if (!name || selected.size === 0) return;
+    const res = await addMissionItems(name, [...selected]);
+    if (res.ok) {
+      setBulkState({ ok: true, label: `Added ${res.body?.added ?? selected.size} → ${name}` });
+      onMissionsChanged?.();
+    } else {
+      setBulkState({ ok: false, label: res.body?.error || 'Add to mission failed' });
+    }
+  };
+
+  // Re-broadcast every selected object, or send them all to one contact —
+  // the bulk form of the pin menu's Broadcast / Send to… actions.
+  const bulkSend = async (callsign) => {
+    if (selected.size === 0) return;
+    const uids = [...selected];
+    let ok = 0;
+    for (const uid of uids) {
+      const res = await sendCot(uid, callsign);
+      if (res.ok) ok += 1;
+    }
+    const dest = callsign ? ` → ${callsign}` : ' to all';
+    setBulkState(ok === uids.length
+      ? { ok: true, label: `Sent ${ok}${dest}` }
+      : { ok: false, label: `Sent ${ok}/${uids.length}${dest}` });
+  };
+
+  const shapeMenuPct = menu?.object?.kind === 'shape'
+    ? (Number.isFinite(Number(shapeOverrides[menu.object.uid]))
+        ? Number(shapeOverrides[menu.object.uid])
+        : settings.fillOpacity)
+    : null;
+
+  return (
+    <>
+      <div className="operator__map" ref={containerRef} />
+
+      {/* Left tool rail — one home for map interaction (the mockup). */}
+      <div className="map-rail">
+        <button
+          type="button"
+          className={`map-rail__tool ${layersOpen ? 'map-rail__tool--active' : ''}`}
+          onClick={() => toggleLayers()}
+          title="Layers"
+          aria-label="Layers"
+        >
+          🗂
+        </button>
+        <div className="map-rail__sep" />
+        <button
+          type="button"
+          className={`map-rail__tool ${addMode ? 'map-rail__tool--active' : ''}`}
+          onClick={() => {
+            setAddMode((v) => !v);
+            setDraft(null);
+          }}
+          title="Add marker (click the map to place)"
+          aria-label="Add marker"
+        >
+          ✛
+        </button>
+        <ChannelFilter channels={channels} />
+        <MapLegend />
+        <MapSettings />
+        <div className="map-rail__sep" />
+        <MapDrawTools map={mapReady ? mapRef.current : null} />
+        <FocusAreaTool map={mapReady ? mapRef.current : null} />
+        <div className="map-rail__sep" />
+        <button
+          type="button"
+          className={`map-rail__tool ${selectMode === 'box' ? 'map-rail__tool--active' : ''}`}
+          onClick={() => {
+            setSelectMode((m) => (m === 'box' ? null : 'box'));
+            setAddMode(false);
+            setDraft(null);
+          }}
+          title="Box select — drag a rectangle around objects"
+          aria-label="Box select"
+        >
+          ⬚
+        </button>
+        <button
+          type="button"
+          className={`map-rail__tool ${selectMode === 'lasso' ? 'map-rail__tool--active' : ''}`}
+          onClick={() => {
+            setSelectMode((m) => (m === 'lasso' ? null : 'lasso'));
+            setAddMode(false);
+            setDraft(null);
+          }}
+          title="Lasso select — draw freehand around objects"
+          aria-label="Lasso select"
+        >
+          ◌
+        </button>
+      </div>
+
+      {selectMode && (
+        <div className="map-rail__hint">
+          {selectMode === 'area' ? 'Drag the area to download for offline use'
+            : selectMode === 'box' ? 'Drag a rectangle around objects' : 'Draw around objects'} · Esc cancels
+        </div>
+      )}
+
+      {selected.size > 0 && (
+        <div className="select-bar">
+          <b>{selected.size} SELECTED</b>
+          <button type="button" className="btn btn--sm" onClick={() => bulkSend(null)}>
+            Broadcast
+          </button>
+          <select
+            className="select-bar__mission"
+            value=""
+            onChange={(e) => bulkSend(e.target.value)}
+            aria-label="Send selected to contact"
+            disabled={onlineContacts.length === 0}
+            title={onlineContacts.length === 0 ? 'No online contacts' : undefined}
+          >
+            <option value="" disabled>
+              Send to…
+            </option>
+            {onlineContacts.map((cs) => (
+              <option key={cs} value={cs}>{cs}</option>
+            ))}
+          </select>
+          <button type="button" className="btn btn--sm" onClick={bulkDelete}>
+            Delete
+          </button>
+          <select
+            className="select-bar__mission"
+            value=""
+            onChange={(e) => bulkAddToMission(e.target.value)}
+            aria-label="Add selected to mission"
+          >
+            <option value="" disabled>
+              Add to mission…
+            </option>
+            {(missions ?? []).map((m) => {
+              const nm = typeof m === 'string' ? m : m?.name;
+              return nm ? <option key={nm} value={nm}>{nm}</option> : null;
+            })}
+          </select>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setSelected(new Set())}>
+            Clear
+          </button>
+          {bulkState && (
+            <span className={bulkState.ok ? 'select-bar__ok' : 'select-bar__err'}>{bulkState.label}</span>
+          )}
+        </div>
+      )}
+
+      {addMode && !draft && <div className="map-rail__hint">Click the map to place a marker</div>}
+
+      {/* LOD feedback: pins suppressed by the low-zoom budget. Offset below the
+          selection/add hints (same styling) so the chips never overlap. */}
+      {lodSuppressed > 0 && (
+        <div className="map-rail__hint" style={{ top: 92 }}>
+          Zoom in to load {lodSuppressed} more markers
+        </div>
+      )}
+
+      {/* Layers slide-out: base maps + server map sources, in one place. */}
+      {layersOpen && (
+        <div className="layers-panel">
+          <div className="layers-panel__head">
+            <h3>Layers</h3>
+            <button type="button" className="layers-panel__close" onClick={() => toggleLayers(false)} aria-label="Close">
+              ✕
+            </button>
+          </div>
+          <div className="layers-panel__hint">Base map + your ATAK map sources, in one place.</div>
+
+          <div className="layers-grp">
+            <div className="layers-grp__label">Base map</div>
+            {BASEMAPS.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                className={`layer-opt ${activeBase === b.id ? 'layer-opt--sel' : ''}`}
+                onClick={() => selectLayer(b.id)}
+              >
+                <span className="layer-opt__ic">{b.icon}</span>
+                {b.label}
+                <span className="layer-opt__rad" />
+              </button>
+            ))}
+          </div>
+
+          {mapSources.length > 0 && (
+            <div className="layers-grp">
+              <div className="layers-grp__label">Map sources · from server</div>
+              {mapSources.map((s) => {
+                const st = overlays[s.id] ?? { on: false, opacity: 100 };
+                return (
+                  <div key={s.id} className={`layer-src ${st.on ? 'layer-src--on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={st.on}
+                      onChange={() => patchOverlay(s.id, { on: !st.on })}
+                      aria-label={`Toggle ${s.name}`}
+                    />
+                    <span className="layer-src__name" title={s.name}>{s.name}</span>
+                    <span className="layer-opt__tag">{s.type}</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      value={st.opacity}
+                      disabled={!st.on}
+                      onChange={(e) => patchOverlay(s.id, { opacity: Number(e.target.value) })}
+                      aria-label={`${s.name} opacity`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {(offlineLayers.length > 0 || isAdminUser) && (
+            <div className="layers-grp">
+              <div className="layers-grp__label">Offline maps · stored on this server</div>
+              {offlineLayers.map((l) => {
+                const key = `off-${l.id}`;
+                const st = overlays[key] ?? { on: false, opacity: 100 };
+                return (
+                  <div key={l.id} className={`layer-src ${st.on ? 'layer-src--on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={st.on}
+                      onChange={() => patchOverlay(key, { on: !st.on })}
+                      aria-label={`Toggle ${l.name}`}
+                    />
+                    <span className="layer-src__name" title={l.name}>{l.name}</span>
+                    <span className="layer-opt__tag">z{l.minZoom}–{l.maxZoom}</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      value={st.opacity}
+                      disabled={!st.on}
+                      onChange={(e) => patchOverlay(key, { opacity: Number(e.target.value) })}
+                      aria-label={`${l.name} opacity`}
+                    />
+                  </div>
+                );
+              })}
+              {offlineLayers.length === 0 && (
+                <div className="layers-panel__hint">No offline maps on the server yet.</div>
+              )}
+              {isAdminUser && (
+                <button
+                  type="button"
+                  className="layers-panel__add"
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                  onClick={() => {
+                    toggleLayers(false);
+                    setAddMode(false);
+                    setDraft(null);
+                    setSelectMode('area');
+                  }}
+                >
+                  ⤓ Download new area — drag a box on the map
+                </button>
+              )}
+            </div>
+          )}
+
+          <a className="layers-panel__add" href="/admin/mapsources">＋ Add source · Admin → Map Sources</a>
+        </div>
+      )}
+
+      {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
+
+      {draft && (
+        <MarkerForm key={draft.id} draft={draft} onClose={exitPlacement} onDone={exitPlacement} />
+      )}
+
+      {menu && (
+        <div className="map-menu" ref={menuElRef} style={{ left: menu.x, top: menu.y }}>
+          {/* Object section (the hit pin or topmost shape), when present. */}
+          {menu.object?.kind === 'pin' && (
+            <>
+              <div className="map-menu__head">{menu.object.label || menu.object.uid}</div>
+              <button type="button" className="map-menu__item" onClick={menuCenterHere}>
+                Center here
+              </button>
+              {sendActions}
+              {menu.object.deletable && (
+                <>
+                  <button type="button" className="map-menu__item" onClick={menuEdit}>
+                    Edit…
+                  </button>
+                  <button
+                    type="button"
+                    className="map-menu__item map-menu__item--danger"
+                    onClick={() => menuDelete('marker')}
+                  >
+                    Delete marker
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          {menu.object?.kind === 'casevac' && (
+            <>
+              <div className="map-menu__head">MEDEVAC · {menu.object.label || menu.object.uid}</div>
+              <button type="button" className="map-menu__item" onClick={menuCenterHere}>
+                Center here
+              </button>
+              <button
+                type="button"
+                className="map-menu__item map-menu__item--danger"
+                onClick={menuDeleteCasevac}
+              >
+                Delete CasEvac
+              </button>
+            </>
+          )}
+          {menu.object?.kind === 'alert' && (
+            <>
+              <div className="map-menu__head">EMERGENCY · {menu.object.label || menu.object.uid}</div>
+              <button type="button" className="map-menu__item" onClick={menuCenterHere}>
+                Center here
+              </button>
+              <button
+                type="button"
+                className="map-menu__item map-menu__item--danger"
+                onClick={menuCancelAlert}
+              >
+                Cancel alert
+              </button>
+            </>
+          )}
+          {menu.object?.kind === 'fence' && (
+            <>
+              <div className="map-menu__head">GEOFENCE · {menu.object.label || menu.object.id}</div>
+              <button type="button" className="map-menu__item" onClick={menuToggleFence}>
+                {menu.object.active ? 'Disable fence' : 'Enable fence'}
+              </button>
+              <button
+                type="button"
+                className="map-menu__item map-menu__item--danger"
+                onClick={menuDeleteFence}
+              >
+                Delete geofence
+              </button>
+            </>
+          )}
+          {menu.object?.kind === 'shape' && (
+            <>
+              <div className="map-menu__head">{menu.object.label || menu.object.uid}</div>
+              {sendActions}
+              <div className="map-menu__slider">
+                <span className="map-menu__slider-label">Shape opacity · {shapeMenuPct}%</span>
+                <input
+                  className="range"
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={shapeMenuPct}
+                  onChange={(e) => setShapeOpacity(menu.object.uid, Number(e.target.value))}
+                />
+              </div>
+              <button
+                type="button"
+                className="map-menu__item map-menu__item--danger"
+                onClick={() => menuDelete('shape')}
+              >
+                Delete shape
+              </button>
+            </>
+          )}
+
+          {/* Map section — always available, even on top of an object. */}
+          {menu.object && <div className="map-menu__divider" />}
+          <button type="button" className="map-menu__item" onClick={menuAddHere}>
+            Add marker here
+          </button>
+          <button type="button" className="map-menu__item" onClick={menuCopyCoords}>
+            Copy coordinates
+          </button>
+        </div>
+      )}
+    </>
+  );
+}

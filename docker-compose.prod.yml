@@ -1,0 +1,57 @@
+# FT-TAK production stack for tak.home.
+# nginx (host) fronts: 443 -> web:8088, 8446 enrollment -> api:8080 (LE cert).
+# TAK client ports 8443 (mTLS Marti) + 8089 (mTLS CoT) are served directly by
+# the api container (Kestrel terminates TLS with FT-TAK CA). 8446 is intentionally
+# NOT published so host nginx owns it.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: fttak
+      POSTGRES_PASSWORD: fttak
+      POSTGRES_DB: fttak
+    volumes:
+      - fttak-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fttak -d fttak"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    environment:
+      Logging__LogLevel__FrostTak: Information
+      FtTak__DataDir: /data
+      FtTak__BaseHostname: "tak.mattronix.nl"
+      FtTak__Database__Provider: postgres
+      FtTak__Database__ConnectionString: "Host=postgres;Database=fttak;Username=fttak;Password=fttak"
+      FtTak__Tcp__Port: "8087"
+      FtTak__Tls__Port: "8089"
+    ports:
+      - "127.0.0.1:8080:8080"   # HTTP API/SignalR (nginx: 443 web + 8446 enroll)
+      - "127.0.0.1:8087:8087"   # plaintext CoT (localhost only)
+      - "8443:8443"             # mTLS Marti API (direct to TAK clients)
+      - "8089:8089"             # mTLS CoT stream (direct to TAK clients)
+    volumes:
+      - ./.data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "127.0.0.1:8088:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  fttak-pg:

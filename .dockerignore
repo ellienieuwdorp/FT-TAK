@@ -1,0 +1,10 @@
+# Build outputs and local state — never ship into image build contexts.
+**/bin/
+**/obj/
+**/node_modules/
+frontend/dist/
+.git/
+data/
+src/FrostTak.Api/data/
+# NOTE: docs/ is intentionally NOT ignored — the API image ships the Markdown
+# documentation (see docker/api.Dockerfile) for the admin Docs page.
