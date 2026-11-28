@@ -20,6 +20,15 @@ public sealed class ImageOverlay
     public double East { get; set; }
     public double West { get; set; }
     public double RotationDeg { get; set; } // KML LatLonBox rotation, CCW
+
+    /// <summary>
+    /// Where the overlay came from — the data package / KMZ name it was
+    /// imported out of (e.g. "DE26-DP"). Null for rows predating the field
+    /// (JSON self-heals) or with no known source. Lets the roster show the
+    /// overlay next to its mission/package.
+    /// </summary>
+    public string? Origin { get; set; }
+
     public int OpacityPct { get; set; } = 70;
     public bool Enabled { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }

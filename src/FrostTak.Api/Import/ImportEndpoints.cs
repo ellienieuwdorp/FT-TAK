@@ -71,6 +71,7 @@ public static class ImportEndpoints
             ICommandHandler<IngestCotCommand, IngestResult> ingest,
             MissionDataService missionData,
             IAdminStore<Domain.Missions.Mission> missions,
+            IAdminStore<Domain.Access.Group> groups,
             ISystemClock clock,
             Application.Messaging.ICotBroker broker,
             Application.Ports.ICotStore cotStore,
@@ -164,6 +165,7 @@ public static class ImportEndpoints
                         East = r.GetProperty("east").GetDouble(),
                         West = r.GetProperty("west").GetDouble(),
                         RotationDeg = r.TryGetProperty("rotation", out var rot) ? rot.GetDouble() : 0,
+                        Origin = r.TryGetProperty("source", out var src) ? src.GetString() : null,
                         CreatedAt = clock.UtcNow,
                     });
                     result.Add(new { plan.Id, action = "overlay", added = 1, overlayId });
@@ -223,10 +225,33 @@ public static class ImportEndpoints
                     }
                 }
 
+                // Tag the batch with a feed-style channel named after its source
+                // package (plus __ANON__ so default-lane delivery is unchanged):
+                // the web roster then groups the import under its own name and
+                // can hide the whole batch from the map as one unit.
+                string[]? outChannels = null;
+                var originPath = staged + ".origin";
+                var origin = File.Exists(originPath) ? (await File.ReadAllTextAsync(originPath, ct)).Trim() : null;
+                if (ImportChannel(origin) is { } channelName)
+                {
+                    if (await groups.GetAsync(channelName, ct) is null)
+                    {
+                        await groups.AddAsync(new Domain.Access.Group
+                        {
+                            Id = channelName,
+                            Name = channelName,
+                            Type = "channel",
+                            Description = $"Import batch “{origin}” (created by the importer)",
+                        }, ct);
+                    }
+
+                    outChannels = [Security.ChannelRoutingService.Anon, channelName];
+                }
+
                 var ingested = 0;
                 foreach (var xml in content.Split("\n---\n", StringSplitOptions.RemoveEmptyEntries))
                 {
-                    var res = await ingest.HandleAsync(new IngestCotCommand(xml.Trim(), "import"), ct);
+                    var res = await ingest.HandleAsync(new IngestCotCommand(xml.Trim(), "import", outChannels), ct);
                     if (!res.Accepted || res.Event is null)
                     {
                         continue;
@@ -258,6 +283,9 @@ public static class ImportEndpoints
     {
         var lower = name.ToLowerInvariant();
         var label = name.Replace('\\', '/');
+        // The import batch everything in this file belongs to — the uploaded
+        // file's base name (a zip's own manifest name wins inside ClassifyZip).
+        var origin = Path.GetFileNameWithoutExtension(label.Split('/')[^1]);
 
         // Explicit KMZ → geo CoT (any other zip is walked entry by entry below,
         // which also catches a renamed KMZ via its inner .kml).
@@ -268,43 +296,8 @@ public static class ImportEndpoints
             {
                 var feats = KmlImporter.Parse(kml, clock);
                 StageCot(items, dir, idPrefix + "geo.cots", "geo", $"{label} · {feats.Count} feature(s)",
-                    feats.Select(f => f.CotXml), "board");
-
-                // GroundOverlays (georeferenced imagery): an imagery-only KMZ
-                // has zero Placemarks and used to vanish from inspect entirely.
-                // Each becomes an installable map overlay with its own opacity.
-                var gi = 0;
-                foreach (var go in KmlImporter.GroundOverlays(kml))
-                {
-                    var img = KmlImporter.ExtractEntry(bytes, go.Href);
-                    if (img is null)
-                    {
-                        continue; // external URL or missing entry — nothing to install
-                    }
-
-                    var id = $"{idPrefix}ovl{gi++}";
-                    File.WriteAllBytes(Path.Combine(dir, id), img);
-                    File.WriteAllText(Path.Combine(dir, id + ".meta"), System.Text.Json.JsonSerializer.Serialize(new
-                    {
-                        name = go.Name,
-                        file = Path.GetFileName(go.Href.Replace('\\', '/')),
-                        north = go.North,
-                        south = go.South,
-                        east = go.East,
-                        west = go.West,
-                        rotation = go.Rotation,
-                    }));
-                    items.Add(new
-                    {
-                        id,
-                        kind = "overlay",
-                        name = $"{label} · {go.Name} · image overlay",
-                        count = 1,
-                        defaultAction = "overlay",
-                        actions = new[] { "overlay", "ignore" },
-                        declared = (string?)null,
-                    });
-                }
+                    feats.Select(f => f.CotXml), "board", origin: origin);
+                StageGroundOverlays(items, dir, idPrefix, bytes, kml, label, origin);
             }
 
             return;
@@ -315,7 +308,7 @@ public static class ImportEndpoints
         {
             var feats = KmlImporter.Parse(text ?? "", clock);
             StageCot(items, dir, idPrefix + "geo.cots", "geo", $"{label} · {feats.Count} feature(s)",
-                feats.Select(f => f.CotXml), "board");
+                feats.Select(f => f.CotXml), "board", origin: origin);
             return;
         }
 
@@ -327,14 +320,14 @@ public static class ImportEndpoints
 
         if (text is not null && text.Contains("<event", StringComparison.OrdinalIgnoreCase))
         {
-            StageCot(items, dir, idPrefix + "cot.cots", "cot", $"{label} · CoT", SplitEvents(text), "board");
+            StageCot(items, dir, idPrefix + "cot.cots", "cot", $"{label} · CoT", SplitEvents(text), "board", origin: origin);
             return;
         }
 
         // Zip / TAK data package → walk every entry (recursively).
         if (bytes.Length > 1 && bytes[0] == 'P' && bytes[1] == 'K')
         {
-            ClassifyZip(bytes, label + "/", idPrefix + "z.", items, clock, dir, 0);
+            ClassifyZip(bytes, label + "/", idPrefix + "z.", items, clock, dir, 0, origin);
             return;
         }
 
@@ -347,7 +340,7 @@ public static class ImportEndpoints
     /// MANIFEST/manifest.xml mission-package manifest to annotate entries with
     /// their declared types, classify every entry, and descend into nested zips.
     /// </summary>
-    private static void ClassifyZip(byte[] bytes, string pathPrefix, string idPrefix, List<object> items, ISystemClock clock, string dir, int depth)
+    private static void ClassifyZip(byte[] bytes, string pathPrefix, string idPrefix, List<object> items, ISystemClock clock, string dir, int depth, string? origin)
     {
         if (depth > 4)
         {
@@ -407,6 +400,13 @@ public static class ImportEndpoints
                     actions = new[] { "ignore" },
                     declared = $"{manifest.Contents.Count} declared content entr{(manifest.Contents.Count == 1 ? "y" : "ies")}",
                 });
+
+                // The package's self-declared name is the best batch label for
+                // everything inside this zip (beats the uploaded file name).
+                if (!string.IsNullOrWhiteSpace(manifest.PackageName))
+                {
+                    origin = manifest.PackageName.Trim();
+                }
             }
 
             // Pass 2 — classify every entry.
@@ -435,7 +435,7 @@ public static class ImportEndpoints
                 // Nested archive → recurse.
                 if (el.EndsWith(".zip") || el.EndsWith(".dpk"))
                 {
-                    ClassifyZip(data, path + "/", id + ".", items, clock, dir, depth + 1);
+                    ClassifyZip(data, path + "/", id + ".", items, clock, dir, depth + 1, origin);
                     continue;
                 }
 
@@ -444,7 +444,10 @@ public static class ImportEndpoints
                     var kml = KmlImporter.ExtractKml(data);
                     if (kml is not null)
                     {
-                        StageCot(items, dir, id, "geo", $"{path} · overlay", KmlImporter.Parse(kml, clock).Select(f => f.CotXml), "board", decl);
+                        StageCot(items, dir, id, "geo", $"{path} · overlay", KmlImporter.Parse(kml, clock).Select(f => f.CotXml), "board", decl, origin);
+                        // GroundOverlay imagery inside a data package's KMZ —
+                        // the DE26 case — used to be dropped here entirely.
+                        StageGroundOverlays(items, dir, id + ".", data, kml, path, origin);
                         continue;
                     }
                 }
@@ -452,7 +455,7 @@ public static class ImportEndpoints
                 var body = TryText(data);
                 if (el.EndsWith(".kml") || (body?.Contains("<kml", StringComparison.OrdinalIgnoreCase) ?? false))
                 {
-                    StageCot(items, dir, id, "geo", $"{path} · overlay", KmlImporter.Parse(body ?? "", clock).Select(f => f.CotXml), "board", decl);
+                    StageCot(items, dir, id, "geo", $"{path} · overlay", KmlImporter.Parse(body ?? "", clock).Select(f => f.CotXml), "board", decl, origin);
                     continue;
                 }
 
@@ -465,7 +468,7 @@ public static class ImportEndpoints
                 if (body is not null && body.Contains("<event", StringComparison.OrdinalIgnoreCase)
                     && SplitEvents(body).Any())
                 {
-                    StageCot(items, dir, id, "cot", $"{path} · CoT", SplitEvents(body), "board", decl);
+                    StageCot(items, dir, id, "cot", $"{path} · CoT", SplitEvents(body), "board", decl, origin);
                     continue;
                 }
 
@@ -475,7 +478,7 @@ public static class ImportEndpoints
     }
 
     private static void StageCot(List<object> items, string dir, string id, string kind, string label,
-        IEnumerable<string> cots, string defaultAction, string? declared = null)
+        IEnumerable<string> cots, string defaultAction, string? declared = null, string? origin = null)
     {
         var list = cots.ToList();
         if (list.Count == 0)
@@ -484,7 +487,85 @@ public static class ImportEndpoints
         }
 
         File.WriteAllText(Path.Combine(dir, id), string.Join("\n---\n", list));
+        if (!string.IsNullOrWhiteSpace(origin))
+        {
+            // Batch sidecar: apply tags the ingested events with this import's
+            // channel so the operator UI can group/hide the batch as one unit.
+            File.WriteAllText(Path.Combine(dir, id + ".origin"), origin.Trim());
+        }
+
         items.Add(new { id, kind, name = label, count = list.Count, defaultAction, actions = new[] { "board", "mission", "ignore" }, declared });
+    }
+
+    /// <summary>
+    /// Stage every GroundOverlay image found in a KMZ as an installable
+    /// image-overlay item (imagery-only KMZs have zero Placemarks and used to
+    /// vanish from inspect entirely). <paramref name="origin"/> records the
+    /// source package so the overlay can be shown next to it later.
+    /// </summary>
+    private static void StageGroundOverlays(List<object> items, string dir, string idBase, byte[] kmz, string kml, string label, string? origin)
+    {
+        var gi = 0;
+        foreach (var go in KmlImporter.GroundOverlays(kml))
+        {
+            var img = KmlImporter.ExtractEntry(kmz, go.Href);
+            if (img is null)
+            {
+                continue; // external URL or missing entry — nothing to install
+            }
+
+            var id = $"{idBase}ovl{gi++}";
+            File.WriteAllBytes(Path.Combine(dir, id), img);
+            File.WriteAllText(Path.Combine(dir, id + ".meta"), System.Text.Json.JsonSerializer.Serialize(new
+            {
+                name = go.Name,
+                file = Path.GetFileName(go.Href.Replace('\\', '/')),
+                north = go.North,
+                south = go.South,
+                east = go.East,
+                west = go.West,
+                rotation = go.Rotation,
+                source = string.IsNullOrWhiteSpace(origin) ? null : origin.Trim(),
+            }));
+            items.Add(new
+            {
+                id,
+                kind = "overlay",
+                name = $"{label} · {go.Name} · image overlay",
+                count = 1,
+                defaultAction = "overlay",
+                actions = new[] { "overlay", "ignore" },
+                declared = (string?)null,
+            });
+        }
+    }
+
+    /// <summary>
+    /// Feed-style channel name for an import batch: <c>_&lt;origin&gt;_</c> —
+    /// the same <c>_X_</c> convention the web roster groups plugin feeds
+    /// (<c>_AIS_</c>…) under. Null when there is no usable origin.
+    /// </summary>
+    private static string? ImportChannel(string? origin)
+    {
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return null;
+        }
+
+        var core = new string(origin.Trim()
+            .Select(c => char.IsLetterOrDigit(c) || c is '-' or '.' or ' ' ? c : '-')
+            .ToArray()).Trim('-', ' ', '.');
+        if (core.Length == 0)
+        {
+            return null;
+        }
+
+        if (core.Length > 24)
+        {
+            core = core[..24].TrimEnd('-', ' ', '.');
+        }
+
+        return $"_{core}_";
     }
 
     private static void AddMapSourceItem(List<object> items, string dir, string id, string label, string xml, string? declared)
