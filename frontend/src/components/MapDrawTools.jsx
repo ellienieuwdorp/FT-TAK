@@ -278,6 +278,41 @@ export default function MapDrawTools({ map }) {
   const [shapeRadius, setShapeRadius] = useState(0);
   const [shapeForm, setShapeForm] = useState(null);
 
+  // ⬢-panel overlay diagnostic: live ground truth straight from the map —
+  // does the fill layer exist, how many features does the source hold, how
+  // many actually rendered in the current view. "layer ✗" or a 0 feature
+  // count means the overlay is broken; "0 in view" with N features just
+  // means the fences are outside the viewport. Ends the guessing when
+  // someone reports "fences don't render".
+  const [overlayDiag, setOverlayDiag] = useState(null);
+  useEffect(() => {
+    if (panel !== 'fences' || !map) {
+      setOverlayDiag(null);
+      return undefined;
+    }
+    const probe = () => {
+      try {
+        const hasLayer = !!map.getLayer(`${FENCE_SRC}-fill`);
+        const count = map.getSource(FENCE_SRC)?._data?.features?.length ?? 0;
+        let drawn = 0;
+        if (hasLayer) {
+          try {
+            const ids = new Set(
+              map.queryRenderedFeatures({ layers: [`${FENCE_SRC}-fill`] }).map((f) => f.properties?.id),
+            );
+            drawn = ids.size;
+          } catch { drawn = 0; }
+        }
+        setOverlayDiag({ hasLayer, count, drawn });
+      } catch {
+        setOverlayDiag(null);
+      }
+    };
+    probe();
+    const t = setInterval(probe, 2000);
+    return () => clearInterval(t);
+  }, [panel, map, fences]);
+
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const centerRef = useRef(fenceCenter);
@@ -913,6 +948,12 @@ export default function MapDrawTools({ map }) {
           onClose={() => { setPanel(null); setFenceEdit(null); }}
           width={320}
         >
+          {overlayDiag && (
+            <div style={{ fontSize: 11, opacity: 0.65, marginBottom: 8 }}>
+              overlay: layer {overlayDiag.hasLayer ? '✓' : '✗'} · {overlayDiag.count} feature
+              {overlayDiag.count === 1 ? '' : 's'} · {overlayDiag.drawn} in view
+            </div>
+          )}
           <div style={{ maxHeight: '55vh', overflowY: 'auto', display: 'grid', gap: 8 }}>
             {fences.length === 0 && (
               <div style={{ fontSize: 13, opacity: 0.7 }}>No geofences yet — draw one with the ⬡ tool.</div>
