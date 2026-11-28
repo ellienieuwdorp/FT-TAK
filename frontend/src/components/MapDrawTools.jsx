@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createGeofence, getGeofences, updateGeofence, deleteGeofence, broadcastGeofence, getZoneNotifies, setZoneNotify, createCasevac, getCasevacs, deleteCasevac, createShape, sendCot } from '../api.js';
+import { createGeofence, getGeofences, getZoneNotifies, createCasevac, getCasevacs, deleteCasevac, createShape, sendCot } from '../api.js';
 import { casevacUrgency, relativeTime } from '../format.js';
 import { getSettings, useSettings } from '../settings.js';
 
@@ -428,10 +428,10 @@ export default function MapDrawTools({ map }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // List panels: stored geofences (fly-to / edit / toggle / delete) and
-  // active casevacs (fly-to / view the 9-line / delete).
-  const [panel, setPanel] = useState(null); // null | 'fences' | 'casevacs'
-  const [fenceEdit, setFenceEdit] = useState(null); // { id, name, radius, trigger } | null
+  // List panel: active casevacs (fly-to / view the 9-line / delete). The old
+  // ⬢ geofence list panel is gone — the rail keeps only the ⬡ place tool;
+  // fences are managed from the roster's FENCES tab.
+  const [panel, setPanel] = useState(null); // null | 'casevacs'
   const [casevacs, setCasevacs] = useState(null); // null until the panel loads
   const [casevacView, setCasevacView] = useState(null); // uid with the 9-line open
   const [casevacEdit, setCasevacEdit] = useState(null); // uid with the edit form open
@@ -464,41 +464,6 @@ export default function MapDrawTools({ map }) {
   const [ellipseDraft, setEllipseDraft] = useState(null); // { lat, lon, major?, angle?, minor? }
   const [ellipseDrag, setEllipseDrag] = useState(null); // live cursor { lat, lon }
 
-  // ⬢-panel overlay diagnostic: live ground truth straight from the map —
-  // does the fill layer exist, how many features does the source hold, how
-  // many actually rendered in the current view. "layer ✗" or a 0 feature
-  // count means the overlay is broken; "0 in view" with N features just
-  // means the fences are outside the viewport. Ends the guessing when
-  // someone reports "fences don't render".
-  const [overlayDiag, setOverlayDiag] = useState(null);
-  useEffect(() => {
-    if (panel !== 'fences' || !map) {
-      setOverlayDiag(null);
-      return undefined;
-    }
-    const probe = () => {
-      try {
-        const hasLayer = !!map.getLayer(`${FENCE_SRC}-fill`);
-        const count = map.getSource(FENCE_SRC)?._data?.features?.length ?? 0;
-        let drawn = 0;
-        if (hasLayer) {
-          try {
-            const ids = new Set(
-              map.queryRenderedFeatures({ layers: [`${FENCE_SRC}-fill`] }).map((f) => f.properties?.id),
-            );
-            drawn = ids.size;
-          } catch { drawn = 0; }
-        }
-        setOverlayDiag({ hasLayer, count, drawn });
-      } catch {
-        setOverlayDiag(null);
-      }
-    };
-    probe();
-    const t = setInterval(probe, 2000);
-    return () => clearInterval(t);
-  }, [panel, map, fences]);
-
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const centerRef = useRef(fenceCenter);
@@ -523,7 +488,6 @@ export default function MapDrawTools({ map }) {
   const notifyIdsRef = useRef(notifyIds);
   notifyIdsRef.current = notifyIds;
   const [zonePops, setZonePops] = useState([]);
-  const [sentFence, setSentFence] = useState(null); // transient ✓ on the send button
 
   useEffect(() => {
     loadFences();
@@ -560,22 +524,6 @@ export default function MapDrawTools({ map }) {
     return () => window.removeEventListener('fttak:cot-event', onEvt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const toggleNotify = async (f) => {
-    const on = !notifyIds.has(f.id);
-    await setZoneNotify(f.id, on);
-    setNotifyIds((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(f.id); else next.delete(f.id);
-      return next;
-    });
-  };
-
-  const sendFenceToAtak = async (f) => {
-    await broadcastGeofence(f.id);
-    setSentFence(f.id);
-    setTimeout(() => setSentFence((cur) => (cur === f.id ? null : cur)), 1800);
-  };
 
   // --- map overlay (sources + layers), resilient to style reloads ------------
   useEffect(() => {
@@ -972,7 +920,6 @@ export default function MapDrawTools({ map }) {
     setMode((m) => (m === which ? null : which));
     resetDrafts();
     setPanel(null);
-    setFenceEdit(null);
   };
 
   const togglePanel = (which) => {
@@ -983,7 +930,6 @@ export default function MapDrawTools({ map }) {
     setMode(null);
     resetDrafts();
     setPanel((p) => (p === which ? null : which));
-    setFenceEdit(null);
     setCasevacView(null);
     setCasevacEdit(null);
   };
@@ -991,50 +937,6 @@ export default function MapDrawTools({ map }) {
   const flyTo = (lat, lon) => {
     if (!map || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
     map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 13), duration: 900 });
-  };
-
-  // Where to fly for a fence: its centre, or the first polygon vertex.
-  const fencePos = (f) =>
-    f.shape === 'polygon' && Array.isArray(f.vertices) && f.vertices.length
-      ? { lat: f.vertices[0][0], lon: f.vertices[0][1] }
-      : { lat: f.centerLat, lon: f.centerLon };
-
-  // Go-to for a fence FITS its extent instead of centering at a fixed zoom:
-  // centering a multi-km circle at z13+ puts the entire ring outside the
-  // viewport — "the fence doesn't render" when it's simply off-screen.
-  const flyToFence = (f) => {
-    if (!map) return;
-    const b = fenceBounds(f);
-    if (b) map.fitBounds(b, { padding: 60, duration: 900, maxZoom: 16 });
-    else { const p = fencePos(f); flyTo(p.lat, p.lon); }
-  };
-
-  const toggleFenceActive = async (f) => {
-    await updateGeofence(f.id, { active: f.active === false });
-    loadFences();
-  };
-
-  const removeFence = async (f) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete geofence ${f.name || f.id}?`)) return;
-    await deleteGeofence(f.id);
-    loadFences();
-  };
-
-  const saveFenceEdit = async (e) => {
-    e.preventDefault();
-    if (!fenceEdit) return;
-    setBusy(true);
-    const res = await updateGeofence(fenceEdit.id, {
-      name: fenceEdit.name.trim() || undefined,
-      radiusMeters: fenceEdit.radius > 0 ? fenceEdit.radius : undefined,
-      trigger: fenceEdit.trigger,
-    });
-    setBusy(false);
-    if (res.ok) {
-      setFenceEdit(null);
-      loadFences();
-    }
   };
 
   // Casevac list: loaded while the panel is open, refreshed on a light poll.
@@ -1206,14 +1108,6 @@ export default function MapDrawTools({ map }) {
       </button>
       <button
         type="button"
-        className={`map-rail__tool ${panel === 'fences' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => togglePanel('fences')}
-        title="Geofence list (fly to, edit, enable/disable, delete)"
-      >
-        ⬢
-      </button>
-      <button
-        type="button"
         className={`map-rail__tool ${mode === 'casevac' ? 'map-rail__tool--active' : ''}`}
         onClick={armCasevac}
         title="Place CasEvac (click the map)"
@@ -1379,103 +1273,6 @@ export default function MapDrawTools({ map }) {
               <button className="btn btn--ghost" type="button" onClick={cancelShape}>Cancel</button>
             </div>
           </form>
-        </DrawPanel>
-      )}
-
-      {panel === 'fences' && (
-        <DrawPanel
-          title={`Geofences (${fences.length})`}
-          onClose={() => { setPanel(null); setFenceEdit(null); }}
-          width={320}
-        >
-          {overlayDiag && (
-            <div style={{ fontSize: 11, opacity: 0.65, marginBottom: 8 }}>
-              overlay: layer {overlayDiag.hasLayer ? '✓' : '✗'} · {overlayDiag.count} feature
-              {overlayDiag.count === 1 ? '' : 's'} · {overlayDiag.drawn} in view
-            </div>
-          )}
-          <div style={{ maxHeight: '55vh', overflowY: 'auto', display: 'grid', gap: 8 }}>
-            {fences.length === 0 && (
-              <div style={{ fontSize: 13, opacity: 0.7 }}>No geofences yet — draw one with the ⬡ tool.</div>
-            )}
-            {fences.map((f) => {
-              const active = f.active !== false;
-              return fenceEdit?.id === f.id ? (
-                <form
-                  key={f.id}
-                  className="form"
-                  onSubmit={saveFenceEdit}
-                  style={{ border: '1px solid var(--line, #26303a)', borderRadius: 8, padding: 8 }}
-                >
-                  <label className="field">
-                    <span className="field__label">Name</span>
-                    <input className="field__input" autoFocus value={fenceEdit.name}
-                      onChange={(ev) => setFenceEdit({ ...fenceEdit, name: ev.target.value })} />
-                  </label>
-                  {f.shape !== 'polygon' && (
-                    <label className="field">
-                      <span className="field__label">Radius (m)</span>
-                      <input className="field__input" type="number" min="10" value={fenceEdit.radius}
-                        onChange={(ev) =>
-                          setFenceEdit({ ...fenceEdit, radius: Math.max(10, Number(ev.target.value) || 0) })} />
-                    </label>
-                  )}
-                  <label className="field">
-                    <span className="field__label">Trigger</span>
-                    <select className="field__select" value={fenceEdit.trigger}
-                      onChange={(ev) => setFenceEdit({ ...fenceEdit, trigger: ev.target.value })}>
-                      <option value="both">Enter &amp; exit</option>
-                      <option value="enter">Enter</option>
-                      <option value="exit">Exit</option>
-                    </select>
-                  </label>
-                  <div className="form-actions">
-                    <button className="btn btn--sm" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => setFenceEdit(null)}>Cancel</button>
-                  </div>
-                </form>
-              ) : (
-                <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap', color: active ? undefined : '#64748b',
-                      }}
-                    >
-                      {f.name || 'Geofence'}
-                    </div>
-                    <div style={{ fontSize: 11, opacity: 0.7 }}>
-                      {f.shape === 'polygon'
-                        ? `polygon · ${(f.vertices || []).length} pts`
-                        : `circle · ${Math.round(f.radiusMeters)} m`}
-                      {' · '}{f.trigger}{active ? '' : ' · disabled'}
-                    </div>
-                  </div>
-                  <button type="button" className="btn btn--ghost btn--sm" title="Go to on map"
-                    onClick={() => flyToFence(f)}>⌖</button>
-                  <button type="button" className="btn btn--ghost btn--sm"
-                    title={notifyIds.has(f.id)
-                      ? 'Zone alerts ON (sound + popup) — click to turn off'
-                      : 'Notify me (sound + popup) when something enters/exits'}
-                    style={notifyIds.has(f.id) ? { color: '#f59e0b' } : undefined}
-                    onClick={() => toggleNotify(f)}>{notifyIds.has(f.id) ? '🔔' : '🔕'}</button>
-                  <button type="button" className="btn btn--ghost btn--sm" title="Send to ATAK now"
-                    onClick={() => sendFenceToAtak(f)}>{sentFence === f.id ? '✓' : '📡'}</button>
-                  <button type="button" className="btn btn--ghost btn--sm" title="Edit name / radius / trigger"
-                    onClick={() =>
-                      setFenceEdit({ id: f.id, name: f.name || '', radius: Math.round(f.radiusMeters) || 0, trigger: f.trigger || 'both' })}>
-                    ✎
-                  </button>
-                  <button type="button" className="btn btn--ghost btn--sm"
-                    title={active ? 'Active — click to disable' : 'Disabled — click to enable'}
-                    onClick={() => toggleFenceActive(f)}>{active ? '◉' : '◌'}</button>
-                  <button type="button" className="btn btn--ghost btn--sm" title="Delete geofence"
-                    onClick={() => removeFence(f)}>✕</button>
-                </div>
-              );
-            })}
-          </div>
         </DrawPanel>
       )}
 
