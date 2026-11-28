@@ -66,21 +66,23 @@ public sealed class ChannelRoutingService(
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
-        var map = new Dictionary<string, (HashSet<string> In, HashSet<string> Out)>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
 
-        (HashSet<string> In, HashSet<string> Out) Sets(string username)
+        Entry Sets(string username)
         {
             var key = username.ToLowerInvariant();
             if (!map.TryGetValue(key, out var sets))
             {
-                sets = (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                sets = new Entry();
                 map[key] = sets;
             }
 
             return sets;
         }
 
-        // Direct per-user subscriptions.
+        // Direct per-user subscriptions. A membership the device muted (the
+        // ATAK channels toggle) stays ASSIGNED but drops out of the effective
+        // set, so routing skips it without the grant being lost.
         foreach (var sub in await subscriptions.ListAsync(ct))
         {
             if (string.IsNullOrWhiteSpace(sub.Username) || string.IsNullOrWhiteSpace(sub.Channel))
@@ -89,8 +91,17 @@ public sealed class ChannelRoutingService(
             }
 
             var sets = Sets(sub.Username);
-            if (sub.CanIn) { sets.In.Add(sub.Channel); }
-            if (sub.CanOut) { sets.Out.Add(sub.Channel); }
+            if (sub.CanIn)
+            {
+                sets.AssignedIn = true;
+                if (!sub.MutedIn) { sets.In.Add(sub.Channel); }
+            }
+
+            if (sub.CanOut)
+            {
+                sets.AssignedOut = true;
+                if (!sub.MutedOut) { sets.Out.Add(sub.Channel); }
+            }
         }
 
         // Group (team) subscriptions: every member inherits the group's channels.
@@ -107,18 +118,40 @@ public sealed class ChannelRoutingService(
             foreach (var username in members[gc.GroupName])
             {
                 var sets = Sets(username);
-                if (gc.CanIn) { sets.In.Add(gc.Channel); }
-                if (gc.CanOut) { sets.Out.Add(gc.Channel); }
+                if (gc.CanIn)
+                {
+                    sets.AssignedIn = true;
+                    sets.In.Add(gc.Channel);
+                }
+
+                if (gc.CanOut)
+                {
+                    sets.AssignedOut = true;
+                    sets.Out.Add(gc.Channel);
+                }
             }
         }
 
-        // Materialise; a user present with no IN (or OUT) channel still falls
-        // back to __ANON__ for that direction so they are never fully muted by a
-        // one-directional assignment.
+        // Materialise. A user with no ASSIGNED channel for a direction falls
+        // back to __ANON__ there, so a one-directional assignment never fully
+        // mutes them. A user who HAS assignments but muted them all gets the
+        // empty set instead — deselecting every channel on the device means
+        // silence, not a drop back to broadcast.
         _byUser = map.ToDictionary(
             kv => kv.Key,
             kv => new ChannelSet(
-                kv.Value.In.Count > 0 ? kv.Value.In : new HashSet<string> { Anon },
-                kv.Value.Out.Count > 0 ? kv.Value.Out : new HashSet<string> { Anon }));
+                kv.Value.In.Count > 0 || kv.Value.AssignedIn ? kv.Value.In : new HashSet<string> { Anon },
+                kv.Value.Out.Count > 0 || kv.Value.AssignedOut ? kv.Value.Out : new HashSet<string> { Anon }));
+    }
+
+    private sealed class Entry
+    {
+        public HashSet<string> In { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public HashSet<string> Out { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public bool AssignedIn { get; set; }
+
+        public bool AssignedOut { get; set; }
     }
 }

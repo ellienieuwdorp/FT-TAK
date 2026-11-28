@@ -17,31 +17,18 @@ namespace FrostTak.Api.Security;
 /// </summary>
 public static class CallerGroups
 {
-    public static async Task<HashSet<string>> ResolveAsync(
-        HttpContext ctx, IAdminStore<GroupMember> groupMembers,
-        IDbContextFactory<TakDbContext> dbf, string? clientUid, CancellationToken ct)
+    /// <summary>
+    /// The calling device's username by the identity precedence above (cert CN
+    /// → Basic username → EUD owner), or null for an unknown caller.
+    /// </summary>
+    public static async Task<string?> ResolveUsernameAsync(
+        HttpContext ctx, IDbContextFactory<TakDbContext> dbf, string? clientUid, CancellationToken ct)
     {
         var user = ctx.Connection.ClientCertificate?.GetNameInfo(X509NameType.SimpleName, false);
 
         if (string.IsNullOrEmpty(user))
         {
-            var header = ctx.Request.Headers.Authorization.ToString();
-            if (header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
-                    var sep = decoded.IndexOf(':');
-                    if (sep > 0)
-                    {
-                        user = decoded[..sep];
-                    }
-                }
-                catch (FormatException)
-                {
-                    // malformed header — stay anonymous
-                }
-            }
+            user = BasicUsername(ctx);
         }
 
         if (string.IsNullOrEmpty(user) && !string.IsNullOrEmpty(clientUid))
@@ -49,6 +36,43 @@ public static class CallerGroups
             await using var db = await dbf.CreateDbContextAsync(ct);
             user = (await db.Euds.FirstOrDefaultAsync(e => e.Uid == clientUid, ct))?.Username;
         }
+
+        return string.IsNullOrEmpty(user) ? null : user;
+    }
+
+    /// <summary>The HTTP Basic username, or null (no/invalid header). Unverified.</summary>
+    public static string? BasicUsername(HttpContext ctx) => BasicCredentials(ctx)?.Username;
+
+    /// <summary>
+    /// The HTTP Basic credential pair, or null. NOT verified here — read-only
+    /// identity scoping trusts the username as-is (the data it gates is also
+    /// reachable per-user), but any mutating route must verify the password.
+    /// </summary>
+    public static (string Username, string Password)? BasicCredentials(HttpContext ctx)
+    {
+        var header = ctx.Request.Headers.Authorization.ToString();
+        if (!header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            var decoded = Encoding.UTF8.GetString(Convert.FromBase64String(header["Basic ".Length..].Trim()));
+            var sep = decoded.IndexOf(':');
+            return sep > 0 ? (decoded[..sep], decoded[(sep + 1)..]) : null;
+        }
+        catch (FormatException)
+        {
+            return null; // malformed header — anonymous
+        }
+    }
+
+    public static async Task<HashSet<string>> ResolveAsync(
+        HttpContext ctx, IAdminStore<GroupMember> groupMembers,
+        IDbContextFactory<TakDbContext> dbf, string? clientUid, CancellationToken ct)
+    {
+        var user = await ResolveUsernameAsync(ctx, dbf, clientUid, ct);
 
         if (string.IsNullOrEmpty(user))
         {
