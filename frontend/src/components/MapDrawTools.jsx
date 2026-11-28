@@ -42,24 +42,71 @@ function haversineM(aLat, aLon, bLat, bLon) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-// GeoJSON for every stored fence (circle → ring, polygon → vertices).
+// Thin quads along a ring's edges — the footprint the 3D wall layer extrudes.
+// fill-extrusion can only raise whole polygons (the disc would become a solid
+// cylinder), so the "wall" is the boundary swept into ~10 m-wide segments.
+function wallQuads(ring, props) {
+  const quads = [];
+  const half = 5; // metres either side of the boundary line
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [lon1, lat1] = ring[i];
+    const [lon2, lat2] = ring[i + 1];
+    const mLat = 111320;
+    const mLon = 111320 * Math.max(0.2, Math.cos((lat1 * Math.PI) / 180));
+    const ex = (lon2 - lon1) * mLon;
+    const ey = (lat2 - lat1) * mLat;
+    const len = Math.hypot(ex, ey);
+    if (!len) continue;
+    const nx = ((-ey / len) * half) / mLon;
+    const ny = ((ex / len) * half) / mLat;
+    quads.push({
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[
+          [lon1 + nx, lat1 + ny], [lon2 + nx, lat2 + ny],
+          [lon2 - nx, lat2 - ny], [lon1 - nx, lat1 - ny],
+          [lon1 + nx, lat1 + ny],
+        ]],
+      },
+      properties: props,
+    });
+  }
+  return quads;
+}
+
+// GeoJSON for every stored fence (circle → ring, polygon → vertices), plus the
+// wall-ribbon quads the 3D extrusion layer renders.
 function fencesToGeoJson(fences) {
   const features = [];
   for (const f of fences || []) {
     let ring = null;
+    let sizeM = 0; // wall height scales with the fence's footprint
     if (f.shape === 'polygon' && Array.isArray(f.vertices) && f.vertices.length >= 3) {
       ring = f.vertices.map(([lat, lon]) => [lon, lat]);
       ring.push(ring[0]); // close
+      const lats = f.vertices.map((v) => v[0]);
+      const lons = f.vertices.map((v) => v[1]);
+      sizeM = haversineM(Math.min(...lats), Math.min(...lons), Math.max(...lats), Math.max(...lons)) / 2;
     } else if (f.radiusMeters > 0) {
       ring = circleRing(f.centerLat, f.centerLon, f.radiusMeters);
+      sizeM = f.radiusMeters;
     }
     if (!ring) continue;
+    const active = f.active !== false;
     features.push({
       type: 'Feature',
       geometry: { type: 'Polygon', coordinates: [ring] },
       // id rides along so TakMap's contextmenu hit-test can act on the fence.
-      properties: { id: f.id, name: f.name || '', active: f.active !== false },
+      properties: { id: f.id, name: f.name || '', active },
     });
+    // Floating 3D wall: top scales with fence size, base hovers just above the
+    // ground so the ribbon reads as an aerial boundary when the view is tilted.
+    const wallTop = Math.min(1200, Math.max(250, sizeM * 0.12));
+    features.push(...wallQuads(ring, {
+      id: f.id, name: f.name || '', active,
+      kind: 'wall', wallBase: Math.round(wallTop * 0.15), wallTop: Math.round(wallTop),
+    }));
   }
   return { type: 'FeatureCollection', features };
 }
@@ -370,8 +417,9 @@ export default function MapDrawTools({ map }) {
         const refill = !map.getSource(FENCE_SRC); // style swap wiped our sources
         if (!map.getSource(FENCE_SRC)) {
           map.addSource(FENCE_SRC, { type: 'geojson', data: emptyFc() });
+          const notWall = ['!=', ['get', 'kind'], 'wall'];
           map.addLayer({
-            id: `${FENCE_SRC}-fill`, type: 'fill', source: FENCE_SRC,
+            id: `${FENCE_SRC}-fill`, type: 'fill', source: FENCE_SRC, filter: notWall,
             paint: {
               'fill-color': ['case', ['get', 'active'], '#f59e0b', '#64748b'],
               // 12%: perceptible over satellite imagery (8% washed out against
@@ -380,14 +428,27 @@ export default function MapDrawTools({ map }) {
             },
           });
           map.addLayer({
-            id: `${FENCE_SRC}-line`, type: 'line', source: FENCE_SRC,
+            id: `${FENCE_SRC}-line`, type: 'line', source: FENCE_SRC, filter: notWall,
             paint: {
               'line-color': ['case', ['get', 'active'], '#f59e0b', '#64748b'],
               'line-width': 2, 'line-dasharray': [2, 1.5], 'line-opacity': 0.9,
             },
           });
+          // The 3D boundary wall: extruded ribbon quads hovering just above
+          // the ground (per-feature wallBase/wallTop). Invisible edge-on in 2D;
+          // tilting the camera reveals it.
           map.addLayer({
-            id: `${FENCE_SRC}-label`, type: 'symbol', source: FENCE_SRC,
+            id: `${FENCE_SRC}-wall`, type: 'fill-extrusion', source: FENCE_SRC,
+            filter: ['==', ['get', 'kind'], 'wall'],
+            paint: {
+              'fill-extrusion-color': ['case', ['get', 'active'], '#f59e0b', '#64748b'],
+              'fill-extrusion-base': ['get', 'wallBase'],
+              'fill-extrusion-height': ['get', 'wallTop'],
+              'fill-extrusion-opacity': 0.5,
+            },
+          });
+          map.addLayer({
+            id: `${FENCE_SRC}-label`, type: 'symbol', source: FENCE_SRC, filter: notWall,
             layout: {
               'text-field': ['get', 'name'], 'text-size': 12,
               'symbol-placement': 'line', 'text-offset': [0, -0.6],
@@ -424,7 +485,7 @@ export default function MapDrawTools({ map }) {
         const topRasterIdx = layers.reduce((acc, l, i) => (l.type === 'raster' ? i : acc), -1);
         if (fillIdx !== -1 && topRasterIdx > fillIdx) {
           for (const id of [
-            `${FENCE_SRC}-fill`, `${FENCE_SRC}-line`, `${FENCE_SRC}-label`,
+            `${FENCE_SRC}-fill`, `${FENCE_SRC}-wall`, `${FENCE_SRC}-line`, `${FENCE_SRC}-label`,
             `${PREVIEW_SRC}-fill`, `${PREVIEW_SRC}-line`,
           ]) {
             if (map.getLayer(id)) map.moveLayer(id); // no beforeId → top
