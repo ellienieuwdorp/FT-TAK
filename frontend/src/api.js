@@ -525,6 +525,11 @@ export async function getDataPackageContents(id) {
   }
 }
 
+/** Geolocated items inside a package (CoT + KML features) for show-on-map. */
+export function getDataPackageMapItems(id) {
+  return getJson(`/datapackages/${encodeURIComponent(id)}/mapitems`);
+}
+
 /** Download one entry out of a data package zip. */
 export function downloadDataPackageEntry(id, path) {
   const name = String(path).split('/').pop() || 'entry';

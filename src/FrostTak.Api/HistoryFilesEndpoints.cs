@@ -103,6 +103,90 @@ public static class HistoryFilesEndpoints
             }
         });
 
+        // Geolocated items inside a package (CoT events + KML/KMZ features),
+        // for the roster's show-package-on-map toggle. Read-only: nothing is
+        // ingested — the client renders these as a toggleable overlay.
+        api.MapGet("/datapackages/{id}/mapitems", async (
+            string id, IAdminStore<DataPackage> packages, ISystemClock clock, CancellationToken ct) =>
+        {
+            var dp = (await packages.ListAsync(ct)).FirstOrDefault(d => d.Id == id);
+            if (dp?.Hash is null)
+            {
+                return Results.NotFound(new { error = "package not found" });
+            }
+
+            var path = Path.Combine(pkgDir, dp.Hash);
+            if (!File.Exists(path))
+            {
+                return Results.NotFound(new { error = "package blob missing" });
+            }
+
+            var items = new List<object>();
+
+            void AddCotText(string text)
+            {
+                foreach (System.Text.RegularExpressions.Match m in
+                         System.Text.RegularExpressions.Regex.Matches(text, "<event[\\s\\S]*?</event>"))
+                {
+                    var evt = Domain.Cot.CotXmlParser.TryParse(m.Value);
+                    if (evt is null || !evt.Point.IsValid || (evt.Point.Lat == 0 && evt.Point.Lon == 0))
+                    {
+                        continue;
+                    }
+
+                    items.Add(new { uid = evt.Uid, name = evt.Callsign ?? evt.Uid, type = evt.Type, lat = evt.Point.Lat, lon = evt.Point.Lon });
+                }
+            }
+
+            void AddKml(string kml)
+            {
+                foreach (var f in Import.KmlImporter.Parse(kml, clock))
+                {
+                    items.Add(new { uid = (string?)null, name = f.Name, type = (string?)null, lat = f.Lat, lon = f.Lon });
+                }
+            }
+
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path, ct);
+                if (Import.KmlImporter.IsKmz(bytes) || (dp.Name?.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (bytes.Length > 1 && bytes[0] == 'P' && bytes[1] == 'K'))
+                {
+                    using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+                    foreach (var entry in zip.Entries.Where(e => e.Length is > 0 and <= 10_000_000))
+                    {
+                        var lower = entry.FullName.ToLowerInvariant();
+                        if (lower.EndsWith(".kmz"))
+                        {
+                            using var ms = new MemoryStream();
+                            await entry.Open().CopyToAsync(ms, ct);
+                            var inner = Import.KmlImporter.ExtractKml(ms.ToArray());
+                            if (inner is not null) { AddKml(inner); }
+                        }
+                        else if (lower.EndsWith(".kml") || lower.EndsWith(".cot") || lower.EndsWith(".xml"))
+                        {
+                            using var r = new StreamReader(entry.Open());
+                            var text = await r.ReadToEndAsync(ct);
+                            if (text.Contains("<kml", StringComparison.OrdinalIgnoreCase)) { AddKml(text); }
+                            else if (text.Contains("<event", StringComparison.OrdinalIgnoreCase)) { AddCotText(text); }
+                        }
+                    }
+                }
+                else
+                {
+                    var text = System.Text.Encoding.UTF8.GetString(bytes);
+                    if (text.Contains("<kml", StringComparison.OrdinalIgnoreCase)) { AddKml(text); }
+                    else if (text.Contains("<event", StringComparison.OrdinalIgnoreCase)) { AddCotText(text); }
+                }
+            }
+            catch (InvalidDataException)
+            {
+                // not a zip — fall through with whatever was parsed
+            }
+
+            return Results.Ok(new { id = dp.Id, name = dp.Name, items });
+        });
+
         // Download a single entry out of a package zip.
         api.MapGet("/datapackages/{id}/entry", async (
             string id, string path, IAdminStore<DataPackage> packages, CancellationToken ct) =>

@@ -23,6 +23,11 @@ import {
   getGeofences,
   deleteGeofence,
   updateGeofence,
+  getDataPackages,
+  updateDataPackage,
+  deleteDataPackage,
+  downloadDataPackage,
+  getDataPackageMapItems,
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
@@ -847,6 +852,48 @@ export default function Roster({
   const [missionBusy, setMissionBusy] = useState(false);
   const [missionError, setMissionError] = useState(null);
   const [markerQuery, setMarkerQuery] = useState(''); // MARKERS tab search
+
+  // PACKAGES tab: the data-package list, which packages are drawn on the map
+  // (their geolocated contents as a toggleable overlay), and the inline editor.
+  const [dataPackages, setDataPackages] = useState(null);
+  const [pkgShown, setPkgShown] = useState(() => new Set());
+  const [pkgEdit, setPkgEdit] = useState(null); // { id, name, groups } | null
+  const [pkgBusy, setPkgBusy] = useState(false);
+  useEffect(() => {
+    getDataPackages().then((l) => Array.isArray(l) && setDataPackages(l));
+  }, []);
+  const reloadPackages = async () => {
+    const l = await getDataPackages();
+    if (Array.isArray(l)) setDataPackages(l);
+  };
+  const togglePkgOnMap = async (p) => {
+    if (pkgShown.has(p.id)) {
+      window.dispatchEvent(new CustomEvent('fttak:package-overlay', { detail: { id: p.id, name: p.name, items: null } }));
+      setPkgShown((prev) => { const n = new Set(prev); n.delete(p.id); return n; });
+      return;
+    }
+    const res = await getDataPackageMapItems(p.id);
+    window.dispatchEvent(new CustomEvent('fttak:package-overlay', { detail: { id: p.id, name: p.name, items: res?.items ?? [] } }));
+    setPkgShown((prev) => new Set(prev).add(p.id));
+  };
+  const savePkgEdit = async (e) => {
+    e.preventDefault();
+    setPkgBusy(true);
+    const groups = pkgEdit.groups.split(',').map((s) => s.trim()).filter(Boolean);
+    const res = await updateDataPackage(pkgEdit.id, { name: pkgEdit.name.trim() || undefined, groups });
+    setPkgBusy(false);
+    if (res.ok) {
+      setPkgEdit(null);
+      reloadPackages();
+    }
+  };
+  const removePkg = async (p) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete data package ${p.name}?`)) return;
+    if (pkgShown.has(p.id)) await togglePkgOnMap(p); // pull its items off the map
+    await deleteDataPackage(p.id);
+    reloadPackages();
+  };
   const [openTypes, setOpenTypes] = useState(() => new Set()); // expanded type groups (collapsed by default)
   const [geofences, setGeofences] = useState([]); // FENCES tab (self-fetched)
   const [cevEditFor, setCevEditFor] = useState(null); // CASEVAC tab: uid with the edit form open
@@ -1099,6 +1146,7 @@ export default function Roster({
     { id: 'missions', label: 'Missions', count: missionList.length },
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
     { id: 'geofences', label: 'Fences', count: geofences.length },
+    { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
     ...(activeAlerts.length > 0
       ? [{ id: 'alerts', label: 'Alerts', count: activeAlerts.length, alert: true }]
@@ -1476,6 +1524,69 @@ export default function Roster({
               <div className="roster__empty">No geofences. Draw one with the ⬡ map tool.</div>
             ) : (
               geofences.map(renderFenceRow)
+            )}
+          </>
+        ) : tab === 'packages' ? (
+          <>
+            <div className="roster__section-head">Data Packages</div>
+            {dataPackages == null ? (
+              <div className="roster__empty">Loading…</div>
+            ) : dataPackages.length === 0 ? (
+              <div className="roster__empty">No data packages yet — upload via Admin → Data Packages or Import.</div>
+            ) : (
+              dataPackages.map((p) => (pkgEdit?.id === p.id ? (
+                <form
+                  key={p.id}
+                  className="form"
+                  onSubmit={savePkgEdit}
+                  style={{ border: '1px solid var(--line, #26303a)', borderRadius: 8, padding: 8, margin: '4px 0' }}
+                >
+                  <label className="field">
+                    <span className="field__label">Name</span>
+                    <input className="field__input" autoFocus value={pkgEdit.name}
+                      onChange={(ev) => setPkgEdit({ ...pkgEdit, name: ev.target.value })} />
+                  </label>
+                  <label className="field">
+                    <span className="field__label">Groups (comma separated · empty = everyone)</span>
+                    <input className="field__input" value={pkgEdit.groups}
+                      onChange={(ev) => setPkgEdit({ ...pkgEdit, groups: ev.target.value })} />
+                  </label>
+                  <div className="form-actions">
+                    <button className="btn btn--sm" type="submit" disabled={pkgBusy}>{pkgBusy ? 'Saving…' : 'Save'}</button>
+                    <button className="btn btn--ghost btn--sm" type="button" onClick={() => setPkgEdit(null)}>Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <div key={p.id} className="member obj-row">
+                  <div className="member__main">
+                    <div className="member__name">{p.name}</div>
+                    <div className="member__meta">
+                      <span>{humanBytes(p.sizeBytes)}</span>
+                      <span className="member__sep">•</span>
+                      <span>{(p.assignedGroups ?? p.groups ?? []).join(', ') || 'everyone'}</span>
+                    </div>
+                  </div>
+                  <div className="obj-actions">
+                    <button type="button" className={`obj-btn ${pkgShown.has(p.id) ? 'obj-btn--active' : ''}`}
+                      title={pkgShown.has(p.id) ? 'Contents shown on map — click to hide' : 'Show contents on the map'}
+                      aria-label={`${pkgShown.has(p.id) ? 'Hide' : 'Show'} ${p.name} on the map`}
+                      onClick={() => togglePkgOnMap(p)}>{pkgShown.has(p.id) ? '◉' : '◌'}</button>
+                    <button type="button" className="obj-btn" title="Download package"
+                      aria-label={`Download ${p.name}`}
+                      onClick={() => downloadDataPackage(p.id, p.name)}>⇓</button>
+                    <button type="button" className="obj-btn" title="Edit name / groups"
+                      aria-label={`Edit ${p.name}`}
+                      onClick={() => setPkgEdit({
+                        id: p.id,
+                        name: p.name || '',
+                        groups: (p.assignedGroups ?? p.groups ?? []).join(', '),
+                      })}>✎</button>
+                    <button type="button" className="obj-btn obj-btn--danger" title="Delete package"
+                      aria-label={`Delete ${p.name}`}
+                      onClick={() => removePkg(p)}>✕</button>
+                  </div>
+                </div>
+              )))
             )}
           </>
         ) : tab === 'channels' ? (

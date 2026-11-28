@@ -1165,6 +1165,58 @@ export default function TakMap({
   const [overlays, setOverlays] = useState({}); // { [sourceId]: { on, opacity } }
   const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
   const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
+
+  // Data-package overlays: the roster's show-on-map toggle announces a
+  // package's geolocated items on window; all shown packages share one teal
+  // dot+label GeoJSON layer, keyed per package so toggles are independent.
+  const pkgItemsRef = useRef(new Map()); // packageId -> { name, items }
+  useEffect(() => {
+    const onPkg = (ev) => {
+      const { id, name, items } = ev.detail || {};
+      if (!id) return;
+      if (Array.isArray(items)) pkgItemsRef.current.set(id, { name, items });
+      else pkgItemsRef.current.delete(id);
+      const m = mapRef.current;
+      if (!m) return;
+      const features = [];
+      for (const [pid, p] of pkgItemsRef.current) {
+        for (const it of p.items) {
+          if (!Number.isFinite(it.lat) || !Number.isFinite(it.lon)) continue;
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [it.lon, it.lat] },
+            properties: { name: it.name || '', pkg: p.name || pid },
+          });
+        }
+      }
+      const data = { type: 'FeatureCollection', features };
+      try {
+        if (!m.getSource('fttak-pkg-items')) {
+          m.addSource('fttak-pkg-items', { type: 'geojson', data });
+          m.addLayer({
+            id: 'fttak-pkg-items-dot', type: 'circle', source: 'fttak-pkg-items',
+            paint: {
+              'circle-radius': 5, 'circle-color': '#35c3b0',
+              'circle-stroke-color': '#0b1016', 'circle-stroke-width': 1.5,
+            },
+          });
+          m.addLayer({
+            id: 'fttak-pkg-items-label', type: 'symbol', source: 'fttak-pkg-items',
+            layout: {
+              'text-field': ['get', 'name'], 'text-size': 11,
+              'text-offset': [0, 1.1], 'text-anchor': 'top',
+              'text-font': ['Noto Sans Regular'], // self-hosted glyphs only
+            },
+            paint: { 'text-color': '#8ee6dc', 'text-halo-color': '#0b1016', 'text-halo-width': 1.2 },
+          });
+        } else {
+          m.getSource('fttak-pkg-items').setData(data);
+        }
+      } catch { /* style mid-swap — the next toggle re-pushes */ }
+    };
+    window.addEventListener('fttak:package-overlay', onPkg);
+    return () => window.removeEventListener('fttak:package-overlay', onPkg);
+  }, []);
   const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
