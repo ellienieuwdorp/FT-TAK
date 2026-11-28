@@ -66,6 +66,25 @@ export function parseAreas(text) {
   return areas;
 }
 
+// Rewrite the raw `areas` text without the Nth parsed area. Comment and
+// unparseable lines are preserved; only the index-th line that parses as an
+// area is dropped. Exported for the roster's Tools tab (per-area remove).
+export function removeAreaLine(text, index) {
+  let seen = 0;
+  const kept = [];
+  for (const raw of String(text || '').split('\n')) {
+    if (parseAreas(raw).length === 1) {
+      if (seen === index) {
+        seen += 1;
+        continue; // drop this area line
+      }
+      seen += 1;
+    }
+    kept.push(raw);
+  }
+  return kept.join('\n').trim();
+}
+
 // Geodesic circle ring (circle areas + the circle draw preview).
 function circleRing(lat, lon, radiusM, segments = 72) {
   const R = 6371000;
@@ -108,10 +127,13 @@ export default function FocusAreaTool({ map }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  // Plugin state: enabled flag from the list, parsed areas from its settings.
+  // Plugin state: enabled flag from the list, parsed areas + EUD mode from
+  // its settings.
   const [enabled, setEnabled] = useState(false);
   const [available, setAvailable] = useState(true); // plugin known to the host
   const [areas, setAreas] = useState([]);
+  const [rawAreas, setRawAreas] = useState(''); // the areas textarea as stored
+  const [applyToEuds, setApplyToEuds] = useState(false);
   const areasRef = useRef([]);
   areasRef.current = areas;
 
@@ -124,7 +146,12 @@ export default function FocusAreaTool({ map }) {
 
   const refresh = async () => {
     const [settings, plugins] = await Promise.all([getPluginSettings(PLUGIN_ID), getPlugins()]);
-    if (settings) setAreas(parseAreas(settings.values?.areas));
+    if (settings) {
+      setAreas(parseAreas(settings.values?.areas));
+      setRawAreas(settings.values?.areas || '');
+      const v = settings.values?.applyToEuds;
+      setApplyToEuds(v === true || v === 'true');
+    }
     setAvailable(settings != null);
     const row = Array.isArray(plugins) ? plugins.find((p) => p.id === PLUGIN_ID) : null;
     if (row) setEnabled(row.enabled === true && row.removed !== true);
@@ -328,16 +355,25 @@ export default function FocusAreaTool({ map }) {
     setDrawing(true);
   };
 
-  // Save the drawn box/circle as the plugin's focus area (replaces any existing
-  // `areas` lines; the other settings keys are left untouched by the merge).
-  const save = async (andEnable) => {
+  // Save the drawn box/circle into the plugin's `areas` setting. Default is
+  // APPEND (multiple focus areas — events inside ANY area are kept); `replace`
+  // rewrites the list to just the new line. Appends read-modify-write against
+  // a fresh GET so a concurrent edit isn't clobbered; the other settings keys
+  // are left untouched by the PUT merge.
+  const save = async (andEnable, replace = false) => {
     if (!form) return;
     setBusy(true);
     setFeedback(null);
     const line = form.kind === 'circle'
       ? `circle: ${form.lat.toFixed(5)}, ${form.lon.toFixed(5)}, ${Math.max(0.01, Number((form.radius / 1000).toFixed(3)))}`
       : `bbox: ${form.south.toFixed(5)}, ${form.west.toFixed(5)}, ${form.north.toFixed(5)}, ${form.east.toFixed(5)}`;
-    const res = await savePluginSettings(PLUGIN_ID, { areas: line });
+    let next = line;
+    if (!replace) {
+      const fresh = await getPluginSettings(PLUGIN_ID);
+      const existing = (fresh?.values?.areas ?? rawAreas ?? '').trim();
+      next = existing ? `${existing}\n${line}` : line;
+    }
+    const res = await savePluginSettings(PLUGIN_ID, { areas: next });
     let ok = res.ok;
     if (ok && andEnable && !enabled) {
       ok = (await togglePlugin(PLUGIN_ID)).ok;
@@ -345,8 +381,58 @@ export default function FocusAreaTool({ map }) {
     setBusy(false);
     if (ok) {
       resetDraft();
-      setFeedback({ ok: true, msg: andEnable ? 'Focus area saved and plugin enabled.' : 'Focus area saved.' });
+      setFeedback({
+        ok: true,
+        msg: replace
+          ? 'Focus areas replaced.'
+          : andEnable ? 'Focus area added and plugin enabled.' : 'Focus area added.',
+      });
       refresh();
+    } else {
+      setFeedback({
+        ok: false,
+        msg: res.status === 403 ? 'Save failed — admin role required.' : res.body?.error || 'Save failed.',
+      });
+    }
+  };
+
+  // Remove one area from the list (read-modify-write; comments and other
+  // lines survive). Removing the last area turns the gate off.
+  const removeArea = async (index) => {
+    setBusy(true);
+    setFeedback(null);
+    const fresh = await getPluginSettings(PLUGIN_ID);
+    const next = removeAreaLine(fresh?.values?.areas ?? rawAreas, index);
+    const res = await savePluginSettings(PLUGIN_ID, { areas: next });
+    setBusy(false);
+    if (res.ok) {
+      setFeedback({ ok: true, msg: next.trim() ? 'Area removed.' : 'Last area removed — gate off.' });
+      refresh();
+    } else {
+      setFeedback({
+        ok: false,
+        msg: res.status === 403 ? 'Remove failed — admin role required.' : res.body?.error || 'Remove failed.',
+      });
+    }
+  };
+
+  // Toggle the plugin's "also filter connected EUDs" setting (merge-save
+  // leaves areas/typePrefixes untouched). Devices outside the area stop
+  // reaching the map AND team PLI loses its stay-visible exemption.
+  const toggleEuds = async () => {
+    const next = !applyToEuds;
+    setBusy(true);
+    setFeedback(null);
+    const res = await savePluginSettings(PLUGIN_ID, { applyToEuds: next });
+    setBusy(false);
+    if (res.ok) {
+      setApplyToEuds(next);
+      setFeedback({
+        ok: true,
+        msg: next
+          ? 'Connected EUDs are now filtered too — out-of-area devices leave the map.'
+          : 'Connected EUDs exempt again — team PLI stays visible outside the area.',
+      });
     } else {
       setFeedback({
         ok: false,
@@ -357,7 +443,7 @@ export default function FocusAreaTool({ map }) {
 
   const clearArea = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm('Clear the focus area? The ingest gate turns off and all traffic flows again.')) return;
+    if (!window.confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.')) return;
     setBusy(true);
     const res = await savePluginSettings(PLUGIN_ID, { areas: '' });
     setBusy(false);
@@ -431,10 +517,38 @@ export default function FocusAreaTool({ map }) {
                 <div style={{ fontSize: 12, display: 'grid', gap: 2 }}>
                   {areas.map((a, i) => (
                     // eslint-disable-next-line react/no-array-index-key
-                    <div key={i} style={{ opacity: 0.85 }}>{fmtArea(a)}</div>
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ flex: 1, minWidth: 0, opacity: 0.85 }}>{fmtArea(a)}</span>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        title="Remove this area"
+                        aria-label={`Remove focus area ${i + 1}`}
+                        disabled={busy}
+                        onClick={() => removeArea(i)}
+                      >
+                        ✕
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={applyToEuds}
+                  disabled={busy}
+                  onChange={toggleEuds}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  Also filter connected EUDs
+                  <span style={{ display: 'block', opacity: 0.6 }}>
+                    Devices and team PLI outside the area are hidden too — your own
+                    team disappears when they leave it.
+                  </span>
+                </span>
+              </label>
               {feedback && (
                 <div style={{ fontSize: 12, color: feedback.ok ? '#35c3b0' : '#ef4444' }}>{feedback.msg}</div>
               )}
@@ -470,7 +584,7 @@ export default function FocusAreaTool({ map }) {
                 <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 6 }}>
                   <span style={{ opacity: 0.7 }}>Centre&nbsp;</span>
                   {form.lat.toFixed(4)}, {form.lon.toFixed(4)}
-                  {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
+                  {areas.length > 0 && <> · adds to {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
                 </div>
                 <label className="field">
                   <span className="field__label">Radius (km)</span>
@@ -500,20 +614,31 @@ export default function FocusAreaTool({ map }) {
                 </div>
                 <div style={{ opacity: 0.7 }}>
                   ≈ {boxSpanKm(form).w.toFixed(1)} × {boxSpanKm(form).h.toFixed(1)} km
-                  {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
+                  {areas.length > 0 && <> · adds to {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
                 </div>
               </div>
             )}
             {feedback && !feedback.ok && (
               <div style={{ fontSize: 12, color: '#ef4444' }}>{feedback.msg}</div>
             )}
-            <div className="form-actions">
+            <div className="form-actions" style={{ flexWrap: 'wrap' }}>
               <button className="btn" type="submit" disabled={busy}>
-                {busy ? 'Saving…' : enabled ? 'Save' : 'Save & enable'}
+                {busy ? 'Saving…' : enabled ? 'Add area' : 'Add & enable'}
               </button>
               {!enabled && (
                 <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => save(false)}>
-                  Save only
+                  Add only
+                </button>
+              )}
+              {areas.length > 0 && (
+                <button
+                  className="btn btn--ghost"
+                  type="button"
+                  disabled={busy}
+                  title={`Replace all ${areas.length} existing area${areas.length > 1 ? 's' : ''} with this one`}
+                  onClick={() => save(!enabled, true)}
+                >
+                  Replace all
                 </button>
               )}
               <button className="btn btn--ghost" type="button" onClick={() => armDraw(form.kind)}>Redraw</button>

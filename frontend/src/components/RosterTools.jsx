@@ -25,7 +25,7 @@ import {
   sendChat,
   getMe,
 } from '../api.js';
-import { parseAreas } from './FocusAreaTool.jsx';
+import { parseAreas, removeAreaLine } from './FocusAreaTool.jsx';
 
 const CYAN = '#22d3ee';
 const TEAL = '#35c3b0';
@@ -109,9 +109,29 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
 
   const gateLive = focusEnabled && areas.length > 0;
 
+  // Remove one focus area (read-modify-write on the fresh areas text; the
+  // same helper the ◎ tool's panel uses). Removing the last = gate off.
+  const removeFocusArea = async (index) => {
+    setFocusBusy(true);
+    setFocusMsg(null);
+    const fresh = await getPluginSettings('focus-area');
+    const next = removeAreaLine(fresh?.values?.areas, index);
+    const res = await savePluginSettings('focus-area', { areas: next });
+    setFocusBusy(false);
+    if (res.ok) {
+      setFocusMsg({ ok: true, msg: next.trim() ? 'Area removed.' : 'Last area removed — gate off.' });
+      refreshFocus();
+    } else {
+      setFocusMsg({
+        ok: false,
+        msg: res.status === 403 ? 'Remove failed — admin role required.' : res.body?.error || 'Remove failed.',
+      });
+    }
+  };
+
   const clearFocus = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm('Clear the focus area? The ingest gate turns off and all traffic flows again.')) return;
+    if (!window.confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.')) return;
     setFocusBusy(true);
     setFocusMsg(null);
     const res = await savePluginSettings('focus-area', { areas: '' });
@@ -273,6 +293,16 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                   onClick={() => onGoTo?.(areaBounds(a))}
                 >
                   ⌖
+                </button>
+                <button
+                  type="button"
+                  className="obj-btn"
+                  title="Remove this area"
+                  aria-label={`Remove focus area ${i + 1}`}
+                  disabled={focusBusy}
+                  onClick={() => removeFocusArea(i)}
+                >
+                  ✕
                 </button>
               </div>
             </div>
