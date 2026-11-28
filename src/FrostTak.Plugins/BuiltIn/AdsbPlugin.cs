@@ -40,10 +40,20 @@ public sealed class AdsbPlugin : IFtPlugin
     // snaps us straight back into hammering the API.
     private const int MaxPollSeconds = 300;
     private const int ReceiverFloorSeconds = 2;
-    private const int PublicApiFloorSeconds = 30; // free adsb.lol etiquette
+    // Public-API polling is quota-driven: adsb.lol budgets requests per rolling
+    // 24 h (unkeyed/anonymous 500/day per IP — what got this server 429-banned —
+    // adhoc 1,000/day, feeder 7,200/day). The poll floor spreads the configured
+    // dailyQuota over 24 h with 10% headroom (500/day → ~192 s; 7,200/day →
+    // 12 s), never faster than an absolute 5 s courtesy minimum.
+    private const int PublicApiMinSeconds = 5;
     private const int SuccessesBeforeDecay = 10;
     private long _rateLimited429Count;
     private volatile int _effectivePollSeconds;
+
+    // Quota-window tracking: adsb.lol's bucket is a rolling 24 h window from
+    // the first request, not midnight UTC.
+    private long _quotaWindowStartTicks; // UTC ticks; 0 = no window yet
+    private long _requestsInWindow;
 
     public PluginManifest Manifest { get; } = new()
     {
@@ -59,13 +69,17 @@ public sealed class AdsbPlugin : IFtPlugin
                 Help: "readsb / tar1090 / dump1090-fa JSON endpoint. Takes priority over the public API when set."),
             new PluginSettingField("apiBase", "Public API base", "text", Default: "https://api.adsb.lol",
                 Help: "adsb.lol or airplanes.live compatible (/v2/point). Used when no receiver URL is set."),
+            new PluginSettingField("apiKey", "adsb.lol API key", "password",
+                Help: "Optional. Sent as x-api-key. Unkeyed = 500 req/day per IP; free tiers (anonymous/adhoc/feeder) raise it — see adsb.lol. Only used for the public API, not a local receiver."),
+            new PluginSettingField("dailyQuota", "Daily request quota", "number", Default: "500",
+                Help: "Your adsb.lol tier's requests/day: 500 unkeyed/anonymous, 1000 adhoc, 7200 feeder. Poll rate is auto-floored to fit the quota across 24h."),
             new PluginSettingField("lat", "Centre latitude", "number", Default: "50.95",
                 Help: "Centre of the public-API query circle."),
             new PluginSettingField("lon", "Centre longitude", "number", Default: "5.45"),
             new PluginSettingField("radiusNm", "Radius (nautical miles)", "number", Default: "100",
                 Help: "Public API max is 250 nm."),
             new PluginSettingField("pollSeconds", "Poll every (seconds)", "number", Default: "10",
-                Help: "Local receivers tolerate 2-5 s. Public APIs (free adsb.lol etiquette) are never polled faster than every 30 s, and the interval backs off automatically (up to 300 s) when the API returns 429 Too Many Requests."),
+                Help: "Local receivers tolerate 2-5 s. The public API is auto-floored so the daily request quota lasts a full 24 h (10% headroom, e.g. 500/day → ~192 s; absolute minimum 5 s), and backs off further on 429 Too Many Requests."),
             new PluginSettingField("channel", "Channel", "text", Default: "_ADS-B_",
                 Help: "TAK channel the aircraft tracks are published into (created automatically)."),
             new PluginSettingField("cotType", "CoT type", "text", Default: "a-n-A-C-F",
@@ -86,6 +100,8 @@ public sealed class AdsbPlugin : IFtPlugin
     {
         public string ReceiverUrl { get; set; } = "";
         public string ApiBase { get; set; } = "https://api.adsb.lol";
+        public string ApiKey { get; set; } = "";
+        public int DailyQuota { get; set; } = 500;
         public double Lat { get; set; } = 50.95;
         public double Lon { get; set; } = 5.45;
         public double RadiusNm { get; set; } = 100;
@@ -147,17 +163,56 @@ public sealed class AdsbPlugin : IFtPlugin
         }
     }
 
-    public object? GetStatus() => new
+    public object? GetStatus()
     {
-        connected = _connected,
-        source = _source,
-        positionsPublished = Interlocked.Read(ref _positionsPublished),
-        aircraftTracked = AircraftCount(),
-        lastMessageAt = _lastMessageAt,
-        lastError = _lastError,
-        rateLimited429Count = Interlocked.Read(ref _rateLimited429Count),
-        effectivePollSeconds = _effectivePollSeconds,
-    };
+        var settings = _context?.GetSettings<AdsbSettings>();
+        var quota = settings?.DailyQuota ?? 500;
+        var windowStart = Interlocked.Read(ref _quotaWindowStartTicks);
+        return new
+        {
+            connected = _connected,
+            source = _source,
+            positionsPublished = Interlocked.Read(ref _positionsPublished),
+            aircraftTracked = AircraftCount(),
+            lastMessageAt = _lastMessageAt,
+            lastError = _lastError,
+            keyed = !string.IsNullOrWhiteSpace(settings?.ApiKey),
+            dailyQuota = quota,
+            requestsToday = Interlocked.Read(ref _requestsInWindow),
+            quotaWindowResetsAt = windowStart == 0
+                ? (DateTimeOffset?)null
+                : new DateTimeOffset(windowStart, TimeSpan.Zero).AddHours(24),
+            budgetFloorSeconds = BudgetFloorSeconds(quota),
+            rateLimited429Count = Interlocked.Read(ref _rateLimited429Count),
+            effectivePollSeconds = _effectivePollSeconds,
+        };
+    }
+
+    /// <summary>
+    /// Slowest-sustainable cadence for the configured daily quota: spread the
+    /// requests over 24 h and keep 10% headroom (500/day → 192 s, 1,000/day →
+    /// 96 s, 7,200/day → 14 s).
+    /// </summary>
+    private static int BudgetFloorSeconds(int dailyQuota) =>
+        (int)Math.Ceiling(86400.0 / Math.Max(1.0, dailyQuota * 0.9));
+
+    /// <summary>
+    /// Count a public-API request against the rolling 24 h quota window.
+    /// adsb.lol uses a fixed 24 h bucket from the first request, not midnight
+    /// UTC, so the window restarts 24 h after its first request.
+    /// </summary>
+    private void CountApiRequest()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var start = Interlocked.Read(ref _quotaWindowStartTicks);
+        if (start == 0 || now.UtcTicks - start >= TimeSpan.TicksPerDay)
+        {
+            Interlocked.Exchange(ref _quotaWindowStartTicks, now.UtcTicks);
+            Interlocked.Exchange(ref _requestsInWindow, 0);
+        }
+
+        Interlocked.Increment(ref _requestsInWindow);
+    }
 
     private int AircraftCount()
     {
@@ -227,22 +282,44 @@ public sealed class AdsbPlugin : IFtPlugin
                 }
 
                 // The floor is the fastest we will EVER poll this source, no
-                // matter what the setting says: receivers 2 s, public APIs 30 s.
+                // matter what the setting says: receivers 2 s; the public API
+                // is budgeted so the daily quota survives a full 24 h (10%
+                // headroom, absolute 5 s minimum) — never burn the free plan
+                // in a day.
+                var keyed = !string.IsNullOrWhiteSpace(settings.ApiKey);
                 var floor = Math.Max(
-                    _source == "receiver" ? ReceiverFloorSeconds : PublicApiFloorSeconds,
+                    _source == "receiver"
+                        ? ReceiverFloorSeconds
+                        : Math.Max(PublicApiMinSeconds, BudgetFloorSeconds(settings.DailyQuota)),
                     settings.PollSeconds);
                 if (_effectivePollSeconds < floor)
                 {
                     _effectivePollSeconds = floor;
                 }
 
-                using var response = await http.GetAsync(url, ct);
+                // Per-request header (not DefaultRequestHeaders): the key must
+                // never leak to a local receiver URL, and settings can change
+                // between polls.
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                if (_source == "api")
+                {
+                    if (keyed)
+                    {
+                        request.Headers.TryAddWithoutValidation("x-api-key", settings.ApiKey.Trim());
+                    }
+
+                    CountApiRequest(); // even a 429 response costs a request
+                }
+
+                using var response = await http.SendAsync(request, ct);
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 {
                     Interlocked.Increment(ref _rateLimited429Count);
                     consecutiveSuccesses = 0;
                     _connected = false;
-                    _effectivePollSeconds = Math.Min(_effectivePollSeconds * 2, MaxPollSeconds);
+                    // Double, cap at 300 s — but never clamp below the quota
+                    // floor (a small quota can legitimately exceed the cap).
+                    _effectivePollSeconds = Math.Max(floor, Math.Min(_effectivePollSeconds * 2, MaxPollSeconds));
                     var wait = RetryAfter(response) ?? TimeSpan.FromSeconds(_effectivePollSeconds);
                     _lastError = $"429 Too Many Requests — waiting {wait.TotalSeconds:0} s, poll interval now {_effectivePollSeconds} s";
                     context.Logger.LogWarning(
