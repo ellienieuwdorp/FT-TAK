@@ -68,9 +68,10 @@ public static class MartiEndpoints
 
         app.MapPost("/Marti/api/tls/signClient/v2", async (
             HttpRequest request, DevCertificateAuthority ca, FtTakOptions options, IAdminStore<User> users,
-            IAdminStore<IssuedCertificate> certs, ISystemClock clock, CancellationToken ct) =>
+            IAdminStore<IssuedCertificate> certs, IAdminStore<OtsQrToken> qrTokens, ISystemClock clock,
+            CancellationToken ct) =>
         {
-            var enroller = await AuthenticateBasic(request, users, ct);
+            var enroller = await AuthenticateBasic(request, users, qrTokens, ca, clock, ct);
             if (enroller is null)
             {
                 return Results.Json(new { error = "unauthorized" }, statusCode: 401);
@@ -140,8 +141,10 @@ public static class MartiEndpoints
         });
 
         // v1 path: auth probe only (ATAK uses v2 for the actual CSR).
-        app.MapPost("/Marti/api/tls/signClient", async (HttpRequest request, IAdminStore<User> users, CancellationToken ct) =>
-            await AuthenticateBasic(request, users, ct) is null ? Results.Unauthorized() : Results.Ok());
+        app.MapPost("/Marti/api/tls/signClient", async (
+            HttpRequest request, IAdminStore<User> users, IAdminStore<OtsQrToken> qrTokens,
+            DevCertificateAuthority ca, ISystemClock clock, CancellationToken ct) =>
+            await AuthenticateBasic(request, users, qrTokens, ca, clock, ct) is null ? Results.Unauthorized() : Results.Ok());
 
         // CA truststore for the TAK client to validate the server (password: atakatak).
         app.MapGet("/Marti/api/tls/truststore", (DevCertificateAuthority ca) =>
@@ -883,7 +886,9 @@ public static class MartiEndpoints
         return node;
     }
 
-    private static async Task<User?> AuthenticateBasic(HttpRequest request, IAdminStore<User> users, CancellationToken ct)
+    private static async Task<User?> AuthenticateBasic(
+        HttpRequest request, IAdminStore<User> users, IAdminStore<OtsQrToken> qrTokens,
+        DevCertificateAuthority ca, ISystemClock clock, CancellationToken ct)
     {
         var header = request.Headers.Authorization.ToString();
         if (!header.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
@@ -911,10 +916,20 @@ public static class MartiEndpoints
         var password = decoded[(sep + 1)..];
         var user = (await users.ListAsync(ct))
             .FirstOrDefault(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
+        if (user is not { Enabled: true })
+        {
+            return null;
+        }
 
-        return user is { Enabled: true, PasswordHash: { Length: > 0 } hash } && PasswordHasher.Verify(password, hash)
-            ? user
-            : null;
+        if (user.PasswordHash is { Length: > 0 } hash && PasswordHasher.Verify(password, hash))
+        {
+            return user;
+        }
+
+        // OTS fallback: the QR one-time enrollment JWT is accepted as the Basic
+        // password (Token.verify_token) — this is what the tak://…&token= QR
+        // hands ATAK, so without it portal-issued QR credentials cannot enroll.
+        return await Ots.OtsJwt.VerifyAsync(username, password, qrTokens, ca, clock, ct) ? user : null;
     }
 
     private static string NormalizeCsr(string body)
