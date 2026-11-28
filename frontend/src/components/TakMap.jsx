@@ -3049,6 +3049,30 @@ export default function TakMap({
           >
             Draw geofence here
           </button>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('fttak:create-at', {
+                detail: { kind: 'rectangle', lat: menu.lat, lon: menu.lon },
+              }));
+              setMenu(null);
+            }}
+          >
+            Draw rectangle here
+          </button>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('fttak:create-at', {
+                detail: { kind: 'ellipse', lat: menu.lat, lon: menu.lon },
+              }));
+              setMenu(null);
+            }}
+          >
+            Draw ellipse here
+          </button>
           <button type="button" className="map-menu__item" onClick={menuCopyCoords}>
             Copy coordinates
           </button>

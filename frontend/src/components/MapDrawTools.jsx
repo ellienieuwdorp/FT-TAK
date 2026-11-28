@@ -396,7 +396,9 @@ export default function MapDrawTools({ map }) {
   // Create-at-location from the map's right-click menu (TakMap dispatches a
   // window event so the menu stays decoupled from this component's forms):
   // casevac → open the 9-line at that point; geofence → open the fence confirm
-  // form centred there with an editable default radius.
+  // form centred there with an editable default radius; rectangle/ellipse →
+  // seed the first point (corner / centre) there and arm the draw mode so the
+  // remaining clicks size the shape.
   useEffect(() => {
     const onCreateAt = (ev) => {
       const { kind, lat, lon } = ev.detail || {};
@@ -410,6 +412,14 @@ export default function MapDrawTools({ map }) {
         setFenceCenter({ lat, lon });
         setFenceRadius(500);
         setFenceForm({ lat, lon, radius: 500, name: '', trigger: 'both' });
+      } else if (kind === 'rectangle') {
+        setMode('rectangle');
+        setRectCorner({ lat, lon });
+        setRectDrag(null);
+      } else if (kind === 'ellipse') {
+        setMode('ellipse');
+        setEllipseDraft({ lat, lon });
+        setEllipseDrag(null);
       }
     };
     window.addEventListener('fttak:create-at', onCreateAt);
@@ -1302,6 +1312,53 @@ export default function MapDrawTools({ map }) {
                   }}
                 />
               </label>
+            )}
+            {shapeForm.kind === 'ellipse' && (
+              <>
+                <label className="field">
+                  <span className="field__label">Major semi-axis (m)</span>
+                  <input
+                    className="field__input"
+                    type="number"
+                    min="5"
+                    value={shapeForm.major}
+                    onChange={(ev) => {
+                      const v = Math.max(5, Number(ev.target.value) || 0);
+                      setShapeForm({ ...shapeForm, major: v });
+                      setEllipseDraft((d) => (d ? { ...d, major: v } : d));
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">Minor semi-axis (m)</span>
+                  <input
+                    className="field__input"
+                    type="number"
+                    min="5"
+                    value={shapeForm.minor}
+                    onChange={(ev) => {
+                      const v = Math.max(5, Number(ev.target.value) || 0);
+                      setShapeForm({ ...shapeForm, minor: v });
+                      setEllipseDraft((d) => (d ? { ...d, minor: v } : d));
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label">Heading (°)</span>
+                  <input
+                    className="field__input"
+                    type="number"
+                    min="0"
+                    max="359"
+                    value={shapeForm.angle}
+                    onChange={(ev) => {
+                      const v = ((Number(ev.target.value) || 0) % 360 + 360) % 360;
+                      setShapeForm({ ...shapeForm, angle: v });
+                      setEllipseDraft((d) => (d ? { ...d, angle: v } : d));
+                    }}
+                  />
+                </label>
+              </>
             )}
             <label className="field">
               <span className="field__label">Colour</span>
