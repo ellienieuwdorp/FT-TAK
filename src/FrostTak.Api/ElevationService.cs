@@ -245,6 +245,24 @@ public sealed class ElevationService(
         return ((rows - 1) / interval + 1, rows);
     }
 
+    /// <summary>
+    /// The gdalwarp extent for one cell: the 1° square EXPANDED by half a post
+    /// spacing on every side. DTED posts sit exactly ON the integer-degree
+    /// lines (pixel-is-point); gdalwarp output is pixel-is-area, so warping to
+    /// the plain square puts pixel centers half a post off the DTED grid —
+    /// GDAL's DTED writer then snaps the origin and the whole cell lands
+    /// shifted by half a post (~450 m at level 0). Expanding the extent makes
+    /// every pixel CENTER coincide with a post: width = 1° + spacing =
+    /// cols × spacing, so the pixel size is exactly one post spacing.
+    /// </summary>
+    public static (double West, double South, double East, double North) WarpExtent(
+        int lat, int lon, int cols, int rows)
+    {
+        var dx = 1.0 / (cols - 1);
+        var dy = 1.0 / (rows - 1);
+        return (lon - dx / 2, lat - dy / 2, lon + 1 + dx / 2, lat + 1 + dy / 2);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         foreach (var job in _jobs.List().Where(j => j.Status is "queued" or "running"))
@@ -425,17 +443,19 @@ public sealed class ElevationService(
         stage("converting");
         Directory.CreateDirectory(Path.GetDirectoryName(dtedPath)!);
         var (cols, rows) = DtedSize(lat, level);
+        var (west, south, east, north) = WarpExtent(lat, lon, cols, rows);
         var warpTmp = Path.Combine(root, $".warp-{Guid.NewGuid():N}.tif");
         var dtedTmp = dtedPath + ".tmp";
         try
         {
-            // Resample onto the exact DTED post grid for this level/latitude.
+            // Resample onto the exact DTED post grid for this level/latitude
+            // (see WarpExtent for why the extent is half a post wider).
             // Full-resolution dt2 keeps bilinear; dt0/dt1 downsample heavily,
             // where averaging is the honest choice.
             await RunGdalAsync("gdalwarp",
             [
                 "-overwrite", "-q",
-                "-te", Inv(lon), Inv(lat), Inv(lon + 1), Inv(lat + 1),
+                "-te", Inv(west), Inv(south), Inv(east), Inv(north),
                 "-ts", Inv(cols), Inv(rows),
                 "-r", level == 2 ? "bilinear" : "average",
                 "-ot", "Int16",

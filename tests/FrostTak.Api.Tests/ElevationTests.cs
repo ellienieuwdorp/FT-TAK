@@ -41,6 +41,25 @@ public class ElevationTests
     public void DtedEntry_lays_out_atak_style(int lat, int lon, int level, string expected) =>
         Assert.Equal(expected, ElevationService.DtedEntry(lat, lon, level));
 
+    [Fact]
+    public void WarpExtent_puts_pixel_centers_exactly_on_dted_posts()
+    {
+        // dt1 at N52/E004, zone 2: 601×1201 posts, spacing 1/600 × 1/1200.
+        var (w, s, e, n) = ElevationService.WarpExtent(52, 4, 601, 1201);
+        Assert.Equal(4 - 1.0 / 1200, w, 12);
+        Assert.Equal(52 - 1.0 / 2400, s, 12);
+        Assert.Equal(5 + 1.0 / 1200, e, 12);
+        Assert.Equal(53 + 1.0 / 2400, n, 12);
+
+        // Pixel size must equal the post spacing exactly: width = cols·spacing.
+        Assert.Equal(1.0 / 600, (e - w) / 601, 12);
+        Assert.Equal(1.0 / 1200, (n - s) / 1201, 12);
+
+        // First pixel center = exactly the SW post (the integer corner).
+        Assert.Equal(4.0, w + (e - w) / 601 / 2, 12);
+        Assert.Equal(52.0, s + (n - s) / 1201 / 2, 12);
+    }
+
     [Theory]
     [InlineData(49, 2, 3601, 3601)]  // zone I below 50°
     [InlineData(50, 2, 1801, 3601)]  // zone boundary: 50°N cell thins ×2
