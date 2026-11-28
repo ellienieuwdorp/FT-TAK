@@ -1,4 +1,7 @@
 using FrostTak.Api.Events;
+using FrostTak.Application.Admin;
+using FrostTak.Application.Options;
+using FrostTak.Domain.DataPackages;
 using FrostTak.Domain.Identity;
 
 namespace FrostTak.Api;
@@ -20,6 +23,7 @@ public static class ElevationEndpoints
                 : Results.Ok(new
                 {
                     maxTiles = ElevationService.MaxTilesPerJob,
+                    cacheBytes = elevation.CacheBytes(),
                     jobs = elevation.List(),
                 }));
 
@@ -104,6 +108,67 @@ public static class ElevationEndpoints
 
             audit.Record(Actor(ctx), "elevation.delete", job.Name, null);
             return Results.NoContent();
+        });
+
+        // Delete the data package a finished job produced (record + blob when
+        // unshared, same safety as the admin datapackages delete) and clear
+        // the job's package reference so the UI stops offering it.
+        api.MapDelete("/jobs/{id}/package", async (string id, HttpContext ctx, ElevationService elevation,
+            IAdminStore<DataPackage> packages, FtTakOptions options, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var job = elevation.Get(id);
+            if (job?.PackageId is not { Length: > 0 } packageId)
+            {
+                return Results.NotFound(new { error = "this job has no package (deleted already?)" });
+            }
+
+            var pkg = await packages.GetAsync(packageId, ct);
+            if (pkg is not null)
+            {
+                await packages.DeleteAsync(pkg.Id, ct);
+
+                // Blob is content-addressed and may be shared; hex check keeps a
+                // stored hash from ever acting as a path.
+                if (pkg.Hash is { Length: 64 } hash && hash.All(Uri.IsHexDigit)
+                    && !(await packages.ListAsync(ct)).Any(p => p.Hash == hash))
+                {
+                    var blob = Path.Combine(options.DataDir, "datapackages", hash.ToLowerInvariant());
+                    if (File.Exists(blob))
+                    {
+                        File.Delete(blob);
+                    }
+                }
+            }
+
+            elevation.ClearPackageRef(id);
+            audit.Record(Actor(ctx), "elevation.package.delete", job.Name, pkg?.Name);
+            return Results.Ok(elevation.Get(id));
+        });
+
+        // Wipe cached GeoTIFF/DTED tiles — refused mid-job (the worker is
+        // reading/writing them). Size comes back on GET /jobs as cacheBytes.
+        api.MapDelete("/cache", (HttpContext ctx, ElevationService elevation, AuditLog audit) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            if (elevation.IsBusy())
+            {
+                return Results.Json(
+                    new { error = "a job is queued or running — wait for it before clearing the cache" },
+                    statusCode: 409);
+            }
+
+            var freed = elevation.ClearCache();
+            audit.Record(Actor(ctx), "elevation.cache.clear", $"{freed / 1024 / 1024} MB", null);
+            return Results.Ok(new { freedBytes = freed });
         });
     }
 

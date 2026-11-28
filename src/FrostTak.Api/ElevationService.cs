@@ -137,6 +137,71 @@ public sealed class ElevationService(
         return _jobs.Remove(j => j.Id == id);
     }
 
+    /// <summary>Clears a job's package reference after its data package was
+    /// deleted, so the UI stops offering a second delete.</summary>
+    public bool ClearPackageRef(string id) =>
+        _jobs.Update(j => j.Id == id, j =>
+        {
+            j.PackageId = null;
+            return j;
+        });
+
+    /// <summary>True while any job is queued or running — cache clearing would
+    /// yank files out from under the worker.</summary>
+    public bool IsBusy() => _jobs.List().Any(j => j.Status is "queued" or "running");
+
+    private IEnumerable<string> CacheDirs()
+    {
+        var root = Path.Combine(options.DataDir, "elevation");
+        yield return Path.Combine(root, "geotiff");
+        for (var level = 0; level <= 2; level++)
+        {
+            yield return Path.Combine(root, $"dted{level}");
+        }
+    }
+
+    /// <summary>Total bytes cached under elevation/{geotiff,dted0..2}.</summary>
+    public long CacheBytes()
+    {
+        long total = 0;
+        foreach (var dir in CacheDirs().Where(Directory.Exists))
+        {
+            foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    total += new FileInfo(file).Length;
+                }
+                catch (IOException)
+                {
+                    // racing delete — fine
+                }
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>Deletes every cached GeoTIFF and DTED tile (jobs.json stays).
+    /// Callers must check <see cref="IsBusy"/> first. Returns bytes freed.</summary>
+    public long ClearCache()
+    {
+        var freed = CacheBytes();
+        foreach (var dir in CacheDirs().Where(Directory.Exists))
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException ex)
+            {
+                logger.LogWarning("Elevation cache dir {Dir} not fully cleared: {Msg}", dir, ex.Message);
+            }
+        }
+
+        return freed - CacheBytes(); // honest when a dir resisted deletion
+    }
+
     /// <summary>The 1°×1° cells (SW-corner integer degrees) covering the bbox.</summary>
     public static List<(int Lat, int Lon)> Cells(double south, double west, double north, double east)
     {

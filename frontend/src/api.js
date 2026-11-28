@@ -1399,3 +1399,14 @@ export function cancelElevationJob(id) {
 export function deleteElevationJob(id) {
   return sendJson('DELETE', `/elevation/jobs/${encodeURIComponent(id)}`);
 }
+
+/** Delete the data package a finished job produced (record + unshared blob);
+ *  clears the job's packageId so it isn't offered twice. */
+export function deleteElevationJobPackage(id) {
+  return sendJson('DELETE', `/elevation/jobs/${encodeURIComponent(id)}/package`);
+}
+
+/** Wipe cached GeoTIFF/DTED tiles (409 while a job runs) → { freedBytes }. */
+export function clearElevationCache() {
+  return sendJson('DELETE', '/elevation/cache');
+}

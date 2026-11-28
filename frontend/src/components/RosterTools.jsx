@@ -17,6 +17,9 @@ import {
   togglePlugin,
   getElevationJobs,
   cancelElevationJob,
+  deleteElevationJob,
+  deleteElevationJobPackage,
+  clearElevationCache,
   getMe,
 } from '../api.js';
 import { parseAreas } from './FocusAreaTool.jsx';
@@ -61,6 +64,8 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
 
   // --- elevation jobs -------------------------------------------------------
   const [jobs, setJobs] = useState(null); // null = loading / not allowed
+  const [cacheBytes, setCacheBytes] = useState(0);
+  const [elevMsg, setElevMsg] = useState(null);
   const pollRef = useRef(null);
 
   const refreshFocus = async () => {
@@ -73,7 +78,10 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
 
   const refreshJobs = async () => {
     const r = await getElevationJobs();
-    if (r) setJobs(r.jobs);
+    if (r) {
+      setJobs(r.jobs);
+      setCacheBytes(r.cacheBytes ?? 0);
+    }
   };
 
   useEffect(() => {
@@ -140,9 +148,43 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
 
   const statusChip = (j) =>
     j.status === 'done' ? <Chip color={TEAL}>done</Chip>
-      : j.status === 'error' ? <Chip color={RED}>error</Chip>
-        : j.status === 'queued' ? <Chip color={DIM}>queued</Chip>
-          : <Chip color={CYAN}>running</Chip>;
+      : j.status === 'failed' ? <Chip color={RED}>failed</Chip>
+        : j.status === 'canceled' ? <Chip color={DIM}>canceled</Chip>
+          : j.status === 'queued' ? <Chip color={DIM}>queued</Chip>
+            : <Chip color={CYAN}>running</Chip>;
+
+  const mb = (b) => `${(b / 1024 / 1024).toFixed(b >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+
+  const removeJob = async (j) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Remove elevation job ${j.name}? Cached tiles stay${j.packageId ? '; its data package stays too (delete it separately)' : ''}.`)) return;
+    setElevMsg(null);
+    const res = await deleteElevationJob(j.id);
+    if (!res.ok) setElevMsg({ ok: false, msg: res.body?.error || 'Remove failed.' });
+    refreshJobs();
+  };
+
+  const removePackage = async (j) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`)) return;
+    setElevMsg(null);
+    const res = await deleteElevationJobPackage(j.id);
+    setElevMsg(res.ok
+      ? { ok: true, msg: 'Package deleted.' }
+      : { ok: false, msg: res.body?.error || 'Package delete failed.' });
+    refreshJobs();
+  };
+
+  const clearCache = async () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
+    setElevMsg(null);
+    const res = await clearElevationCache();
+    setElevMsg(res.ok
+      ? { ok: true, msg: `Cache cleared — ${mb(res.body?.freedBytes ?? 0)} freed.` }
+      : { ok: false, msg: res.body?.error || 'Cache clear failed.' });
+    refreshJobs();
+  };
 
   return (
     <>
@@ -270,7 +312,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                           <span>{j.tilesDone}/{j.tilesTotal} tiles{j.stage ? ` · ${j.stage}` : ''}</span>
                         </>
                       )}
-                      {j.status === 'error' && j.error && (
+                      {j.status === 'failed' && j.error && (
                         <>
                           <span className="member__sep">•</span>
                           <span style={{ color: RED }}>{j.error}</span>
@@ -291,13 +333,34 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                         ⇥
                       </button>
                     )}
-                    {(j.status === 'running' || j.status === 'queued') && (
+                    {j.status === 'done' && j.packageId && (
+                      <button
+                        type="button"
+                        className="obj-btn obj-btn--danger"
+                        title="Delete the produced data package"
+                        aria-label={`Delete the data package of ${j.name}`}
+                        onClick={() => removePackage(j)}
+                      >
+                        ▣
+                      </button>
+                    )}
+                    {j.status === 'running' || j.status === 'queued' ? (
                       <button
                         type="button"
                         className="obj-btn obj-btn--danger"
                         title="Cancel job"
                         aria-label={`Cancel elevation job ${j.name}`}
                         onClick={() => cancelElevationJob(j.id).then(refreshJobs)}
+                      >
+                        ✕
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="obj-btn obj-btn--danger"
+                        title="Remove job row"
+                        aria-label={`Remove elevation job ${j.name}`}
+                        onClick={() => removeJob(j)}
                       >
                         ✕
                       </button>
@@ -311,6 +374,10 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
             ))
           )}
 
+          {elevMsg && (
+            <div style={{ fontSize: 12, color: elevMsg.ok ? TEAL : RED }}>{elevMsg.msg}</div>
+          )}
+
           <div className="form-actions" style={{ marginTop: 2, flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -319,6 +386,16 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
             >
               ⛰ New package · draw a box
             </button>
+            {cacheBytes > 0 && (
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                title="Delete cached DEM/DTED tiles to free disk"
+                onClick={clearCache}
+              >
+                Clear cache ({mb(cacheBytes)})
+              </button>
+            )}
             <Link className="btn btn--ghost btn--sm" to="/admin/elevation">Admin → Elevation</Link>
           </div>
         </div>

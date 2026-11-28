@@ -18,6 +18,8 @@ import {
   createElevationPackage,
   cancelElevationJob,
   deleteElevationJob,
+  deleteElevationJobPackage,
+  clearElevationCache,
   getTeams,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
@@ -67,6 +69,7 @@ function GroupPicker({ groups, selected, onToggle }) {
 export default function Elevation() {
   const [jobs, setJobs] = useState(null);
   const [maxTiles, setMaxTiles] = useState(24);
+  const [cacheBytes, setCacheBytes] = useState(0);
   const [groups, setGroups] = useState([]);
   const [selGroups, setSelGroups] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -78,6 +81,7 @@ export default function Elevation() {
     const r = await getElevationJobs();
     if (!r) return;
     setMaxTiles(r.maxTiles);
+    setCacheBytes(r.cacheBytes ?? 0);
     setJobs(r.jobs);
   };
 
@@ -137,8 +141,28 @@ export default function Elevation() {
 
   const remove = async (j) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove elevation job ${j.name}? A published data package stays — delete it on Data Packages.`)) return;
+    if (!window.confirm(`Remove elevation job ${j.name}? A published data package stays — delete it with "Delete package".`)) return;
     await deleteElevationJob(j.id);
+    load();
+  };
+
+  const removePackage = async (j) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`)) return;
+    const res = await deleteElevationJobPackage(j.id);
+    setFeedback(res.ok
+      ? { ok: true, msg: 'Package deleted.' }
+      : { ok: false, msg: res.body?.error || 'Package delete failed.' });
+    load();
+  };
+
+  const clearCache = async () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
+    const res = await clearElevationCache();
+    setFeedback(res.ok
+      ? { ok: true, msg: `Cache cleared — ${mb(res.body?.freedBytes ?? 0)} freed.` }
+      : { ok: false, msg: res.body?.error || 'Cache clear failed.' });
     load();
   };
 
@@ -182,6 +206,11 @@ export default function Elevation() {
           {(j.status === 'running' || j.status === 'queued') && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => cancel(j)}>
               Cancel
+            </button>
+          )}
+          {j.status === 'done' && j.packageId && (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => removePackage(j)}>
+              Delete package
             </button>
           )}
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(j)}>
@@ -236,6 +265,16 @@ export default function Elevation() {
       </Panel>
 
       <Panel title={`Jobs · ${jobs?.length ?? 0}`}>
+        {cacheBytes > 0 && (
+          <div className="form-actions" style={{ marginBottom: 10 }}>
+            <span className="panel__note" style={{ margin: 0 }}>
+              Cached DEM/DTED tiles: {mb(cacheBytes)} (reused by overlapping areas).
+            </span>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={clearCache}>
+              Clear cache
+            </button>
+          </div>
+        )}
         <DataTable columns={columns} rows={jobs} rowKey={(j) => j.id} empty="No elevation packages yet." />
       </Panel>
     </>
