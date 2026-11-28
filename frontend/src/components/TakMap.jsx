@@ -484,9 +484,11 @@ const LOD_ZOOM = 8;
 // Global DOM-marker budget. The zoom LOD and the km viewport cull bound
 // nothing at mid zoom: 4k+ AIS vessels above LOD_ZOOM are each a glyph DOM
 // marker repositioned every frame and the main thread crawls. Past this cap
-// the reconcile enters "overflow mode": every feed track drops to the GPU dot
-// layer regardless of zoom, and if plain DOM pins still exceed the budget only
-// critical ones (CasEvac/alert) plus those nearest the viewport centre render.
+// the reconcile enters "overflow mode" and spends the budget by nearness to
+// the viewport centre: critical pins (CasEvac/alert) always render, non-track
+// pins fill next (farthest dropped), and feed tracks fill what remains — only
+// tracks that don't fit demote to the GPU dot layer, so a sparse zoomed-in
+// view keeps its few local glyphs even when the global count is huge.
 // Hardcoded rather than a Map-Settings slider: the value is a renderer-cost
 // ceiling, not an operator preference — a slider would just be a footgun.
 const MAX_DOM_PINS = 400;
@@ -1059,9 +1061,9 @@ export default function TakMap({
   // DOM pins suppressed by the low-zoom LOD budget — drives the "Zoom in to
   // load N more markers" chip. 0 whenever zoom >= LOD_ZOOM or under budget.
   const [lodSuppressed, setLodSuppressed] = useState(0);
-  // Overflow mode (global DOM budget hit AND pins dropped) — drives the
-  // "Showing nearest {kept} of {total} markers" chip. Null when under budget
-  // or when demoting feed tracks to the GPU freed enough room (nothing hidden).
+  // Overflow mode (global DOM budget hit AND pins dropped or tracks demoted
+  // to GPU dots) — drives the "Showing nearest {kept} of {total} markers"
+  // chip. Null when under budget: nothing was dropped or demoted.
   const [overflowInfo, setOverflowInfo] = useState(null); // { kept, total } | null
   // Whether the dot layer's filter is currently cleared for overflow mode —
   // avoids a redundant setFilter per reconcile tick.
@@ -1817,48 +1819,68 @@ export default function TakMap({
     }
     setLodSuppressed(suppressed);
     // GLOBAL DOM budget (overflow mode): neither the zoom LOD nor the km cull
-    // caps totals at mid zoom — 4k AIS glyph markers in view is 4k DOM nodes.
-    // Over MAX_DOM_PINS, first demote every feed track (glyph vessels/aircraft
-    // included) to the GPU dot layer regardless of zoom; if plain pins still
-    // exceed the budget, keep critical ones (CasEvac/alert) and fill the rest
-    // with the pins nearest the viewport centre, counting the dropped for the
-    // overflow chip. Squared-degree distance is fine: it only ranks nearness.
-    let overflow = false;
-    let overflowDropped = 0;
+    // caps totals at mid zoom — and in a PITCHED view getBounds() stretches to
+    // the horizon, so the km cull removes almost nothing and the raw count can
+    // sit over budget even when the local view is sparse. The budget is spent
+    // by nearness to the viewport centre (robust under pitch, unlike bounds):
+    //   1. critical pins (CasEvac/alert) always keep their DOM markers;
+    //   2. non-track pins (operator markers — no GPU fallback) fill next,
+    //      nearest first; any beyond the budget are dropped outright;
+    //   3. feed tracks (glyph vessels/aircraft) fill what remains, nearest
+    //      first; ONLY the remainder demotes to the GPU dot layer.
+    // Net effect: zoomed into a sparse harbour the few local vessels keep full
+    // glyphs; a 4k-vessel fleet overview rides the GPU. Squared-degree
+    // distance is fine here: it only ranks nearness.
+    let overflowDropped = 0; // non-track pins over budget — not rendered at all
+    let overflowDemoted = 0; // feed tracks over budget — rendered as GPU dots
     if (pointFrames.length > MAX_DOM_PINS) {
-      overflow = true;
-      if (pointFrames.some(isTrackFrame)) {
-        trackFrames = trackFrames.concat(pointFrames.filter(isTrackFrame));
-        pointFrames = pointFrames.filter((f) => !isTrackFrame(f));
-      }
-      if (pointFrames.length > MAX_DOM_PINS) {
-        const critical = [];
-        const rest = [];
-        for (const f of pointFrames) {
-          const crit =
-            isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid));
-          (crit ? critical : rest).push(f);
+      let cLat = 0, cLon = 0;
+      try {
+        const c = map.getCenter();
+        cLat = Number(c.lat);
+        cLon = Number(c.lng);
+      } catch { /* centre unavailable mid-style-swap — rank from 0,0 */ }
+      const d2 = (f) => {
+        const a = Number(f.lat) - cLat;
+        const b = Number(f.lon) - cLon;
+        return a * a + b * b;
+      };
+      const critical = [];
+      const tracks = [];
+      const others = [];
+      for (const f of pointFrames) {
+        if (isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid))) {
+          critical.push(f);
+        } else if (isTrackFrame(f)) {
+          tracks.push(f);
+        } else {
+          others.push(f);
         }
-        let cLat = 0, cLon = 0;
-        try {
-          const c = map.getCenter();
-          cLat = Number(c.lat);
-          cLon = Number(c.lng);
-        } catch { /* centre unavailable mid-style-swap — rank from 0,0 */ }
-        const d2 = (f) => {
-          const a = Number(f.lat) - cLat;
-          const b = Number(f.lon) - cLon;
-          return a * a + b * b;
-        };
-        rest.sort((x, y) => d2(x) - d2(y));
-        const room = Math.max(0, MAX_DOM_PINS - critical.length);
-        overflowDropped = Math.max(0, rest.length - room);
-        pointFrames = critical.concat(rest.slice(0, room));
       }
+      let room = Math.max(0, MAX_DOM_PINS - critical.length);
+      if (others.length > room) {
+        others.sort((x, y) => d2(x) - d2(y));
+        overflowDropped = others.length - room;
+        others.length = room;
+      }
+      room -= others.length;
+      if (tracks.length > room) {
+        tracks.sort((x, y) => d2(x) - d2(y));
+        overflowDemoted = tracks.length - room;
+        trackFrames = trackFrames.concat(tracks.slice(room));
+        tracks.length = room;
+      }
+      pointFrames = critical.concat(others, tracks);
     }
+    // Demoted glyph tracks must render as GPU dots above LOD_ZOOM — drives the
+    // filter clear below. No demotions → the static filter stays untouched.
+    const overflowDots = overflowDemoted > 0;
     setOverflowInfo(
-      overflowDropped > 0
-        ? { kept: pointFrames.length, total: pointFrames.length + overflowDropped }
+      overflowDropped + overflowDemoted > 0
+        ? {
+            kept: pointFrames.length,
+            total: pointFrames.length + overflowDropped + overflowDemoted,
+          }
         : null
     );
     // Fill opacity priority: per-shape override > settings default > 20%.
@@ -1883,7 +1905,7 @@ export default function TakMap({
     // Dense track feeds → GPU layer. setData on a GeoJSON source is cheap even
     // for thousands of points; no per-track DOM churn. Glyph frames are included
     // when they're meant to render as dots: low zoom, or overflow demotion.
-    const trackData = toTrackData(trackFrames, lowLod || overflow);
+    const trackData = toTrackData(trackFrames, lowLod || overflowDots);
     const trackJson = JSON.stringify(trackData);
     if (trackJson !== trackJsonRef.current) {
       trackJsonRef.current = trackJson;
@@ -1894,14 +1916,14 @@ export default function TakMap({
       }
     }
     // The dot layer's static filter hides icon!=dot frames above LOD_ZOOM, so
-    // overflow-demoted glyph tracks would vanish: clear the filter while
-    // overflow lasts and restore the baked expression when it ends. The ref
+    // overflow-demoted glyph tracks would vanish: clear the filter while any
+    // demotions last and restore the baked expression when they end. The ref
     // skips redundant setFilter calls on every reconcile tick.
-    if (loadedRef.current && dotFilterClearedRef.current !== overflow) {
+    if (loadedRef.current && dotFilterClearedRef.current !== overflowDots) {
       try {
         ensureTrackLayers(map);
-        map.setFilter('tak-tracks-dot', overflow ? null : DOT_LAYER_FILTER);
-        dotFilterClearedRef.current = overflow;
+        map.setFilter('tak-tracks-dot', overflowDots ? null : DOT_LAYER_FILTER);
+        dotFilterClearedRef.current = overflowDots;
       } catch { /* layer unavailable mid-style-swap — retry next reconcile */ }
     }
 
