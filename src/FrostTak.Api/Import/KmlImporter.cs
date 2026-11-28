@@ -247,10 +247,20 @@ public static class KmlImporter
     /// <summary>The bytes of a named entry inside a KMZ, or null.</summary>
     public static byte[]? ExtractEntry(byte[] kmz, string href)
     {
+        // hrefs come in several flavours: URL-encoded ("my%20map.png"),
+        // "./files/x.png", backslashed. Normalise before matching.
+        string Norm(string s)
+        {
+            var v = Uri.UnescapeDataString(s).Replace('\\', '/').TrimStart('/');
+            return v.StartsWith("./", StringComparison.Ordinal) ? v[2..] : v;
+        }
+
+        var want = Norm(href);
         using var zip = new ZipArchive(new MemoryStream(kmz), ZipArchiveMode.Read);
         var entry = zip.GetEntry(href)
+            ?? zip.Entries.FirstOrDefault(e => string.Equals(Norm(e.FullName), want, StringComparison.OrdinalIgnoreCase))
             ?? zip.Entries.FirstOrDefault(e =>
-                string.Equals(e.FullName.Replace('\\', '/'), href.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+                Norm(e.FullName).EndsWith("/" + want, StringComparison.OrdinalIgnoreCase));
         if (entry is null)
         {
             return null;

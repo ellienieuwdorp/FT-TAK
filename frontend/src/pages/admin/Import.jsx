@@ -15,6 +15,7 @@ import { inspectImport, applyImport, getMissionsOverview } from '../../api.js';
 const KIND_LABEL = {
   geo: 'Geo overlay (KML)',
   overlay: 'Image overlay (KMZ)',
+  mbtiles: 'Offline map (MBTiles)',
   cot: 'CoT objects',
   mapsource: 'Map source',
   manifest: 'Package manifest',
@@ -118,6 +119,7 @@ export default function Import() {
       out.push({ value: NEW_MISSION, label: 'New mission…' });
     }
     if (it.actions.includes('overlay')) out.push({ value: 'overlay', label: 'Map overlay (image, with opacity)' });
+    if (it.actions.includes('offlinemap')) out.push({ value: 'offlinemap', label: 'Offline map (served tiles)' });
     if (it.actions.includes('mapsource')) out.push({ value: 'mapsource', label: 'Map sources (backend)' });
     if (it.actions.includes('content')) out.push({ value: 'content', label: 'Attach as content (file store)' });
     out.push({ value: 'ignore', label: '— Do nothing / skip —' });

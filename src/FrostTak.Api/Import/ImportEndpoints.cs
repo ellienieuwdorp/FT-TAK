@@ -75,6 +75,7 @@ public static class ImportEndpoints
             ISystemClock clock,
             Application.Messaging.ICotBroker broker,
             Application.Ports.ICotStore cotStore,
+            OfflineMapService offlineMaps,
             CancellationToken ct) =>
         {
             var dir = Path.Combine(root, req.ImportId ?? "");
@@ -135,6 +136,27 @@ public static class ImportEndpoints
                     }
 
                     result.Add(new { plan.Id, action = "content", added = 1, name = fileName, hash });
+                    continue;
+                }
+
+                if (plan.Action == "offlinemap")
+                {
+                    // Register the staged MBTiles as a server offline map —
+                    // same path as Admin → Offline Maps upload.
+                    var mapName = File.Exists(staged + ".name")
+                        ? Path.GetFileNameWithoutExtension((await File.ReadAllTextAsync(staged + ".name", ct)).Trim())
+                        : plan.Id;
+                    try
+                    {
+                        await using var fs = File.OpenRead(staged);
+                        var job = await offlineMaps.ImportUploadAsync(fs, mapName, ct);
+                        result.Add(new { plan.Id, action = "offlinemap", added = 1, mapId = job.Id, name = job.Name });
+                    }
+                    catch (Exception ex)
+                    {
+                        result.Add(new { plan.Id, action = plan.Action, error = $"offline-map import failed: {ex.Message}" });
+                    }
+
                     continue;
                 }
 
@@ -336,8 +358,40 @@ public static class ImportEndpoints
             return;
         }
 
+        // MBTiles tile archive → offline map (SQLite magic, extension optional).
+        if (IsMbtiles(label, bytes))
+        {
+            AddMbtilesItem(items, dir, idPrefix + "mbt", label, Path.GetFileName(label), bytes, null);
+            return;
+        }
+
         // Anything else — a plain file (image, document, cert, …).
         AddFileItem(items, dir, idPrefix + "file", label, Path.GetFileName(label), bytes, null, false);
+    }
+
+    /// <summary>SQLite magic + .mbtiles name — a tile archive for Offline Maps.</summary>
+    private static bool IsMbtiles(string name, byte[] bytes) =>
+        name.EndsWith(".mbtiles", StringComparison.OrdinalIgnoreCase)
+        && bytes.Length > 16
+        && Encoding.ASCII.GetString(bytes, 0, 15) == "SQLite format 3";
+
+    // An MBTiles archive can be installed as a server offline map (served as a
+    // web layer, publishable as a data package) or attached as plain content.
+    private static void AddMbtilesItem(List<object> items, string dir, string id, string label, string fileName,
+        byte[] bytes, string? declared)
+    {
+        File.WriteAllBytes(Path.Combine(dir, id), bytes);
+        File.WriteAllText(Path.Combine(dir, id + ".name"), fileName);
+        items.Add(new
+        {
+            id,
+            kind = "mbtiles",
+            name = $"{label} · MBTiles tile archive",
+            count = 1,
+            defaultAction = "offlinemap",
+            actions = new[] { "offlinemap", "content", "ignore" },
+            declared,
+        });
     }
 
     /// <summary>
@@ -457,6 +511,12 @@ public static class ImportEndpoints
                     }
                 }
 
+                if (IsMbtiles(entry.FullName, data))
+                {
+                    AddMbtilesItem(items, dir, id, path, Path.GetFileName(entry.FullName), data, decl);
+                    continue;
+                }
+
                 var body = TryText(data);
                 if (el.EndsWith(".kml") || (body?.Contains("<kml", StringComparison.OrdinalIgnoreCase) ?? false))
                 {
@@ -516,7 +576,20 @@ public static class ImportEndpoints
             var img = KmlImporter.ExtractEntry(kmz, go.Href);
             if (img is null)
             {
-                continue; // external URL or missing entry — nothing to install
+                // External URL or missing archive entry. Surface it instead of
+                // silently dropping — an invisible skip reads as a broken importer.
+                items.Add(new
+                {
+                    id = $"{idBase}ovlskip{gi++}",
+                    kind = "overlay",
+                    name = $"{label} · {go.Name} — image not inside the archive "
+                         + $"({(go.Href.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "external URL" : go.Href)}); cannot install",
+                    count = 0,
+                    defaultAction = "ignore",
+                    actions = new[] { "ignore" },
+                    declared = (string?)null,
+                });
+                continue;
             }
 
             var id = $"{idBase}ovl{gi++}";
