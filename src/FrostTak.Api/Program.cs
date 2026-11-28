@@ -244,6 +244,9 @@ builder.Services.AddHostedService<FrostTak.Api.Plugins.PluginHostService>();
 
 // --- realtime + ingestion transports ---
 builder.Services.AddSignalR();
+// Web-session channel scoping: hub connections register their RBAC-visible
+// channel set here; the broadcaster targets frames at matching sessions only.
+builder.Services.AddSingleton<FrostTak.Api.Realtime.WebCotSubscribers>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeCotJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeExpiredTokensJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeStaleEudsJobRunner>();
@@ -431,6 +434,31 @@ catch (Exception ex)
 
 app.UseCors("dev");
 app.UseRateLimiter();
+
+// Request logging for the TAK (Marti/device-profile/enrollment) surfaces. The
+// mTLS Kestrel ports (:8443, :8089) sit in front of no proxy, so without this
+// their traffic is invisible — which is exactly what stalled the device-profile
+// diagnosis. Logs method, the LOCAL port (so :8443 vs :8080-behind-nginx is
+// clear), the client-cert CN when present, and the status, into the admin Logs.
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path.Value ?? "";
+    var isTak = path.StartsWith("/Marti", StringComparison.OrdinalIgnoreCase)
+        || path.Contains("profile", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/oauth", StringComparison.OrdinalIgnoreCase);
+    if (!isTak)
+    {
+        await next();
+        return;
+    }
+
+    var cn = ctx.Connection.ClientCertificate?.GetNameInfo(
+        System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+    await next();
+    app.Logger.LogInformation("TAK {Method} :{Port}{Path}{Query} -> {Status} (cn={Cn}, ip={Ip})",
+        ctx.Request.Method, ctx.Connection.LocalPort, path, ctx.Request.QueryString.Value,
+        ctx.Response.StatusCode, cn ?? "-", ctx.Connection.RemoteIpAddress?.ToString() ?? "-");
+});
 
 // Port firewall for the Kestrel-bound TAK ports (:8443 Marti, :8446 enrollment):
 // a disabled port or a source outside the allowlists is dropped without a

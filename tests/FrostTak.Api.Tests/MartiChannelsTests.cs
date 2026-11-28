@@ -186,6 +186,113 @@ public class MartiChannelsTests(OtsParityFixture fx)
         Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
     }
 
+    [Fact]
+    public async Task Group_inherited_channel_deselect_sticks_until_reselected()
+    {
+        await CreateGroupsAsync("MartiTeamChan");
+        await AddUserAsync("marti_team_user", "MartiTeamPw12");
+        await GrantViaTeamAsync("marti-team-a", "marti_team_user", "MartiTeamChan");
+
+        var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
+        Assert.Contains("MartiTeamChan", routing.Resolve("marti_team_user").In);
+
+        // The device deselects the group-inherited channel (receive = OUT).
+        var mute = await PutActiveAsync("marti_team_user", "MartiTeamPw12",
+            new[] { new { name = "MartiTeamChan", direction = "OUT", active = false } });
+        Assert.Equal(HttpStatusCode.OK, mute.StatusCode);
+
+        // The feed stops: not routed, and NOT a fall-through to __ANON__ —
+        // the only assigned receive channel is muted, so the set is empty.
+        Assert.DoesNotContain("MartiTeamChan", routing.Resolve("marti_team_user").In);
+        Assert.False(routing.Reaches(new[] { "MartiTeamChan" }, "marti_team_user"));
+        Assert.False(routing.Reaches(new[] { Anon }, "marti_team_user"));
+
+        // Still listed (inactive) so the device can toggle it back on.
+        var rows = await GroupsAllAsync("marti_team_user", "MartiTeamPw12");
+        Assert.Contains(rows, r => r.Name == "MartiTeamChan" && r.Direction == "OUT" && !r.Active);
+
+        // Re-select on the device restores the feed — no admin involved.
+        var unmute = await PutActiveAsync("marti_team_user", "MartiTeamPw12",
+            new[] { new { name = "MartiTeamChan", direction = "OUT", active = true } });
+        Assert.Equal(HttpStatusCode.OK, unmute.StatusCode);
+        Assert.Contains("MartiTeamChan", routing.Resolve("marti_team_user").In);
+    }
+
+    [Fact]
+    public async Task Group_mute_mirror_is_not_a_grant_once_the_group_grant_is_gone()
+    {
+        await CreateGroupsAsync("MartiTeamGone");
+        await AddUserAsync("marti_team_loser", "MartiTeamPw34");
+        await GrantViaTeamAsync("marti-team-b", "marti_team_loser", "MartiTeamGone");
+
+        // Device mutes it → a mute-mirror row (CanIn/CanOut false) exists.
+        var mute = await PutActiveAsync("marti_team_loser", "MartiTeamPw34",
+            new[] { new { name = "MartiTeamGone", direction = "OUT", active = false } });
+        Assert.Equal(HttpStatusCode.OK, mute.StatusCode);
+
+        // Admin removes the team's channel grant; the mirror must not keep the
+        // channel alive in any direction or listing.
+        var channels = fx.Factory.Services.GetRequiredService<
+            FrostTak.Application.Admin.IAdminStore<FrostTak.Domain.Access.GroupChannel>>();
+        foreach (var gc in (await channels.ListAsync(CancellationToken.None))
+                     .Where(c => c.GroupName == "marti-team-b"))
+        {
+            await channels.DeleteAsync(gc.Id, CancellationToken.None);
+        }
+
+        var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
+        await routing.RefreshAsync();
+
+        // No assignment left → plain __ANON__ fallback, channel gone entirely.
+        Assert.Equal(new[] { Anon }, routing.Resolve("marti_team_loser").In.ToArray());
+        var rows = await GroupsAllAsync("marti_team_loser", "MartiTeamPw34");
+        Assert.DoesNotContain(rows, r => r.Name == "MartiTeamGone");
+
+        // And the mirror doesn't authorize toggles anymore either.
+        var retoggle = await PutActiveAsync("marti_team_loser", "MartiTeamPw34",
+            new[] { new { name = "MartiTeamGone", direction = "OUT", active = true } });
+        Assert.Equal(HttpStatusCode.Forbidden, retoggle.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reaches_treats_empty_out_as_silence_and_null_as_the_anon_lane()
+    {
+        await AddUserAsync("marti_reach_user", "MartiReachPw12");
+
+        var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
+        await routing.RefreshAsync();
+
+        // null = untagged source → __ANON__ lane, reaches an unassigned user.
+        Assert.True(routing.Reaches(null, "marti_reach_user"));
+
+        // EMPTY = a sender who muted every publish channel → reaches nobody,
+        // not even __ANON__ receivers.
+        Assert.False(routing.Reaches(Array.Empty<string>(), "marti_reach_user"));
+        Assert.False(routing.Reaches(Array.Empty<string>(), null));
+    }
+
+    /// <summary>
+    /// Group-inherited grant setup straight through the admin stores: a team
+    /// with one member whose receive (IN) comes only from the team's channel.
+    /// </summary>
+    private async Task GrantViaTeamAsync(string team, string username, string channel)
+    {
+        var services = fx.Factory.Services;
+        var members = services.GetRequiredService<
+            FrostTak.Application.Admin.IAdminStore<FrostTak.Domain.Access.GroupMember>>();
+        var channels = services.GetRequiredService<
+            FrostTak.Application.Admin.IAdminStore<FrostTak.Domain.Access.GroupChannel>>();
+        await members.AddAsync(new FrostTak.Domain.Access.GroupMember
+        {
+            Id = Guid.NewGuid().ToString("N"), GroupName = team, Username = username,
+        }, CancellationToken.None);
+        await channels.AddAsync(new FrostTak.Domain.Access.GroupChannel
+        {
+            Id = Guid.NewGuid().ToString("N"), GroupName = team, Channel = channel, CanIn = true, CanOut = false,
+        }, CancellationToken.None);
+        await services.GetRequiredService<IChannelRouting>().RefreshAsync();
+    }
+
     private sealed record Row(string Name, string Direction, bool Active, int Bitpos);
 
     private async Task<List<Row>> GroupsAllAsync(string username, string password)

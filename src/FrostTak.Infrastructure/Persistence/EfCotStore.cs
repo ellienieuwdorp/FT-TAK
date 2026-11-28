@@ -29,7 +29,10 @@ public sealed class EfCotStore(IDbContextFactory<TakDbContext> factory, ISystemC
             DetailXml = evt.DetailXml,
             RawXml = evt.RawXml,
             SourceId = sourceId,
-            Channels = channels is { Count: > 0 } ? string.Join(',', channels) : null,
+            // null (untagged, __ANON__ lane) and EMPTY (sender muted every
+            // publish channel — visible to nobody) must round-trip distinctly:
+            // empty persists as "" so replays/backfills stay silenced.
+            Channels = channels is null ? null : string.Join(',', channels),
             ReceivedAt = clock.UtcNow,
         });
         await db.SaveChangesAsync(ct);
@@ -210,6 +213,6 @@ public sealed class EfCotStore(IDbContextFactory<TakDbContext> factory, ISystemC
         TeamRole = r.TeamRole,
         DetailXml = r.DetailXml,
         RawXml = r.RawXml,
-        Channels = string.IsNullOrEmpty(r.Channels) ? null : r.Channels.Split(','),
+        Channels = r.Channels is null ? null : r.Channels.Length == 0 ? [] : r.Channels.Split(','),
     };
 }

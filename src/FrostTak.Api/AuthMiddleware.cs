@@ -26,6 +26,10 @@ public static class AuthMiddleware
         "/api/setup/ca",
         "/api/setup/admin",
         "/api/setup/publiccert",
+        // Device-facing connection-profile alias (mirrors the anonymous
+        // /Marti/api/device/profile/connection); ATAK calls it with a client
+        // cert or clientUid, never a web bearer, so it must bypass the gate.
+        "/api/connection",
     ];
 
     // Interactive API documentation (Swagger UI + the OpenAPI document).
@@ -77,6 +81,11 @@ public static class AuthMiddleware
         "/api/network",
         "/api/offlinemaps",
         "/api/datapackages",
+        "/api/profiles",
+        // Channel/team mutations define who sees which feeds — admin-only,
+        // or any operator could grant themselves (or destroy) channels.
+        "/api/channels",
+        "/api/teams",
     ];
 
     private static readonly string[] UnsafeMethods = ["POST", "PUT", "DELETE", "PATCH"];

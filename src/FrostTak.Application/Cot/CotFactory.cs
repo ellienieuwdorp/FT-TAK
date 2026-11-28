@@ -18,7 +18,6 @@ public static class CotFactory
         string room = AllChatRooms, string? destCallsign = null, string? destUid = null)
     {
         var messageId = Guid.NewGuid().ToString();
-        var uid = $"GeoChat.{senderUid}.{room}.{messageId}";
         var t = Iso(now);
         var s = Iso(now + TimeSpan.FromDays(1));
 
@@ -29,6 +28,19 @@ public static class CotFactory
         // callsigns aren't always the device's self-reported one, so a
         // callsign-only dest can match no connection and the DM is withheld.
         var chatId = destUid ?? room;
+
+        // ATAK's ChatMessageParser derives the SENDER uid from remarks@source:
+        // it strips the known "BAO.F.ATAK." / "BAO.F.WinTAK." prefixes, but any
+        // OTHER value is taken VERBATIM as the sender uid. A server-flavoured
+        // prefix therefore yields a sender uid like "BAO.F.FT-TAK.<uid>" that
+        // matches no contact, the __chat id == self-uid → sender-conversation
+        // remap fails, and the DM lands in an unopenable thread — delivered on
+        // the wire, never displayed. So the source claims the ATAK prefix; the
+        // real uid survives the strip. The event uid's conversation segment is
+        // the recipient's uid for the same reason (that is what a device-origin
+        // DM carries there; ATAK's fallback conversation parse is uid.split[2]).
+        var source = $"BAO.F.ATAK.{senderUid}";
+        var uid = $"GeoChat.{senderUid}.{chatId}.{messageId}";
         var dests =
             (destCallsign is null ? "" : $"<dest callsign=\"{X(destCallsign)}\"/>") +
             (destUid is null ? "" : $"<dest uid=\"{X(destUid)}\"/>");
@@ -42,7 +54,7 @@ public static class CotFactory
                $"chatroom=\"{X(room)}\" id=\"{X(chatId)}\" senderCallsign=\"{X(senderCallsign)}\">" +
                $"<chatgrp uid0=\"{X(senderUid)}\" uid1=\"{X(chatId)}\" id=\"{X(chatId)}\"/></__chat>" +
                $"<link uid=\"{X(senderUid)}\" type=\"a-f-G-U-C\" relation=\"p-p\"/>" +
-               $"<remarks source=\"BAO.F.FT-TAK.{X(senderUid)}\" to=\"{X(chatId)}\" time=\"{t}\">{X(text)}</remarks>" +
+               $"<remarks source=\"{X(source)}\" to=\"{X(chatId)}\" time=\"{t}\">{X(text)}</remarks>" +
                $"{marti}</detail></event>";
     }
 

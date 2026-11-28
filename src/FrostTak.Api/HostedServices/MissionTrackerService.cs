@@ -182,12 +182,19 @@ public sealed class MissionTrackerService(
 
     private static bool ChannelMatches(IReadOnlyCollection<string>? senderOut, string? ruleChannel)
     {
+        // EMPTY (not null) = the sender muted every publish channel on their
+        // device: their traffic matches no rule until they re-select one.
+        if (senderOut is { Count: 0 })
+        {
+            return false;
+        }
+
         if (string.IsNullOrEmpty(ruleChannel))
         {
             return true; // any channel
         }
 
-        if (senderOut is null || senderOut.Count == 0)
+        if (senderOut is null)
         {
             return string.Equals(ruleChannel, "__ANON__", StringComparison.OrdinalIgnoreCase);
         }

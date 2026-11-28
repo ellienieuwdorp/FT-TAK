@@ -25,7 +25,7 @@ import {
   sendChat,
   getMe,
 } from '../api.js';
-import { parseAreas, removeAreaLine } from './FocusAreaTool.jsx';
+import { parseAreas, removeAreaLine, renameAreaLine, notifyFocusChanged } from './FocusAreaTool.jsx';
 
 const CYAN = '#22d3ee';
 const TEAL = '#35c3b0';
@@ -90,6 +90,11 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   useEffect(() => {
     getMe().then((who) => setIsAdmin(who?.role === 'administrator'));
     refreshFocus();
+    // Stay in sync with the ◎ map tool: when an area is added by drawing (or
+    // removed/renamed anywhere), this list re-fetches instead of going stale.
+    const onChanged = () => refreshFocus();
+    window.addEventListener('fttak:focus-changed', onChanged);
+    return () => window.removeEventListener('fttak:focus-changed', onChanged);
   }, []);
 
   // Jobs: load when admin, poll while anything runs (tab unmounts on switch).
@@ -115,16 +120,50 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     setFocusBusy(true);
     setFocusMsg(null);
     const fresh = await getPluginSettings('focus-area');
-    const next = removeAreaLine(fresh?.values?.areas, index);
+    if (fresh?.values?.areas == null) {
+      // Failed fetch must abort — rewriting from nothing would wipe every
+      // area and silently turn the ingest gate off.
+      setFocusBusy(false);
+      setFocusMsg({ ok: false, msg: 'Could not load current areas — nothing changed. Try again.' });
+      return;
+    }
+    const next = removeAreaLine(fresh.values.areas, index);
     const res = await savePluginSettings('focus-area', { areas: next });
     setFocusBusy(false);
     if (res.ok) {
       setFocusMsg({ ok: true, msg: next.trim() ? 'Area removed.' : 'Last area removed — gate off.' });
-      refreshFocus();
+      notifyFocusChanged();
     } else {
       setFocusMsg({
         ok: false,
         msg: res.status === 403 ? 'Remove failed — admin role required.' : res.body?.error || 'Remove failed.',
+      });
+    }
+  };
+
+  // Rename one focus area (its trailing `# name` label; empty clears it).
+  const renameFocusArea = async (index, a) => {
+    // eslint-disable-next-line no-alert
+    const name = window.prompt('Area name (empty clears it):', a.name || '');
+    if (name == null) return;
+    setFocusBusy(true);
+    setFocusMsg(null);
+    const fresh = await getPluginSettings('focus-area');
+    if (fresh?.values?.areas == null) {
+      setFocusBusy(false);
+      setFocusMsg({ ok: false, msg: 'Could not load current areas — nothing changed. Try again.' });
+      return;
+    }
+    const next = renameAreaLine(fresh.values.areas, index, name);
+    const res = await savePluginSettings('focus-area', { areas: next });
+    setFocusBusy(false);
+    if (res.ok) {
+      setFocusMsg({ ok: true, msg: name.trim() ? 'Area renamed.' : 'Area name cleared.' });
+      notifyFocusChanged();
+    } else {
+      setFocusMsg({
+        ok: false,
+        msg: res.status === 403 ? 'Rename failed — admin role required.' : res.body?.error || 'Rename failed.',
       });
     }
   };
@@ -138,7 +177,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     setFocusBusy(false);
     if (res.ok) {
       setFocusMsg({ ok: true, msg: 'Focus area cleared — gate off.' });
-      refreshFocus();
+      notifyFocusChanged();
     } else {
       setFocusMsg({
         ok: false,
@@ -152,7 +191,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     setFocusMsg(null);
     const res = await togglePlugin('focus-area');
     setFocusBusy(false);
-    if (res.ok) refreshFocus();
+    if (res.ok) notifyFocusChanged();
     else {
       setFocusMsg({
         ok: false,
@@ -276,11 +315,11 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
               <span className="member__avatar obj-chip" style={{ color: gateLive ? CYAN : undefined }}>◎</span>
               <div className="member__main">
                 <div className="member__name" style={{ fontSize: 12 }}>
-                  {a.kind === 'circle' ? `Circle · ${a.radiusKm} km radius` : 'Rectangle'}
+                  {a.name || (a.kind === 'circle' ? `Circle · ${a.radiusKm} km radius` : 'Rectangle')}
                 </div>
                 <div className="member__meta">
                   {a.kind === 'circle'
-                    ? <span>{a.lat.toFixed(3)}, {a.lon.toFixed(3)}</span>
+                    ? <span>{a.lat.toFixed(3)}, {a.lon.toFixed(3)}{a.name ? ` · ${a.radiusKm} km radius` : ''}</span>
                     : <span>{a.south.toFixed(2)},{a.west.toFixed(2)} → {a.north.toFixed(2)},{a.east.toFixed(2)}</span>}
                 </div>
               </div>
@@ -293,6 +332,16 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                   onClick={() => onGoTo?.(areaBounds(a))}
                 >
                   ⌖
+                </button>
+                <button
+                  type="button"
+                  className="obj-btn"
+                  title="Rename this area"
+                  aria-label={`Rename focus area ${i + 1}`}
+                  disabled={focusBusy}
+                  onClick={() => renameFocusArea(i, a)}
+                >
+                  ✎
                 </button>
                 <button
                   type="button"
@@ -321,7 +370,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                 window.dispatchEvent(new CustomEvent('fttak:focus-draw'));
               }}
             >
-              {areas.length ? '◎ Redraw area' : '◎ Draw area'}
+              ◎ Draw area
             </button>
             {areas.length > 0 && (
               <button type="button" className="btn btn--ghost btn--sm" disabled={focusBusy} onClick={clearFocus}>

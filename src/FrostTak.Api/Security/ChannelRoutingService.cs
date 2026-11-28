@@ -24,6 +24,14 @@ public interface IChannelRouting
     bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername);
 
     Task RefreshAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Raised after every routing-table rebuild (membership edits, device
+    /// mutes). Lets per-session caches (the web hub's visible sets) follow
+    /// Access Control instantly instead of polling. Handlers must be fast and
+    /// non-throwing.
+    /// </summary>
+    event Action? Changed;
 }
 
 public sealed class ChannelRoutingService(
@@ -39,6 +47,8 @@ public sealed class ChannelRoutingService(
     private volatile IReadOnlyDictionary<string, ChannelSet> _byUser =
         new Dictionary<string, ChannelSet>();
 
+    public event Action? Changed;
+
     public ChannelSet Resolve(string? username)
     {
         if (string.IsNullOrWhiteSpace(username))
@@ -51,7 +61,16 @@ public sealed class ChannelRoutingService(
 
     public bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername)
     {
-        var outs = sourceOut is { Count: > 0 } ? sourceOut : [Anon];
+        // null = an untagged source (web/legacy callers): rides the __ANON__
+        // lane. EMPTY is different — a sender whose every publish channel is
+        // muted (deselected on the device) reaches NOBODY until re-selected;
+        // collapsing it to __ANON__ would broadcast exactly what they muted.
+        if (sourceOut is { Count: 0 })
+        {
+            return false;
+        }
+
+        var outs = sourceOut ?? [Anon];
         var ins = Resolve(receiverUsername).In;
         foreach (var channel in outs)
         {
@@ -82,7 +101,11 @@ public sealed class ChannelRoutingService(
 
         // Direct per-user subscriptions. A membership the device muted (the
         // ATAK channels toggle) stays ASSIGNED but drops out of the effective
-        // set, so routing skips it without the grant being lost.
+        // set, so routing skips it without the grant being lost. Rows with
+        // neither CanIn nor CanOut are mute-mirrors for group-inherited grants
+        // (ApplyToggleAsync materialises them) — they grant nothing themselves
+        // but their mute flags apply to the group union below.
+        var mutes = new Dictionary<(string User, string Channel), (bool In, bool Out)>();
         foreach (var sub in await subscriptions.ListAsync(ct))
         {
             if (string.IsNullOrWhiteSpace(sub.Username) || string.IsNullOrWhiteSpace(sub.Channel))
@@ -90,6 +113,7 @@ public sealed class ChannelRoutingService(
                 continue;
             }
 
+            mutes[(sub.Username.ToLowerInvariant(), sub.Channel.ToLowerInvariant())] = (sub.MutedIn, sub.MutedOut);
             var sets = Sets(sub.Username);
             if (sub.CanIn)
             {
@@ -104,7 +128,11 @@ public sealed class ChannelRoutingService(
             }
         }
 
-        // Group (team) subscriptions: every member inherits the group's channels.
+        // Group (team) subscriptions: every member inherits the group's
+        // channels — except where that member's own device muted the channel
+        // (direct row OR mute-mirror): a device deselect always wins until the
+        // device re-selects, matching the TAK channels contract. The channel
+        // still counts as ASSIGNED so muting everything means silence.
         var members = (await groupMembers.ListAsync(ct))
             .Where(m => !string.IsNullOrWhiteSpace(m.GroupName) && !string.IsNullOrWhiteSpace(m.Username))
             .ToLookup(m => m.GroupName, m => m.Username, StringComparer.OrdinalIgnoreCase);
@@ -117,17 +145,18 @@ public sealed class ChannelRoutingService(
 
             foreach (var username in members[gc.GroupName])
             {
+                mutes.TryGetValue((username.ToLowerInvariant(), gc.Channel.ToLowerInvariant()), out var muted);
                 var sets = Sets(username);
                 if (gc.CanIn)
                 {
                     sets.AssignedIn = true;
-                    sets.In.Add(gc.Channel);
+                    if (!muted.In) { sets.In.Add(gc.Channel); }
                 }
 
                 if (gc.CanOut)
                 {
                     sets.AssignedOut = true;
-                    sets.Out.Add(gc.Channel);
+                    if (!muted.Out) { sets.Out.Add(gc.Channel); }
                 }
             }
         }
@@ -142,6 +171,8 @@ public sealed class ChannelRoutingService(
             kv => new ChannelSet(
                 kv.Value.In.Count > 0 || kv.Value.AssignedIn ? kv.Value.In : new HashSet<string> { Anon },
                 kv.Value.Out.Count > 0 || kv.Value.AssignedOut ? kv.Value.Out : new HashSet<string> { Anon }));
+
+        Changed?.Invoke();
     }
 
     private sealed class Entry

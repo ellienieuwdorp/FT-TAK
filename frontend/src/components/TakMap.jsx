@@ -68,6 +68,12 @@ const EMERGENCY_RED = '#ef4444';
 // attaches the bearer token the proxy requires.
 const tileProxyUrl = (source) => `${window.location.origin}/api/tiles/${source}/{z}/{x}/{y}`;
 
+// The DEM source that drives 3D terrain. Declared in the style so it is always
+// available for setTerrain, but it fetches NO tiles until terrain is switched
+// on — 2D operators pay nothing. Terrarium-encoded, via the caching proxy.
+const TERRAIN_SOURCE = 'terrain-dem';
+const TERRAIN_EXAGGERATION = 1.4; // makes real relief read like the recon view without caricaturing it
+
 const SOURCES = {
   osm: {
     type: 'raster',
@@ -83,7 +89,46 @@ const SOURCES = {
     maxzoom: 19,
     attribution: 'Esri, Maxar',
   },
+  [TERRAIN_SOURCE]: {
+    type: 'raster-dem',
+    tiles: [tileProxyUrl('terrarium')],
+    tileSize: 256,
+    encoding: 'terrarium',
+    maxzoom: 15,
+    attribution: 'Elevation: Mapzen / AWS Terrain Tiles',
+  },
 };
+
+/**
+ * Enable or disable real 3D terrain: imagery (satellite, topo, street) drapes
+ * over the DEM so mountains have true relief, not just a tilted flat map. Safe
+ * to call before the style finishes loading and idempotent. Sky is best-effort
+ * (older MapLibre builds may lack setSky) so terrain never fails on its account.
+ */
+function applyTerrain(map, on) {
+  if (!map) return;
+  try {
+    map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
+    try {
+      map.setSky(
+        on
+          ? {
+              'sky-color': '#0a1626',
+              'horizon-color': '#8aa0b6',
+              'fog-color': '#c7d4e0',
+              'sky-horizon-blend': 0.6,
+              'horizon-fog-blend': 0.55,
+              'fog-ground-blend': 0.1,
+            }
+          : undefined
+      );
+    } catch {
+      /* setSky unavailable on this build — terrain still renders */
+    }
+  } catch (err) {
+    console.warn('3D terrain toggle failed', err);
+  }
+}
 const BASEMAPS = [
   { id: 'street', label: 'Street', icon: '🗺', source: 'osm', paint: {} },
   { id: 'dark', label: 'Dark', icon: '🌙', source: 'osm', paint: { 'raster-brightness-max': 0.7, 'raster-saturation': -0.35 } },
@@ -180,6 +225,7 @@ function savedView() {
         ...v,
         bearing: Number.isFinite(v.bearing) ? v.bearing : 0,
         pitch: Number.isFinite(v.pitch) ? v.pitch : 0,
+        terrain: v.terrain === true,
       };
     }
   } catch {
@@ -271,11 +317,12 @@ class BasemapControl {
 }
 
 /**
- * Explicit 2D/3D toggle: 3D tilts to ~60° pitch (bearing untouched), 2D
- * animates flat. State is just the live camera (persisted with the view),
- * so the button label tracks every pitch change, however it was made.
+ * Explicit 2D/3D toggle. 3D turns on real terrain (imagery draped over the DEM)
+ * and tilts to ~60° pitch so the relief reads; 2D removes terrain and animates
+ * flat. "3D" is defined by whether terrain is active (not merely pitch), so the
+ * label tracks the actual mode. Terrain state persists with the camera view.
  */
-class PitchControl {
+class TerrainControl {
   onAdd(map) {
     this._map = map;
     const el = document.createElement('div');
@@ -286,12 +333,17 @@ class PitchControl {
       'padding:4px 10px;border:none;background:#15171b;color:#c3c9cf;font:600 11px/1 Lato,sans-serif;' +
       'letter-spacing:.5px;text-transform:uppercase;cursor:pointer;width:auto;height:auto';
     btn.onclick = () => {
-      const to3d = this._map.getPitch() <= 5;
+      const to3d = !this._map.getTerrain();
+      applyTerrain(this._map, to3d);
+      // Flat terrain reads as a plain map, so a tilt is what sells the 3D; drop
+      // back to nadir when leaving it. Bearing is left untouched either way.
       this._map.easeTo({ pitch: to3d ? 60 : 0, duration: 500 });
+      this._paint();
     };
     this._btn = btn;
-    this._onPitch = () => this._paint();
-    map.on('pitch', this._onPitch);
+    this._onChange = () => this._paint();
+    map.on('terrain', this._onChange);
+    map.on('pitch', this._onChange);
     el.appendChild(btn);
     this._el = el;
     this._paint();
@@ -300,15 +352,16 @@ class PitchControl {
 
   _paint() {
     if (!this._map || !this._btn) return;
-    const is3d = this._map.getPitch() > 5;
+    const is3d = !!this._map.getTerrain();
     this._btn.textContent = is3d ? '2D' : '3D';
-    this._btn.title = is3d ? 'Flatten view (2D)' : 'Tilt view (3D)';
+    this._btn.title = is3d ? 'Flatten view (2D)' : '3D terrain — drape the map over real elevation';
     this._btn.style.background = is3d ? '#00928f' : '#15171b';
     this._btn.style.color = is3d ? '#fff' : '#c3c9cf';
   }
 
   onRemove() {
-    this._map?.off('pitch', this._onPitch);
+    this._map?.off('terrain', this._onChange);
+    this._map?.off('pitch', this._onChange);
     this._el?.remove();
     this._map = null;
   }
@@ -1172,6 +1225,7 @@ export default function TakMap({
   const [overlays, setOverlays] = useState({}); // { [sourceId]: { on, opacity } }
   const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
   const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
+  const [terrainOn, setTerrainOn] = useState(() => savedView()?.terrain === true); // 3D terrain mode
 
   // Data-package overlays: the roster's show-on-map toggle announces a
   // package's geolocated items on window; all shown packages share one teal
@@ -1380,7 +1434,7 @@ export default function TakMap({
       new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
       'top-left'
     );
-    map.addControl(new PitchControl(), 'top-left');
+    map.addControl(new TerrainControl(), 'top-left');
 
     // Scale bar (bottom-left). Clicking it cycles the unit on the fly:
     // metric → imperial → nautical. The chosen unit persists per browser.
@@ -1522,6 +1576,7 @@ export default function TakMap({
               zoom: map.getZoom(),
               bearing: map.getBearing(),
               pitch: map.getPitch(),
+              terrain: !!map.getTerrain(),
             })
           );
         } catch {
@@ -1540,6 +1595,9 @@ export default function TakMap({
       if (trackDataRef.current) {
         map.getSource(TRACK_SOURCE).setData(trackDataRef.current);
       }
+      // Restore 3D terrain if the operator left the map in it last session (the
+      // pitch itself is already restored from the saved camera).
+      if (view?.terrain) applyTerrain(map, true);
       map.resize();
       if (onReady) onReady(map);
 
@@ -1593,10 +1651,13 @@ export default function TakMap({
       getOfflineMapLayers().then((layers) => {
         const m = mapRef.current;
         if (!Array.isArray(layers) || !m) return;
+        // Elevation (DEM) downloads prime the 3D-terrain tile cache; they are
+        // not viewable imagery, so they never become raster overlay layers.
+        const viewable = layers.filter((l) => !l.dem);
         const prefs = loadOverlayPrefs();
         const firstNonBase = m.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
         const state = {};
-        for (const l of layers) {
+        for (const l of viewable) {
           const key = `off-${l.id}`;
           const st = { on: prefs[key]?.on ?? false, opacity: prefs[key]?.opacity ?? 100 };
           try {
@@ -1625,7 +1686,7 @@ export default function TakMap({
           }
           state[key] = st;
         }
-        setOfflineLayers(layers);
+        setOfflineLayers(viewable);
         setOverlays((prev) => ({ ...prev, ...state }));
       });
 
@@ -2603,6 +2664,28 @@ export default function TakMap({
     setActiveBase(id);
   };
 
+  // 3D terrain is a global VIEW MODE (imagery draped over real elevation), not
+  // an overlay — toggle setTerrain directly, mirroring the map's TerrainControl
+  // button. Persistence is automatic: easeTo fires moveend, which writes the
+  // terrain flag into the saved view.
+  const setTerrain3d = (on) => {
+    const m = mapRef.current;
+    applyTerrain(m, on);
+    m?.easeTo({ pitch: on ? 60 : 0, duration: 500 });
+    setTerrainOn(on);
+  };
+
+  // Keep the panel's 3D-terrain checkbox in sync with the map's 2D/3D button
+  // (both drive the same map.setTerrain), via the 'terrain' event it also uses.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!mapReady || !m) return undefined;
+    const sync = () => setTerrainOn(!!m.getTerrain());
+    m.on('terrain', sync);
+    sync();
+    return () => m.off('terrain', sync);
+  }, [mapReady]);
+
   // Overlay rows (Layers panel): checkbox toggles visibility, slider sets
   // raster opacity; both persist and apply to the live layer immediately.
   const patchOverlay = (id, patch) => {
@@ -2884,6 +2967,26 @@ export default function TakMap({
                 <span className="layer-opt__rad" />
               </button>
             ))}
+          </div>
+
+          <div className="layers-grp">
+            <div className="layers-grp__label">Terrain</div>
+            <div className={`layer-src ${terrainOn ? 'layer-src--on' : ''}`}>
+              <input
+                type="checkbox"
+                checked={terrainOn}
+                onChange={() => setTerrain3d(!terrainOn)}
+                aria-label="Toggle 3D terrain"
+              />
+              <span className="layer-src__name" title="Drape the base map over real elevation">
+                3D Terrain
+              </span>
+              <span style={{ flex: 1 }} />
+              <span className="layer-opt__tag">elevation</span>
+            </div>
+            <div className="layers-panel__hint">
+              Drapes any base map over real elevation. Pairs with satellite or topo.
+            </div>
           </div>
 
           {mapSources.length > 0 && (

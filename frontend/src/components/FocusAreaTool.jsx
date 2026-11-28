@@ -48,22 +48,71 @@ function haversineM(aLat, aLon, bLat, bLon) {
 // Parse the plugin's `areas` textarea the way FocusAreaPlugin does:
 //   circle: lat, lon, radiusKm   ·   bbox: south, west, north, east
 // (bare 4-number lines count as bbox; '#' lines and blanks are skipped).
-// Exported for the roster's Tools tab, which shows the same status.
+// A trailing `# name` on an area line labels it (shown instead of the shape
+// type). Exported for the roster's Tools tab, which shows the same status.
 export function parseAreas(text) {
   const areas = [];
   for (const raw of String(text || '').split('\n')) {
-    const line = raw.trim();
+    let line = raw.trim();
     if (!line || line.startsWith('#')) continue;
+    let name = '';
+    const hash = line.indexOf('#');
+    if (hash > 0) {
+      name = line.slice(hash + 1).trim();
+      line = line.slice(0, hash).trim();
+    }
     const isCircle = /^circle/i.test(line);
     const numbersPart = line.includes(':') ? line.slice(line.indexOf(':') + 1) : line;
-    const nums = numbersPart.split(',').map((p) => Number(p.trim()));
+    // Match the C# parser exactly (blank parts are NOT zero; bad bboxes are
+    // rejected) — otherwise the UI shows areas/LIVE for lines the backend
+    // dropped and the gate is silently off.
+    const nums = numbersPart.split(',').map((p) => {
+      const t = p.trim();
+      return t === '' ? NaN : Number(t);
+    });
     if (isCircle && nums.length === 3 && nums.every(Number.isFinite) && nums[2] > 0) {
-      areas.push({ kind: 'circle', lat: nums[0], lon: nums[1], radiusKm: nums[2] });
-    } else if (!isCircle && nums.length === 4 && nums.every(Number.isFinite)) {
-      areas.push({ kind: 'bbox', south: nums[0], west: nums[1], north: nums[2], east: nums[3] });
+      areas.push({ kind: 'circle', lat: nums[0], lon: nums[1], radiusKm: nums[2], name });
+    } else if (!isCircle && nums.length === 4 && nums.every(Number.isFinite)
+        && nums[0] <= nums[2] && nums[1] <= nums[3]) {
+      areas.push({ kind: 'bbox', south: nums[0], west: nums[1], north: nums[2], east: nums[3], name });
     }
   }
   return areas;
+}
+
+// Any component that mutates the focus-area settings announces it here; the
+// map tool AND the roster's Tools tab both listen and re-fetch, so the two
+// views (and the map overlay) never go stale against each other.
+export function notifyFocusChanged() {
+  window.dispatchEvent(new CustomEvent('fttak:focus-changed'));
+}
+
+// Strip a `# name` label from one stored area line, if present.
+function stripName(line) {
+  const hash = line.indexOf('#');
+  return hash > 0 ? line.slice(0, hash).trimEnd() : line;
+}
+
+// Rewrite the Nth parsed area's trailing `# name` label (empty name removes
+// the label). Comment and unparseable lines are untouched. Exported for the
+// roster's Tools tab (per-area rename).
+export function renameAreaLine(text, index, name) {
+  let seen = 0;
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    if (parseAreas(raw).length === 1) {
+      if (seen === index) {
+        seen += 1;
+        const base = stripName(raw.trim());
+        const clean = String(name || '').replace(/[#\n]/g, ' ').trim();
+        out.push(clean ? `${base} # ${clean}` : base);
+        continue;
+      }
+      seen += 1;
+    }
+    out.push(raw);
+  }
+  return out.join('\n').trim();
 }
 
 // Rewrite the raw `areas` text without the Nth parsed area. Comment and
@@ -132,7 +181,6 @@ export default function FocusAreaTool({ map }) {
   const [enabled, setEnabled] = useState(false);
   const [available, setAvailable] = useState(true); // plugin known to the host
   const [areas, setAreas] = useState([]);
-  const [rawAreas, setRawAreas] = useState(''); // the areas textarea as stored
   const [applyToEuds, setApplyToEuds] = useState(false);
   const areasRef = useRef([]);
   areasRef.current = areas;
@@ -148,7 +196,6 @@ export default function FocusAreaTool({ map }) {
     const [settings, plugins] = await Promise.all([getPluginSettings(PLUGIN_ID), getPlugins()]);
     if (settings) {
       setAreas(parseAreas(settings.values?.areas));
-      setRawAreas(settings.values?.areas || '');
       const v = settings.values?.applyToEuds;
       setApplyToEuds(v === true || v === 'true');
     }
@@ -159,6 +206,11 @@ export default function FocusAreaTool({ map }) {
 
   useEffect(() => {
     refresh();
+    // Re-fetch whenever ANY focus-area view mutates the settings (add/remove/
+    // rename/clear from the roster or this tool) — keeps the overlay live.
+    const onChanged = () => refresh();
+    window.addEventListener('fttak:focus-changed', onChanged);
+    return () => window.removeEventListener('fttak:focus-changed', onChanged);
   }, []);
 
   // --- overlay (dashed cyan box), resilient to basemap style swaps -----------
@@ -364,13 +416,22 @@ export default function FocusAreaTool({ map }) {
     if (!form) return;
     setBusy(true);
     setFeedback(null);
-    const line = form.kind === 'circle'
+    let line = form.kind === 'circle'
       ? `circle: ${form.lat.toFixed(5)}, ${form.lon.toFixed(5)}, ${Math.max(0.01, Number((form.radius / 1000).toFixed(3)))}`
       : `bbox: ${form.south.toFixed(5)}, ${form.west.toFixed(5)}, ${form.north.toFixed(5)}, ${form.east.toFixed(5)}`;
+    const label = String(form.name || '').replace(/[#\n]/g, ' ').trim();
+    if (label) line += ` # ${label}`;
     let next = line;
     if (!replace) {
       const fresh = await getPluginSettings(PLUGIN_ID);
-      const existing = (fresh?.values?.areas ?? rawAreas ?? '').trim();
+      if (fresh == null) {
+        // Failed fetch: appending to a stale/empty snapshot could silently
+        // drop every other area — abort instead.
+        setBusy(false);
+        setFeedback({ ok: false, msg: 'Could not load current areas — nothing saved. Try again.' });
+        return;
+      }
+      const existing = (fresh.values?.areas ?? '').trim();
       next = existing ? `${existing}\n${line}` : line;
     }
     const res = await savePluginSettings(PLUGIN_ID, { areas: next });
@@ -387,7 +448,7 @@ export default function FocusAreaTool({ map }) {
           ? 'Focus areas replaced.'
           : andEnable ? 'Focus area added and plugin enabled.' : 'Focus area added.',
       });
-      refresh();
+      notifyFocusChanged();
     } else {
       setFeedback({
         ok: false,
@@ -402,16 +463,48 @@ export default function FocusAreaTool({ map }) {
     setBusy(true);
     setFeedback(null);
     const fresh = await getPluginSettings(PLUGIN_ID);
-    const next = removeAreaLine(fresh?.values?.areas ?? rawAreas, index);
+    if (fresh?.values?.areas == null) {
+      setBusy(false);
+      setFeedback({ ok: false, msg: 'Could not load current areas — nothing changed. Try again.' });
+      return;
+    }
+    const next = removeAreaLine(fresh.values.areas, index);
     const res = await savePluginSettings(PLUGIN_ID, { areas: next });
     setBusy(false);
     if (res.ok) {
       setFeedback({ ok: true, msg: next.trim() ? 'Area removed.' : 'Last area removed — gate off.' });
-      refresh();
+      notifyFocusChanged();
     } else {
       setFeedback({
         ok: false,
         msg: res.status === 403 ? 'Remove failed — admin role required.' : res.body?.error || 'Remove failed.',
+      });
+    }
+  };
+
+  // Rename one area (its trailing `# name` label; empty clears the label).
+  const renameArea = async (index, current) => {
+    // eslint-disable-next-line no-alert
+    const name = window.prompt('Area name (empty clears it):', current || '');
+    if (name == null) return;
+    setBusy(true);
+    setFeedback(null);
+    const fresh = await getPluginSettings(PLUGIN_ID);
+    if (fresh?.values?.areas == null) {
+      setBusy(false);
+      setFeedback({ ok: false, msg: 'Could not load current areas — nothing changed. Try again.' });
+      return;
+    }
+    const next = renameAreaLine(fresh.values.areas, index, name);
+    const res = await savePluginSettings(PLUGIN_ID, { areas: next });
+    setBusy(false);
+    if (res.ok) {
+      setFeedback({ ok: true, msg: name.trim() ? 'Area renamed.' : 'Area name cleared.' });
+      notifyFocusChanged();
+    } else {
+      setFeedback({
+        ok: false,
+        msg: res.status === 403 ? 'Rename failed — admin role required.' : res.body?.error || 'Rename failed.',
       });
     }
   };
@@ -427,6 +520,7 @@ export default function FocusAreaTool({ map }) {
     setBusy(false);
     if (res.ok) {
       setApplyToEuds(next);
+      notifyFocusChanged();
       setFeedback({
         ok: true,
         msg: next
@@ -449,7 +543,7 @@ export default function FocusAreaTool({ map }) {
     setBusy(false);
     if (res.ok) {
       setFeedback({ ok: true, msg: 'Focus area cleared — gate off.' });
-      refresh();
+      notifyFocusChanged();
     } else {
       setFeedback({
         ok: false,
@@ -466,10 +560,12 @@ export default function FocusAreaTool({ map }) {
       : (corner ? 'Move and click the opposite corner to set the box · Esc cancels' : 'Click the map to set the first corner of the focus box')
     : null;
 
-  const fmtArea = (a) =>
-    a.kind === 'circle'
+  const fmtArea = (a) => {
+    const shape = a.kind === 'circle'
       ? `circle · ${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${a.radiusKm} km`
       : `box · ${a.south.toFixed(3)},${a.west.toFixed(3)} → ${a.north.toFixed(3)},${a.east.toFixed(3)}`;
+    return a.name ? `${a.name} · ${shape}` : shape;
+  };
 
   // Approximate box span in km (for the confirm readout).
   const boxSpanKm = (b) => {
@@ -522,6 +618,16 @@ export default function FocusAreaTool({ map }) {
                       <button
                         type="button"
                         className="btn btn--ghost btn--sm"
+                        title="Rename this area"
+                        aria-label={`Rename focus area ${i + 1}`}
+                        disabled={busy}
+                        onClick={() => renameArea(i, a.name)}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
                         title="Remove this area"
                         aria-label={`Remove focus area ${i + 1}`}
                         disabled={busy}
@@ -554,7 +660,7 @@ export default function FocusAreaTool({ map }) {
               )}
               <div className="form-actions" style={{ flexWrap: 'wrap' }}>
                 <button className="btn btn--sm" type="button" onClick={() => armDraw('box')}>
-                  {areas.length ? 'Redraw box' : 'Draw box'}
+                  Draw box
                 </button>
                 <button className="btn btn--ghost btn--sm" type="button" onClick={() => armDraw('circle')}>
                   Draw circle
@@ -618,6 +724,16 @@ export default function FocusAreaTool({ map }) {
                 </div>
               </div>
             )}
+            <label className="field">
+              <span className="field__label">Name (optional)</span>
+              <input
+                className="field__input"
+                type="text"
+                placeholder="e.g. Harbour approach"
+                value={form.name || ''}
+                onChange={(ev) => setForm({ ...form, name: ev.target.value })}
+              />
+            </label>
             {feedback && !feedback.ok && (
               <div style={{ fontSize: 12, color: '#ef4444' }}>{feedback.msg}</div>
             )}

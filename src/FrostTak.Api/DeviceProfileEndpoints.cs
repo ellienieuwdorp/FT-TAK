@@ -38,7 +38,8 @@ public static class DeviceProfileEndpoints
         var enrollmentHandler = async (
             HttpContext ctx, HttpRequest request, DevCertificateAuthority ca,
             Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
-            Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf, CancellationToken ct) =>
+            Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
+            Events.AuditLog audit, CancellationToken ct) =>
         {
             var groups = await CallerGroupsAsync(ctx, groupMembers, dbf, clientUid: null, ct);
             var entries = SelectProfiles(
@@ -50,6 +51,14 @@ public static class DeviceProfileEndpoints
             app.Logger.LogInformation(
                 "Enrollment profile for groups [{Groups}]: {Entries} prefs, {Apks} APKs, {Maps} map sources",
                 string.Join(",", groups), entries.Count, apks.Count, maps.Count);
+            // HEAD is ATAK's existence probe; only audit the actual GET pull so the
+            // trail reads one entry per real profile fetch.
+            if (HttpMethods.IsGet(request.Method))
+            {
+                audit.Record(ProfileActor(ctx, clientUid: null), "device.profile.enrollment", "device profile",
+                    $"{entries.Count} prefs, {apks.Count} APKs, {maps.Count} map sources");
+            }
+
             return ProfileZip(request, options, ca, entries, apks, packagesDir, maps);
         };
 
@@ -57,14 +66,18 @@ public static class DeviceProfileEndpoints
             HttpContext ctx, HttpRequest request, DevCertificateAuthority ca, ISystemClock clock,
             Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
             Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
-            int? syncSecago, string? clientUid, CancellationToken ct) =>
+            Events.AuditLog audit, int? syncSecago, string? clientUid, CancellationToken ct) =>
         {
             var cutoff = syncSecago is > 0 ? clock.UtcNow.AddSeconds(-syncSecago.Value) : (DateTimeOffset?)null;
             var groups = await CallerGroupsAsync(ctx, groupMembers, dbf, clientUid, ct);
+            // Connection PREFS are re-applied on every (re)connect: we deliberately
+            // ignore ATAK's syncSecago freshness window so the device is always
+            // brought back to the desired settings state, not only when a profile
+            // changed since its last sync. (Re-importing the same small .pref is
+            // idempotent on the client.) APKs still honour syncSecago so large
+            // binaries aren't re-pushed on every connect — they install once.
             var entries = SelectProfiles(
-                repo.List()
-                    .Where(p => p.Active && p.Connection)
-                    .Where(p => cutoff is null || p.PublishTime >= cutoff),
+                repo.List().Where(p => p.Active && p.Connection),
                 groups, clientUid);
             var apks = packages.List()
                 .Where(p => p.InstallOnConnection)
@@ -73,6 +86,12 @@ public static class DeviceProfileEndpoints
             app.Logger.LogInformation(
                 "Connection profile for {ClientUid} (secago {Secago}, groups [{Groups}]): {Entries} prefs, {Apks} APKs",
                 clientUid ?? "?", syncSecago ?? -1, string.Join(",", groups), entries.Count, apks.Count);
+            if (HttpMethods.IsGet(request.Method))
+            {
+                audit.Record(ProfileActor(ctx, clientUid), "device.profile.connection", "device profile",
+                    $"{entries.Count} prefs, {apks.Count} APKs");
+            }
+
             return ProfileZip(request, options, ca, entries, apks, packagesDir, maps: []);
         };
 
@@ -80,6 +99,15 @@ public static class DeviceProfileEndpoints
         app.MapMethods("/Marti/api/device/profile/connection", ["GET", "HEAD"], connectionHandler);
         // OTS also answers the short alias — some ATAK builds call it.
         app.MapMethods("/api/connection", ["GET", "HEAD"], connectionHandler);
+
+        // Per-tool profiles: ATAK requests /Marti/api/device/profile/tool/{tool}
+        // on EVERY connect for each registered tool (plugin). We have no
+        // tool-scoped content, but the response code matters: ATAK treats 204 as
+        // a silent success, whereas a 404 raises a red "Device Profile Failed"
+        // notification (only 403 is otherwise tolerated). Return 204 so tools
+        // that aren't configured here don't surface a spurious failure.
+        app.MapMethods("/Marti/api/device/profile/tool/{tool}", ["GET", "HEAD"], (string tool) =>
+            Results.NoContent());
 
         // --- admin CRUD (bearer-gated under /api) ---
 
@@ -282,6 +310,22 @@ public static class DeviceProfileEndpoints
 
         app.MapDelete("/api/profiles/{id}", (string id) =>
             repo.Remove(p => p.Id == id) ? Results.Ok(new { deleted = id }) : Results.NotFound());
+    }
+
+    /// <summary>
+    /// A short actor label for the audit trail when a device pulls its profile:
+    /// the mTLS client-cert CN, else the <paramref name="clientUid"/> ATAK sends,
+    /// else a placeholder. Cheap and synchronous — no group resolution.
+    /// </summary>
+    private static string ProfileActor(HttpContext ctx, string? clientUid)
+    {
+        var cn = ctx.Connection.ClientCertificate?.GetNameInfo(X509NameType.SimpleName, false);
+        if (!string.IsNullOrEmpty(cn))
+        {
+            return cn;
+        }
+
+        return string.IsNullOrEmpty(clientUid) ? "(device)" : clientUid;
     }
 
     /// <summary>

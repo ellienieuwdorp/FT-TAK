@@ -127,6 +127,9 @@ public static class OfflineMapEndpoints
                 maxZoom = j.MaxZoom,
                 bounds = new[] { j.MinLon, j.MinLat, j.MaxLon, j.MaxLat },
                 format = j.ContentType == "image/jpeg" ? "jpg" : "png",
+                // Elevation (DEM) downloads prime the 3D-terrain cache; they are
+                // not viewable raster overlays, so the map skips them as layers.
+                dem = j.Source == TileProxyEndpoints.TerrainSource,
             })));
 
         api.MapGet("/{id}/tiles/{z:int}/{x:int}/{y:int}", async (

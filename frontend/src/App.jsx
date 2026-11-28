@@ -522,7 +522,11 @@ export default function App() {
       clearTimeout(cotBatchRef.current.timer);
       session.stop();
     };
-  }, []);
+    // Reconnect when the signed-in user changes: the hub fixes the session's
+    // RBAC channel visibility (and event/audit feeds) from the token AT
+    // CONNECT — a connection opened on the login screen is anonymous and must
+    // be re-established once authenticated (and dropped again on logout).
+  }, [me?.username]);
 
   // Operator-initiated marker removal: tell the server, then drop it from the
   // local CoT board immediately (the poll would otherwise keep it for a beat).

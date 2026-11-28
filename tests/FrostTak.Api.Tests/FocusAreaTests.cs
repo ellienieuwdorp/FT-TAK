@@ -111,4 +111,36 @@ public class FocusAreaTests
     {
         Assert.Equal(filterable, FocusAreaPlugin.IsFilterableSource(sourceId, pluginOnly, applyToEuds));
     }
+
+    [Fact]
+    public void Area_lines_with_name_labels_parse()
+    {
+        var areas = FocusAreaPlugin.ParseAreaLines(
+            "bbox: 50.5, -2.0, 51.2, 0.5 # Harbour approach\ncircle: 50.9, -1.4, 75 # Patrol ring", out var error);
+
+        Assert.Null(error);
+        Assert.Equal(2, areas.Count);
+        Assert.True(areas[0].Contains(50.9, -1.4));
+        Assert.True(areas[1].Contains(50.9, -1.4));
+    }
+
+    [Fact]
+    public void Unnamed_lines_and_full_line_comments_still_parse()
+    {
+        var areas = FocusAreaPlugin.ParseAreaLines(
+            "# whole-line comment stays a comment\nbbox: 50.5, -2.0, 51.2, 0.5\n\ncircle: 50.9, -1.4, 75", out var error);
+
+        Assert.Null(error);
+        Assert.Equal(2, areas.Count);
+    }
+
+    [Fact]
+    public void Unparseable_line_reports_error_but_keeps_valid_areas()
+    {
+        var areas = FocusAreaPlugin.ParseAreaLines(
+            "bbox: 50.5, -2.0, 51.2, 0.5 # Harbour\nbbox: not, numbers, at, all # Broken", out var error);
+
+        Assert.Single(areas);
+        Assert.Contains("Unparseable", error);
+    }
 }

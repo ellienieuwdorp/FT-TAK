@@ -48,8 +48,8 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         Settings =
         [
             new PluginSettingField("areas", "Focus areas (one per line)", "textarea",
-                Placeholder: "bbox: 50.5, -2.0, 51.2, 0.5\ncircle: 50.9, -1.4, 75",
-                Help: "bbox: south, west, north, east · circle: lat, lon, radiusKm. Events inside ANY area are kept. Empty = gate off."),
+                Placeholder: "bbox: 50.5, -2.0, 51.2, 0.5 # Harbour\ncircle: 50.9, -1.4, 75",
+                Help: "bbox: south, west, north, east · circle: lat, lon, radiusKm. An optional name after a # labels the area in the web UI. Events inside ANY area are kept. Empty = gate off."),
             new PluginSettingField("typePrefixes", "Apply to CoT types (comma-separated prefixes)", "text",
                 Default: "a-",
                 Help: "a- covers all tracks (units, vessels, aircraft). Chat, alerts, and control traffic are never filtered unless you add their prefixes."),
@@ -118,22 +118,33 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         parseError = _parseError,
     };
 
-    private void Reload(IPluginContext context)
+    /// <summary>
+    /// Parse the areas textarea: one bbox/circle per line, full-line '#'
+    /// comments skipped, an optional trailing "# name" label (display-only,
+    /// shown by the web UI) stripped before number parsing.
+    /// </summary>
+    public static List<FocusArea> ParseAreaLines(string text, out string? error)
     {
-        var settings = context.GetSettings<FocusAreaSettings>();
         var areas = new List<FocusArea>();
-        string? error = null;
+        error = null;
 
-        foreach (var raw in settings.Areas.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var raw in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (raw.Length == 0 || raw.StartsWith('#'))
             {
                 continue;
             }
 
-            var isCircle = raw.StartsWith("circle", StringComparison.OrdinalIgnoreCase);
-            var isBbox = raw.StartsWith("bbox", StringComparison.OrdinalIgnoreCase);
-            var numbersPart = raw.Contains(':') ? raw[(raw.IndexOf(':') + 1)..] : raw;
+            var line = raw;
+            var hash = line.IndexOf('#');
+            if (hash > 0)
+            {
+                line = line[..hash].TrimEnd();
+            }
+
+            var isCircle = line.StartsWith("circle", StringComparison.OrdinalIgnoreCase);
+            var isBbox = line.StartsWith("bbox", StringComparison.OrdinalIgnoreCase);
+            var numbersPart = line.Contains(':') ? line[(line.IndexOf(':') + 1)..] : line;
             var parts = numbersPart.Split(',', StringSplitOptions.TrimEntries);
 
             if (isCircle && parts.Length == 3 &&
@@ -154,6 +165,14 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
                 error = $"Unparseable area line: \"{raw}\"";
             }
         }
+
+        return areas;
+    }
+
+    private void Reload(IPluginContext context)
+    {
+        var settings = context.GetSettings<FocusAreaSettings>();
+        var areas = ParseAreaLines(settings.Areas, out var error);
 
         var prefixes = settings.TypePrefixes
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

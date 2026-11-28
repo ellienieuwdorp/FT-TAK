@@ -32,16 +32,25 @@ public static class CotEndpoints
 
         api.MapGet("/cot/recent", async (
             int? limit,
+            HttpContext ctx,
             IQueryHandler<GetRecentCotQuery, IReadOnlyList<Domain.Cot.CotEvent>> query,
             Application.Cot.FocusAreaState focusArea,
+            Security.IChannelRouting routing,
             CancellationToken ct) =>
         {
+            // RBAC backfill scope, same rule as the live SignalR feed: the
+            // caller sees the __ANON__ lane plus the channels they are a member
+            // of — administrators included, the role grants no visibility.
+            var username = (ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Username;
+            var visible = Realtime.WebChannelScope.VisibleChannels(routing, username);
+
             // The focus-area egress gate applies to the backfill too —
             // otherwise events persisted before the gate went live (or past a
             // sources-scoped ingest filter) resurface on every page load.
             var events = await query.HandleAsync(new GetRecentCotQuery(limit ?? 200), ct);
             return Results.Ok(events
                 .Where(focusArea.ShouldDeliver)
+                .Where(e => Realtime.WebChannelScope.CanSee(e.Channels, visible))
                 .Select(e => CotFrameDto.From(e, e.Channels)));
         });
 

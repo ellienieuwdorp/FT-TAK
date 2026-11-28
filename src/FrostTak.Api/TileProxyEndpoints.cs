@@ -14,6 +14,13 @@ namespace FrostTak.Api;
 /// </summary>
 public static class TileProxyEndpoints
 {
+    /// <summary>
+    /// Alias of the 3D-terrain DEM source. A bbox download under this id primes
+    /// the same tile-cache directory the web map's terrain source streams from,
+    /// so the offline-map machinery doubles as the terrain downloader.
+    /// </summary>
+    public const string TerrainSource = "terrarium";
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     // Singleflight: concurrent requests for the same missing tile share one
@@ -27,11 +34,17 @@ public static class TileProxyEndpoints
     private static long _bytesSincePrune = long.MaxValue / 2; // force a prune on first write
     private static int _pruning;
 
-    // The web client's built-in basemaps (mirrors SOURCES in TakMap.jsx).
-    private static readonly Dictionary<string, (string Template, string ContentType)> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    // The web client's built-in basemaps (mirrors SOURCES in TakMap.jsx) plus
+    // the 3D-terrain DEM. Each alias carries its own max zoom.
+    private static readonly Dictionary<string, (string Template, string ContentType, int MaxZoom)> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["osm"] = ("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "image/png"),
-        ["esri"] = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "image/jpeg"),
+        ["osm"] = ("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "image/png", 19),
+        ["esri"] = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "image/jpeg", 19),
+        // Terrarium-encoded elevation for the web map's 3D terrain: AWS open
+        // Terrain Tiles — key-free, public, global to z15. Cached and served
+        // through the same proxy as the basemaps, so 3D works offline once a
+        // view has been loaded (or pre-downloaded into the tile cache).
+        ["terrarium"] = ("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", "image/png", 15),
     };
 
     public static void MapTileProxyEndpoints(this WebApplication app, FtTakOptions options)
@@ -100,6 +113,10 @@ public static class TileProxyEndpoints
     {
         yield return ("osm", "OpenStreetMap", 19);
         yield return ("esri", "Esri World Imagery", 19);
+        // The 3D-terrain DEM is downloadable too: a bbox download primes the
+        // /api/tiles/terrarium cache the web map's terrain source reads from, so
+        // 3D keeps working offline, and the area can be exported as a package.
+        yield return ("terrarium", "3D Terrain · elevation (DEM)", 15);
         foreach (var stored in MapSourceEndpoints.Repository(options).List())
         {
             if (TryResolve(stored.Id, options, out _, out _, out var maxZoom))
@@ -113,8 +130,7 @@ public static class TileProxyEndpoints
     {
         if (Aliases.TryGetValue(source, out var alias))
         {
-            (template, contentType) = alias;
-            maxZoom = 19;
+            (template, contentType, maxZoom) = alias;
             return true;
         }
 

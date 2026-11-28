@@ -909,9 +909,16 @@ export function deleteRole(id) {
 
 // ---- channels (CoT pub/sub scopes) + per-user subscriptions ---------------
 
-/** [{ id, name, description, type }]. */
+/** [{ id, name, description, type }] — scoped to the CALLER's subscriptions
+ * (admins included); feeds the operator map's channel filter. */
 export function getChannels() {
   return getJson('/channels');
+}
+
+/** The FULL channel catalogue (admin only) — for management UIs that assign
+ * channels, not for feed/filter surfaces. */
+export function getAllChannels() {
+  return getJson('/channels/all');
 }
 
 export function createChannel({ name, description }) {

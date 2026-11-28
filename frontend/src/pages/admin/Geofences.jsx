@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
-import { getGeofences, createGeofence, deleteGeofence, getChannels } from '../../api.js';
+import { getGeofences, createGeofence, deleteGeofence, getAllChannels } from '../../api.js';
 import { dateTime } from '../../format.js';
 
 const TRIGGERS = [
@@ -35,7 +35,7 @@ export default function Geofences() {
 
   useEffect(() => {
     load();
-    getChannels().then((c) => c && setChannels(c.map((x) => x.name || x)));
+    getAllChannels().then((c) => c && setChannels(c.map((x) => x.name || x)));
   }, []);
 
   const submit = async (e) => {

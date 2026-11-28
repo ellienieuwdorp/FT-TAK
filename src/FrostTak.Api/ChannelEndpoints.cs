@@ -17,11 +17,11 @@ public static class ChannelEndpoints
     {
         var api = app.MapGroup("/api");
 
-        // Channels = non-anon groups the operator can route on. Scoped to the
-        // caller's RBAC: a non-admin sees only channels their subscriptions
-        // (IN ∪ OUT) actually cover — the same set the CoT fan-out will deliver
-        // to them — so the filter UI can't list channels they get no data on.
-        // Admins see every channel (they manage them in Access Control).
+        // Channels the caller actually routes on — the operator map's filter
+        // list. ALWAYS scoped to the caller's own subscriptions (IN ∪ OUT plus
+        // the shared __ANON__ lane), administrators included: the admin ROLE
+        // manages channels but grants an admin's own session no extra feed
+        // visibility. The full catalogue for management UIs is /channels/all.
         api.MapGet("/channels", async (
             HttpContext ctx, IAdminStore<Group> groups, IChannelRouting routing, CancellationToken ct) =>
         {
@@ -30,14 +30,25 @@ public static class ChannelEndpoints
 
             // Native /api routes stash the validated token under "AuthToken".
             var token = ctx.Items["AuthToken"] as Domain.Identity.AuthToken;
-            if (token?.Role == "administrator")
-            {
-                return Results.Ok(all);
-            }
-
             var set = routing.Resolve(token?.Username);
             var mine = set.In.Concat(set.Out).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            mine.Add(ChannelRoutingService.Anon);
             return Results.Ok(all.Where(c => mine.Contains(c.name)));
+        });
+
+        // Full channel catalogue for MANAGEMENT surfaces (Access Control,
+        // geofence alert wiring) — administrator only; this is the one place
+        // the role legitimately sees channels it holds no grants on.
+        api.MapGet("/channels/all", async (
+            HttpContext ctx, IAdminStore<Group> groups, CancellationToken ct) =>
+        {
+            if ((ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Role != "administrator")
+            {
+                return Results.Json(new { error = "administrator required" }, statusCode: 403);
+            }
+
+            return Results.Ok((await groups.ListAsync(ct))
+                .Select(g => new { id = g.Id, name = g.Name, description = g.Description, type = g.Type }));
         });
 
         api.MapPost("/channels", async (ChannelRequest req, IAdminStore<Group> groups, CancellationToken ct) =>
@@ -119,6 +130,13 @@ public static class ChannelEndpoints
             {
                 existing.CanIn = canIn;
                 existing.CanOut = canOut;
+                // An explicit admin grant re-arms delivery: clear any stale
+                // device mute the row carries (it may be a mute-mirror left
+                // from a removed group grant — resurrecting the mute would
+                // make the fresh grant silently dead). The device can always
+                // re-deselect.
+                existing.MutedIn = false;
+                existing.MutedOut = false;
                 await subs.UpdateAsync(existing, ct);
             }
 
@@ -141,9 +159,19 @@ public static class ChannelEndpoints
         });
 
         // Full matrix for the admin UI: every channel subscription, grouped.
-        api.MapGet("/channels/subscriptions", async (IAdminStore<UserChannel> subs, CancellationToken ct) =>
-            Results.Ok((await subs.ListAsync(ct))
-                .Select(s => new { username = s.Username, channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut })));
+        // Admin-gated — the matrix enumerates every channel and user grant,
+        // exactly what the scoped /channels list keeps from non-admins.
+        api.MapGet("/channels/subscriptions", async (
+            HttpContext ctx, IAdminStore<UserChannel> subs, CancellationToken ct) =>
+        {
+            if ((ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Role != "administrator")
+            {
+                return Results.Json(new { error = "administrator required" }, statusCode: 403);
+            }
+
+            return Results.Ok((await subs.ListAsync(ct))
+                .Select(s => new { username = s.Username, channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut }));
+        });
 
         MapGroupEndpoints(api);
     }
@@ -152,10 +180,27 @@ public static class ChannelEndpoints
     // inherit the group's channel subscriptions.
     private static void MapGroupEndpoints(RouteGroupBuilder api)
     {
+        // Operator surfaces (elevation/package team pickers) need team NAMES;
+        // the member roster and channel-grant matrix are management data, so
+        // non-admins get the slim rows only — the full matrix would leak every
+        // channel name the scoped /channels list withholds.
         api.MapGet("/teams", async (
-            IAdminStore<UserGroup> groups, IAdminStore<GroupMember> members,
+            HttpContext ctx, IAdminStore<UserGroup> groups, IAdminStore<GroupMember> members,
             IAdminStore<GroupChannel> channels, CancellationToken ct) =>
         {
+            var isAdmin = (ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Role == "administrator";
+            if (!isAdmin)
+            {
+                return Results.Ok((await groups.ListAsync(ct)).Select(g => new
+                {
+                    id = g.Id,
+                    name = g.Name,
+                    description = g.Description,
+                    members = new List<string>(),
+                    channels = new List<object>(),
+                }));
+            }
+
             var mem = (await members.ListAsync(ct)).ToLookup(m => m.GroupName, m => m.Username, StringComparer.OrdinalIgnoreCase);
             var chan = (await channels.ListAsync(ct)).ToLookup(c => c.GroupName, StringComparer.OrdinalIgnoreCase);
             return Results.Ok((await groups.ListAsync(ct)).Select(g => new
@@ -164,7 +209,7 @@ public static class ChannelEndpoints
                 name = g.Name,
                 description = g.Description,
                 members = mem[g.Name].ToList(),
-                channels = chan[g.Name].Select(c => new { channel = c.Channel, canIn = c.CanIn, canOut = c.CanOut }).ToList(),
+                channels = chan[g.Name].Select(c => new { channel = c.Channel, canIn = c.CanIn, canOut = c.CanOut }).Cast<object>().ToList(),
             }));
         });
 

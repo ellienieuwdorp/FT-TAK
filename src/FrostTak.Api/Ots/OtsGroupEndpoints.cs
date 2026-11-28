@@ -313,13 +313,19 @@ public static class OtsGroupEndpoints
                 }
                 else
                 {
+                    // Granting a direction also clears its stale device mute
+                    // (e.g. a mute-mirror left from a removed group grant) —
+                    // an explicit grant must deliver until the device mutes it
+                    // again.
                     if (direction == "IN")
                     {
                         sub.CanOut = true;
+                        sub.MutedOut = false;
                     }
                     else
                     {
                         sub.CanIn = true;
+                        sub.MutedIn = false;
                     }
 
                     await subs.UpdateAsync(sub, ct);

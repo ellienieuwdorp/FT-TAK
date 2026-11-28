@@ -1255,9 +1255,10 @@ public static class MartiEndpoints
     /// changed. The __ANON__ fallback (listed by groups/all without a backing
     /// row) materialises a row on first toggle — granting the direction
     /// explicitly is routing-equivalent to the fallback it replaces. A grant
-    /// inherited ONLY from a group has no per-user row to carry a mute (and
-    /// muting the shared GroupChannel would silence every member), so it is
-    /// acknowledged but not persisted.
+    /// inherited ONLY from a group gets a MUTE-MIRROR row: CanIn/CanOut stay
+    /// false (the row grants nothing of its own and dies with the group grant),
+    /// only the mute flags carry the device's deselect — muting the shared
+    /// GroupChannel instead would silence every member.
     /// </summary>
     private static async Task<bool> ApplyToggleAsync(
         IAdminStore<Domain.Access.UserChannel> subs, string username,
@@ -1276,25 +1277,25 @@ public static class MartiEndpoints
                 return false; // fallback / group grant already in the desired state
             }
 
-            if (name != AnonChannel)
-            {
-                return false; // group-inherited only — no per-user row to mute
-            }
-
-            // A row for the other direction may already exist — reuse it so the
-            // user keeps ONE __ANON__ subscription row.
+            // A row for this channel may already exist (the other direction's
+            // __ANON__ materialisation, or a mute-mirror the other direction
+            // created) — reuse it so the user keeps ONE row per channel.
             row = (await subs.ListAsync(ct)).FirstOrDefault(s =>
                 string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
-                s.Channel == AnonChannel);
+                string.Equals(s.Channel, name, StringComparison.OrdinalIgnoreCase));
             if (row is null)
             {
+                var anon = name == AnonChannel;
                 row = new Domain.Access.UserChannel
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     Username = username,
-                    Channel = AnonChannel,
-                    CanIn = direction == "OUT",
-                    CanOut = direction == "IN",
+                    Channel = name,
+                    // __ANON__ fallback: materialising grants the direction
+                    // explicitly. Group-inherited channel: grant NOTHING —
+                    // the row only mirrors the device's mute state.
+                    CanIn = anon && direction == "OUT",
+                    CanOut = anon && direction == "IN",
                     MutedIn = direction == "OUT" && !active,
                     MutedOut = direction == "IN" && !active,
                 };
@@ -1307,14 +1308,27 @@ public static class MartiEndpoints
         bool changed;
         if (direction == "IN")
         {
-            changed = !row.CanOut || row.MutedOut == active;
-            row.CanOut = true;
+            // Materialising the __ANON__ fallback grants the direction; a
+            // group-inherited channel's mirror row must NOT be promoted to a
+            // standalone grant (it would outlive the group grant's removal).
+            var materialiseAnon = name == AnonChannel && !row.CanOut;
+            changed = materialiseAnon || row.MutedOut == active;
+            if (materialiseAnon)
+            {
+                row.CanOut = true;
+            }
+
             row.MutedOut = !active;
         }
         else
         {
-            changed = !row.CanIn || row.MutedIn == active;
-            row.CanIn = true;
+            var materialiseAnon = name == AnonChannel && !row.CanIn;
+            changed = materialiseAnon || row.MutedIn == active;
+            if (materialiseAnon)
+            {
+                row.CanIn = true;
+            }
+
             row.MutedIn = !active;
         }
 
@@ -1328,8 +1342,11 @@ public static class MartiEndpoints
     /// ASSIGNED memberships including muted ones (routing's effective sets come
     /// from ChannelRoutingService; this is the device-facing list where a muted
     /// channel still appears, just inactive). Direct UserChannel subscriptions
-    /// first, then group-inherited grants — a group grant re-activates a channel
-    /// the user muted directly, matching how RefreshAsync routes it.
+    /// first, then group-inherited grants. The device's mute always wins over a
+    /// group grant — a deselected channel stays off until the device re-selects
+    /// it — and a group grant carries the user's mute-mirror row (CanIn/CanOut
+    /// both false) when one exists, so toggles update it instead of stacking
+    /// new rows. Mirrors with no live grant behind them are ignored entirely.
     /// </summary>
     private static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive)>
         LoadChannelGrantsAsync(
@@ -1346,10 +1363,12 @@ public static class MartiEndpoints
             return (publish, receive);
         }
 
+        var rows = new Dictionary<string, Domain.Access.UserChannel>(StringComparer.OrdinalIgnoreCase);
         foreach (var sub in (await subs.ListAsync(ct))
                      .Where(s => string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase)
                                  && !string.IsNullOrWhiteSpace(s.Channel)))
         {
+            rows.TryAdd(sub.Channel, sub);
             if (sub.CanOut)
             {
                 publish[sub.Channel] = new ChannelGrant(!sub.MutedOut, sub);
@@ -1370,18 +1389,16 @@ public static class MartiEndpoints
             foreach (var gc in (await groupChannels.ListAsync(ct))
                          .Where(gc => !string.IsNullOrWhiteSpace(gc.Channel) && myGroups.Contains(gc.GroupName)))
             {
-                if (gc.CanOut)
+                if (gc.CanOut && !publish.ContainsKey(gc.Channel))
                 {
-                    publish[gc.Channel] = publish.TryGetValue(gc.Channel, out var p)
-                        ? p with { Active = true }
-                        : new ChannelGrant(true, null);
+                    rows.TryGetValue(gc.Channel, out var mirror);
+                    publish[gc.Channel] = new ChannelGrant(mirror is null || !mirror.MutedOut, mirror);
                 }
 
-                if (gc.CanIn)
+                if (gc.CanIn && !receive.ContainsKey(gc.Channel))
                 {
-                    receive[gc.Channel] = receive.TryGetValue(gc.Channel, out var r)
-                        ? r with { Active = true }
-                        : new ChannelGrant(true, null);
+                    rows.TryGetValue(gc.Channel, out var mirror);
+                    receive[gc.Channel] = new ChannelGrant(mirror is null || !mirror.MutedIn, mirror);
                 }
             }
         }

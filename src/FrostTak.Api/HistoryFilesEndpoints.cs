@@ -27,14 +27,23 @@ public static class HistoryFilesEndpoints
         // from/to are ISO instants (server receive time); uid narrows to a track.
         api.MapGet("/history", async (
             DateTimeOffset? from, DateTimeOffset? to, string? uid, int? limit,
-            ICotStore store, CancellationToken ct) =>
+            HttpContext ctx, ICotStore store, Security.IChannelRouting routing, CancellationToken ct) =>
         {
+            // Same RBAC scope as the live feed and /api/cot/recent: the replay
+            // only shows channels the caller is a member of (plus the __ANON__
+            // lane) — admins included — and keeps muted-sender ("" channel)
+            // rows hidden. Without this, the timeline bypasses every gate.
+            var username = (ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Username;
+            var visible = Realtime.WebChannelScope.VisibleChannels(routing, username);
+
             var rows = await store.GetHistoryAsync(from, to, uid, Math.Clamp(limit ?? 5000, 1, 50000), ct);
-            return Results.Ok(rows.Select(r => new
-            {
-                receivedAt = r.ReceivedAt,
-                frame = CotFrameDto.From(r.Event),
-            }));
+            return Results.Ok(rows
+                .Where(r => Realtime.WebChannelScope.CanSee(r.Event.Channels, visible))
+                .Select(r => new
+                {
+                    receivedAt = r.ReceivedAt,
+                    frame = CotFrameDto.From(r.Event),
+                }));
         });
 
         // The received-time span of the journal, so the timeline UI can bound its scrubber.
