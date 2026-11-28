@@ -6,7 +6,143 @@
 import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import { Field, CheckField, SelectField } from '../../components/Field.jsx';
-import { getSettings, updateSettings, runRetentionSweep } from '../../api.js';
+import { getSettings, updateSettings, runRetentionSweep, getMapDefaults, saveMapDefaults } from '../../api.js';
+import { SETTING_DEFAULTS } from '../../settings.js';
+
+// Control metadata for the "Map Defaults" panel, mirroring the operator
+// MapSettings gear panel. Keys missing here still render (a generic checkbox /
+// number / text input based on the built-in default's type), so new settings
+// keys appear automatically.
+const MAP_DEFAULT_CONTROLS = {
+  basemap: {
+    label: 'Default basemap',
+    control: 'select',
+    options: [
+      { value: 'street', label: 'Street' },
+      { value: 'dark', label: 'Dark' },
+      { value: 'satellite', label: 'Satellite' },
+    ],
+  },
+  fillOpacity: { label: 'Shape fill opacity', control: 'range', min: 10, max: 100, step: 5, unit: '%' },
+  markerSize: { label: 'Object size', control: 'range', min: 50, max: 200, step: 10, unit: '%' },
+  trackLabelZoom: { label: 'Track labels from zoom', control: 'range', min: 3, max: 14, step: 1, unit: '' },
+  renderDistanceKm: { label: 'Render distance', control: 'range', min: 5, max: 200, step: 5, unit: ' km' },
+  showLabels: { label: 'Show callsign labels', control: 'check' },
+  showStandby: { label: 'Show standby devices', control: 'check' },
+};
+
+/** One map-default control: metadata-driven, with a type-based generic fallback. */
+function MapDefaultControl({ k, value, onChange }) {
+  const meta = MAP_DEFAULT_CONTROLS[k];
+  const builtin = SETTING_DEFAULTS[k];
+  if (meta?.control === 'select') {
+    return <SelectField label={meta.label} value={value} onChange={onChange} options={meta.options} />;
+  }
+  if (meta?.control === 'range') {
+    return (
+      <label className="field">
+        <span className="field__label">{meta.label} · {value}{meta.unit}</span>
+        <input
+          className="range"
+          type="range"
+          min={meta.min}
+          max={meta.max}
+          step={meta.step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+      </label>
+    );
+  }
+  if (meta?.control === 'check' || typeof builtin === 'boolean' || typeof value === 'boolean') {
+    return <CheckField label={meta?.label || k} checked={!!value} onChange={onChange} />;
+  }
+  if (typeof builtin === 'number' || typeof value === 'number') {
+    return <Field label={meta?.label || k} type="number" value={String(value)} onChange={onChange} />;
+  }
+  return <Field label={meta?.label || k} value={String(value ?? '')} onChange={onChange} />;
+}
+
+/**
+ * Server-wide defaults for the operator map settings. Saved as a flat object
+ * to /api/map-defaults; every browser uses these in place of the built-in
+ * fallbacks for any setting its user hasn't overridden locally (changing a
+ * value in the map's gear panel is the override).
+ */
+function MapDefaultsPanel() {
+  const [values, setValues] = useState(null); // null until the stored defaults load
+  const [feedback, setFeedback] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const stored = await getMapDefaults();
+      // Built-ins seed the form; stored server defaults overlay them. Unknown
+      // stored keys (from a newer frontend) are kept so saving round-trips them.
+      setValues({ ...SETTING_DEFAULTS, ...(stored && typeof stored === 'object' ? stored : {}) });
+    })();
+  }, []);
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!values) return;
+    setBusy(true);
+    setFeedback(null);
+    // Coerce by the built-in default's type (generic number inputs yield strings).
+    const body = Object.fromEntries(
+      Object.entries(values).map(([k, v]) => {
+        const builtin = SETTING_DEFAULTS[k];
+        if (typeof builtin === 'number' && typeof v !== 'number') {
+          const n = Number(v);
+          return [k, Number.isFinite(n) ? n : builtin];
+        }
+        return [k, v];
+      }),
+    );
+    const res = await saveMapDefaults(body);
+    setBusy(false);
+    if (res.ok) {
+      if (res.body && typeof res.body === 'object') setValues({ ...SETTING_DEFAULTS, ...res.body });
+      setFeedback({ ok: true, msg: 'Map defaults saved.' });
+    } else {
+      setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
+    }
+  };
+
+  return (
+    <Panel title="Map Defaults (operator view)">
+      <form className="form" onSubmit={save}>
+        <p className="note">
+          Server-wide defaults for the operator map (the gear panel on the map). Every browser uses
+          these until its user changes a setting locally — a local change always wins on that
+          browser. Applies on the next page load; no restart needed.
+        </p>
+        {values === null ? (
+          <p className="note">Loading current defaults…</p>
+        ) : (
+          Object.keys(values).map((k) => (
+            <MapDefaultControl
+              key={k}
+              k={k}
+              value={values[k]}
+              onChange={(v) => setValues((prev) => ({ ...prev, [k]: v }))}
+            />
+          ))
+        )}
+        <div className="form-actions">
+          <button className="btn" type="submit" disabled={busy || values === null}>
+            {busy ? 'Saving…' : 'Save Map Defaults'}
+          </button>
+          {feedback && (
+            <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>
+              {feedback.msg}
+            </span>
+          )}
+        </div>
+      </form>
+    </Panel>
+  );
+}
 
 export default function Settings() {
   const [settings, setSettings] = useState(null);
@@ -257,6 +393,8 @@ export default function Settings() {
           </div>
         </form>
       </Panel>
+
+      <MapDefaultsPanel />
 
       <Panel title="Ports">
         <div className="health-row">

@@ -1321,3 +1321,18 @@ export function getLogs(params = {}) {
   const query = qs.toString();
   return getJson(`/logs${query ? `?${query}` : ''}`);
 }
+
+// ---- operator map defaults (server-wide) ------------------------------------
+
+/**
+ * Admin-set server-wide defaults for the operator map settings: a flat
+ * key→value object ({} when unset). Any authenticated user may read.
+ */
+export function getMapDefaults() {
+  return getJson('/map-defaults');
+}
+
+/** Replace the server-wide operator map defaults (admin only). */
+export function saveMapDefaults(body) {
+  return sendJson('PUT', '/map-defaults', body);
+}

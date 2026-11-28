@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { login } from '../api.js';
 import { Field } from '../components/Field.jsx';
+import { loadServerDefaults } from '../settings.js';
 
 const shell = {
   minHeight: '100vh',
@@ -33,8 +34,12 @@ export default function Login({ onSuccess }) {
     setErr(null);
     const res = await login(form.username.trim(), form.password);
     setBusy(false);
-    if (res.ok) onSuccess();
-    else setErr(res.body?.error || `Sign-in failed (HTTP ${res.status || '—'}).`);
+    if (res.ok) {
+      loadServerDefaults(); // app-start fetch 401s pre-auth; retry now we have a token
+      onSuccess();
+    } else {
+      setErr(res.body?.error || `Sign-in failed (HTTP ${res.status || '—'}).`);
+    }
   };
 
   return (

@@ -4,8 +4,15 @@
 // panel, the map, and App can all read and react to changes live without
 // prop-drilling or a reload. Each setting persists to its own localStorage
 // key (fttak.settings.<name>).
+//
+// Defaults are two-layered: the built-in SETTING_DEFAULTS below, overlaid by
+// admin-set server-wide defaults fetched from /api/map-defaults at app start
+// (loadServerDefaults). A server default replaces the built-in fallback for
+// every key the user has NOT overridden locally — a localStorage entry marks
+// an override and always wins on that browser.
 
 import { useEffect, useState } from 'react';
+import { getMapDefaults } from './api.js';
 
 const PREFIX = 'fttak.settings.';
 
@@ -64,3 +71,55 @@ export function useSettings() {
   }, []);
   return s;
 }
+
+// ---- server-wide defaults ---------------------------------------------------
+
+let serverDefaults = {}; // admin-set defaults from /api/map-defaults (flat key→value)
+let serverDefaultsLoaded = false;
+
+/**
+ * The effective defaults: built-ins overlaid by the server-wide admin
+ * defaults. What a setting resets to when the local override goes away.
+ */
+export function getEffectiveDefaults() {
+  return { ...SETTING_DEFAULTS, ...serverDefaults };
+}
+
+/**
+ * Fetch the admin-set server defaults once and fold them into the live state
+ * for every key the user hasn't overridden locally (no fttak.settings.<key>
+ * in localStorage). Async and best-effort: until it resolves (or when it
+ * fails — offline, not yet signed in) the built-in fallbacks stay in effect.
+ * Safe to call again (e.g. right after login); later calls no-op once a
+ * fetch has succeeded.
+ */
+export async function loadServerDefaults() {
+  if (serverDefaultsLoaded) return;
+  const fetched = await getMapDefaults();
+  if (!fetched || typeof fetched !== 'object' || Array.isArray(fetched)) return;
+  serverDefaultsLoaded = true;
+
+  serverDefaults = {};
+  const patch = {};
+  for (const [k, v] of Object.entries(fetched)) {
+    const builtin = SETTING_DEFAULTS[k];
+    // Type-check against the built-in when the key is known; unknown keys
+    // (e.g. a newer server) pass through untouched.
+    if (builtin !== undefined && typeof v !== typeof builtin) continue;
+    serverDefaults[k] = v;
+    let overridden = false;
+    try {
+      overridden = localStorage.getItem(PREFIX + k) != null;
+    } catch {
+      /* storage unavailable — treat as not overridden */
+    }
+    if (!overridden) patch[k] = v;
+  }
+
+  if (Object.keys(patch).length > 0) {
+    state = { ...state, ...patch };
+    for (const fn of listeners) fn(state); // live components pick up the merge
+  }
+}
+
+loadServerDefaults(); // fire-and-forget at app start

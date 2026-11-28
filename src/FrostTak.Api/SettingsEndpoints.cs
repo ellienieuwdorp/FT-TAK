@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FrostTak.Application.Options;
+using FrostTak.Domain.Identity;
 
 namespace FrostTak.Api;
 
@@ -123,6 +124,88 @@ public static class SettingsEndpoints
         api.MapPost("/settings/retention/sweep", async (
             HostedServices.RetentionService retention, CancellationToken ct) =>
             Results.Ok(new { deleted = await retention.SweepNowAsync(ct) }));
+
+        // ---- operator map defaults ------------------------------------------
+        // Server-wide defaults for the operator map settings (basemap, fill
+        // opacity, labels, …). A flat key→value JSON object stored as its own
+        // {DataDir}/map-defaults.json — arbitrary typed values don't survive
+        // the IConfiguration layering the FtTak settings.json section uses,
+        // and a request-time read means changes apply with no restart.
+        // Browsers apply these for every setting the user hasn't overridden
+        // locally; keys are opaque to the server (the frontend owns the set).
+
+        // Any authenticated user (the auth middleware already 401s anonymous
+        // /api callers). {} when no defaults have been saved yet.
+        api.MapGet("/map-defaults", (FtTakOptions options) =>
+            Results.Text(ReadMapDefaults(options).ToJsonString(), "application/json"));
+
+        api.MapPut("/map-defaults", (JsonNode? body, HttpContext ctx,
+            FtTakOptions options, Events.AuditLog audit) =>
+        {
+            if (ctx.Items["AuthToken"] is not AuthToken token || token.Role != "administrator")
+            {
+                return Results.Json(new { error = "administrator required" }, statusCode: 403);
+            }
+
+            if (body is not JsonObject obj)
+            {
+                return Results.BadRequest(new { error = "body must be a JSON object of setting key → value" });
+            }
+
+            if (obj.Count > 100)
+            {
+                return Results.BadRequest(new { error = "too many keys (max 100)" });
+            }
+
+            foreach (var (key, value) in obj)
+            {
+                if (string.IsNullOrWhiteSpace(key) || key.Length > 100)
+                {
+                    return Results.BadRequest(new { error = "setting keys must be non-empty strings (max 100 chars)" });
+                }
+
+                if (value is JsonObject or JsonArray)
+                {
+                    return Results.BadRequest(new { error = $"'{key}': values must be flat (string, number, boolean or null)" });
+                }
+            }
+
+            try
+            {
+                Directory.CreateDirectory(options.DataDir);
+                File.WriteAllText(MapDefaultsPath(options),
+                    obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex)
+            {
+                return Results.Json(new { error = $"could not persist map defaults: {ex.Message}" }, statusCode: 500);
+            }
+
+            audit.Record(ctx.Items["username"] as string ?? "system",
+                "settings.mapdefaults", "map-defaults", obj.ToJsonString());
+            return Results.Text(obj.ToJsonString(), "application/json");
+        });
+    }
+
+    private static string MapDefaultsPath(FtTakOptions options) =>
+        Path.Combine(options.DataDir, "map-defaults.json");
+
+    private static JsonObject ReadMapDefaults(FtTakOptions options)
+    {
+        try
+        {
+            var path = MapDefaultsPath(options);
+            if (File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject stored)
+            {
+                return stored;
+            }
+        }
+        catch (Exception)
+        {
+            // Unreadable/corrupt file — behave as "no defaults set".
+        }
+
+        return new JsonObject();
     }
 
     /// <summary>Strip any scheme/port/path a user might paste, leaving the bare host.</summary>
