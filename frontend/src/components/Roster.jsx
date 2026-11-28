@@ -363,9 +363,17 @@ function shortActor(actor) {
 /** One mission in the MISSIONS tab: header row (expand, name, counts,
  *  show/hide eye, delete). When expanded, an ATAK-style detail view — Map
  *  Items / Photos / Files category sections + a newest-first change Log. */
-function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged }) {
+function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled }) {
   const [editing, setEditing] = useState(null); // { description, tool } | null
   const [busy, setBusy] = useState(false);
+  // The roster's right-click menu asks us to open the inline editor (the form
+  // is this component's local state, so the request arrives as a prop pulse).
+  useEffect(() => {
+    if (!editRequest) return;
+    setEditing({ description: detail?.description ?? m.description ?? '', tool: m.tool ?? 'public' });
+    onEditHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editRequest]);
   const saveEdit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -388,7 +396,13 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
 
   return (
     <div className="mission">
-      <div className="mission__row">
+      <div
+        className="mission__row"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onMenu?.(m, e);
+        }}
+      >
         <button
           type="button"
           className="mission__chev"
@@ -473,7 +487,14 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
             <div className="mission__none">No map items in this mission.</div>
           ) : (
             mapItems.map((f) => (
-              <div key={f.uid} className="mission__item">
+              <div
+                key={f.uid}
+                className="mission__item"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onItemMenu?.(f, e);
+                }}
+              >
                 <span className="member__avatar obj-chip">
                   <ObjectChip c={f} />
                 </span>
@@ -740,6 +761,9 @@ export default function Roster({
   const [ctxMenu, setCtxMenu] = useState(null);
   const openCtxMenu = (kind, item, e) => setCtxMenu({ kind, item, x: e.clientX, y: e.clientY });
   const openMemberMenu = (m, e) => openCtxMenu('member', m, e);
+  // MISSIONS tab right-click: Edit opens MissionRow's inline editor, which is
+  // that row's local state — this holds the mission name until the row reacts.
+  const [missionEditFor, setMissionEditFor] = useState(null);
 
   useEffect(() => {
     if (!ctxMenu) return undefined;
@@ -1536,6 +1560,10 @@ export default function Roster({
                   onDelete={() => removeMission(m)}
                   onRemoveItem={(f) => removeItemFromMission(m, f)}
                   onChanged={onMissionsChanged}
+                  onMenu={(mm, e) => openCtxMenu('mission', mm, e)}
+                  onItemMenu={(f, e) => openCtxMenu('missionItem', { f, mission: m }, e)}
+                  editRequest={missionEditFor === m.name}
+                  onEditHandled={() => setMissionEditFor(null)}
                 />
               ))
             )}
@@ -1553,6 +1581,8 @@ export default function Roster({
           const title =
             kind === 'fence' ? item.name
             : kind === 'casevac' ? `MEDEVAC · ${item.title || item.callsign || item.uid}`
+            : kind === 'mission' ? `MISSION · ${item.name}`
+            : kind === 'missionItem' ? (item.f.callsign || item.f.uid)
             : item.callsign || item.uid;
           return (
             <div
@@ -1643,6 +1673,58 @@ export default function Roster({
                   >
                     ✕ Delete
                   </button>
+                </>
+              )}
+              {kind === 'mission' && (
+                <>
+                  <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionExpanded?.(item.name))}>
+                    {expandedMissions?.includes(item.name) ? '▾ Collapse' : '▸ Expand'}
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionHidden?.(item.name))}>
+                    {hiddenMissions?.includes(item.name) ? '◉ Show on map' : '◌ Hide on map'}
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => setMissionEditFor(item.name))}>
+                    ✎ Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item member-menu__item--danger"
+                    onClick={act(() => removeMission(item))}
+                  >
+                    ✕ Delete
+                  </button>
+                </>
+              )}
+              {kind === 'missionItem' && (
+                <>
+                  {Number.isFinite(item.f.lat) && Number.isFinite(item.f.lon) && (
+                    <button type="button" className="member-menu__item" onClick={act(() => onGoTo?.(item.f))}>
+                      ◎ Go to on map
+                    </button>
+                  )}
+                  <button type="button" className="member-menu__item" onClick={act(() => doSend(item.f.uid, null))}>
+                    ⇡ Broadcast to all
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item"
+                    onClick={act(() => removeItemFromMission(item.mission, item.f))}
+                  >
+                    ⊖ Remove from {item.mission.name}
+                  </button>
+                  {onDeleteMarker && (
+                    <button
+                      type="button"
+                      className="member-menu__item member-menu__item--danger"
+                      onClick={act(() => {
+                        // eslint-disable-next-line no-alert
+                        if (!window.confirm(`Delete ${item.f.callsign || item.f.uid} from the board?`)) return;
+                        onDeleteMarker(item.f.uid);
+                      })}
+                    >
+                      ✕ Delete from board
+                    </button>
+                  )}
                 </>
               )}
               {kind === 'casevac' && (
