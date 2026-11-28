@@ -1,0 +1,62 @@
+# Missions
+
+> Admin console → **Missions** — `/admin/missions`
+
+Missions are TAK **Data Sync** feeds: named containers of map objects and files
+that EUDs (End User Devices — ATAK/iTAK/WinTAK clients) subscribe to and keep
+in sync. This page is the mission registry — reach for it to stand up a new
+mission before an operation, fix a description, retag a mission's tool, or
+retire a mission that is no longer needed. Missions created here are served to
+EUDs through the standard Marti Data Sync API, so they appear in ATAK's mission
+list immediately.
+
+![Missions](../screenshots/admin/missions.png)
+
+## What you can do
+
+- **List all missions** in a table showing name, description, tool,
+  creation time, and creator UID (the client UID that created the mission —
+  missions created on this page have no creator UID).
+- **Create a mission** with a name (required), an optional description, and a
+  tool tag — `public` (the standard Data Sync tool ATAK lists) or `vbm`.
+  The server trims the name, defaults the tool to `public`, and assigns a
+  full UUID id (ATAK parses the mission GUID as a `java.util.UUID` and
+  silently drops missions whose id is not one).
+- **Edit a mission's description and tool.** The name is immutable: mission
+  items and client subscriptions are keyed by name, so renaming would orphan
+  them. The edit form therefore offers only the tool and description fields.
+- **Delete a mission**, after a confirmation prompt warning that subscribed
+  clients lose the feed.
+
+## Mission content lives elsewhere
+
+This page manages the mission records only. Adding or removing map objects
+(CoT — Cursor on Target — events), photos, and files happens on the web map's
+mission panel and in TAK clients; those writes go through the same change
+journal as the Marti routes, so ATAK subscribers and the web map stay in sync
+with each other. To see a mission's items, subscriber list, and change log,
+open it on the map rather than here.
+
+## API
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/missions` | List all missions. |
+| GET | `/api/missions/{id}` | Fetch one mission by id; 404 if unknown. |
+| POST | `/api/missions` | Create a mission (`{ name, description, tool }`). 400 `{ "error": "name is required" }` on a blank name; returns 201 with the mission. |
+| PUT | `/api/missions/{id}` | Update description and/or tool. Name is immutable. |
+| DELETE | `/api/missions/{id}` | Delete the mission; 204 on success, 404 if unknown. |
+
+All endpoints require an authenticated bearer token or API key. Mission routes
+are an operator surface, so writes are deliberately **not** restricted to the
+administrator role — any authenticated user can create, edit, or delete
+missions.
+
+## Related
+
+- [Data Packages](./data-packages.md) — zipped file bundles pushed to EUDs, as
+  opposed to live-syncing mission feeds.
+- [EUDs](./euds.md) — the devices that subscribe to missions.
+- [Dashboard](./dashboard.md) — includes the server-wide mission count.
+- [Data Sync plan](../DATA-SYNC-PLAN.md) — design notes for the mission/Data
+  Sync implementation.

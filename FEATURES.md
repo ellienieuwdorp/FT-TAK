@@ -50,14 +50,37 @@ work lands. Legend: ✅ done · 🔨 in progress · ⬜ planned.
 - ⬜ Per-session / per-mission map scoping
 
 ## Web client — admin console
-- ✅ App shell: role-gated nav (admin vs user), Frost/TacSync theme
-- ✅ Dashboard (server health + live stat tiles from /api/stats)
-- ✅ Devices (EUDs) list
-- ✅ Missions (Data Sync) manager (create/list)
-- ✅ Federations manager (create/list)
-- ✅ Data Packages manager (create/list, RBAC scope)
-- ✅ Access Control (RBAC: groups/roles) manager (create/list)
-- ✅ Plugins manager (register/list/toggle, backend + frontend)
+Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md).
+- ✅ App shell: role-gated nav (admin vs user), nav search, Frost/TacSync theme, restart-pending banner
+- ✅ [Dashboard](docs/admin/dashboard.md) — live stat tiles, CPU/memory/GC telemetry, fleet breakdown, EUD table, one-click connection packages
+- ✅ [Missions](docs/admin/missions.md) — Data Sync mission registry (create/edit/delete; name immutable)
+- ✅ [Federations](docs/admin/federations.md) — federation link records (create/edit/toggle/delete; live transport is a later phase)
+- ✅ [Data Packages](docs/admin/data-packages.md) — upload/build/explore/scope/delete mission-package zips
+- ✅ [Import](docs/admin/import.md) — drag-and-drop KMZ/KML/CoT/map-source/package/folder importer
+- ✅ [Map Sources](docs/admin/map-sources.md) — ATAK customMapSource manager with XML import/export
+- ✅ [Offline Maps](docs/admin/offline-maps.md) — MBTiles area downloads, import, publish as data packages
+- ✅ [Elevation](docs/admin/elevation.md) — DTED packages from Copernicus GLO-30 for a bounding box
+- ✅ [Packages](docs/admin/packages.md) — ATAK update server (APK upload, product.infz, auto-install flags)
+- ✅ [Device Profiles](docs/admin/device-profiles.md) — ATAK preference push at enrollment/connection
+- ✅ [Users](docs/admin/users.md) — accounts, roles, disable/delete, password reset, per-user connection packages
+- ✅ [Access Control](docs/admin/access-control.md) — channels, groups, per-user IN/OUT grants
+- ✅ [API Keys](docs/admin/api-keys.md) — long-lived `ftk_` keys for scripts and integrations
+- ✅ [Network](docs/admin/network.md) — port firewall, allowlists, service ports, per-listener certificates + built-in ACME
+- ✅ [Security Map](docs/admin/security-map.md) — user → EUD → certificate accountability with revocation
+- ✅ [Certificates](docs/admin/certificates.md) — CA console: issue/revoke/restore client certs, CRL, truststore
+- ✅ [Plugins](docs/admin/plugins.md) — install/toggle/remove/download plugin bundles + built-ins
+- ✅ [Development](docs/admin/development.md) — plugin SDK reference + live endpoint/job introspection
+- ✅ [Logs](docs/admin/logs.md) — live log tail with level/text filters
+- ✅ [Docs](docs/admin/docs.md) — in-console reader for the shipped Markdown docs
+- ✅ [EUDs](docs/admin/euds.md) — device roster with presence, owners, cert bindings
+- ✅ [Meshtastic](docs/admin/meshtastic.md) — mesh channel registry (share-URL decode, PSK generator)
+- ✅ [Geofences](docs/admin/geofences.md) — server-side regions with crossing events + TAK alert broadcast
+- ✅ [Alerts](docs/admin/alerts.md) — live emergency-beacon board with server-side cancel
+- ✅ [CasEvac](docs/admin/casevac.md) — 9-line MEDEVAC list/detail/create/delete
+- ✅ [Video Streams](docs/admin/video-streams.md) — RTSP/RTMP/HLS feed registry → ATAK video manager, browser preview
+- ✅ [Video Recordings](docs/admin/video-recordings.md) — browse and play server-side recordings
+- ✅ [Schedules](docs/admin/schedules.md) — recurring maintenance jobs with run-now
+- ✅ [Settings](docs/admin/settings.md) — hostname, cert lifetime, retention, server-wide map defaults
 
 ## Missions / Data Sync
 - ✅ Create / list / get missions (backend + admin UI); ATAK-side create (`PUT /Marti/api/missions/{name}`) with the standard mission JSON envelope + `t-x-m-n`/`t-x-m-d` net broadcasts
@@ -124,8 +147,10 @@ work lands. Legend: ✅ done · 🔨 in progress · ⬜ planned.
 - ⬜ Server config step (bind addresses, external hostname) + download connection data package
 
 ## Media & integrations
-- ⬜ Video streams (MediaMTX) register/list/play
-- ⬜ Meshtastic bridge
+- ✅ Video streams: register RTSP/RTMP/HLS/HTTPS feeds → ATAK video manager (`/Marti/vcm`), inline browser preview; recordings playback ([docs](docs/admin/video-streams.md))
+- ⬜ Embedded media server (MediaMTX) for ingest/restream
+- ✅ Meshtastic channel registry: share-URL decode, PSK generator ([docs](docs/admin/meshtastic.md))
+- ⬜ Meshtastic live bridge (mesh ↔ CoT traffic)
 - ⬜ Mumble VOIP auth
 
 ## Platform & ops

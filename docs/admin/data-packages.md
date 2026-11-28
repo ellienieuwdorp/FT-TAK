@@ -1,0 +1,61 @@
+# Data Packages
+
+> Admin console → **Data Packages** — `/admin/datapackages`
+
+Manages the server's store of **data packages** — zip archives (ATAK "mission
+packages") that EUDs (End User Devices — the phones/tablets running ATAK)
+import to receive files, map sources, and other content. Reach for this page to
+upload a ready-made package, bundle loose files into a new one, inspect what a
+stored package actually contains, or control which teams can see it. Packages
+produced elsewhere on the server (Offline Maps and Elevation jobs) land in this
+same list.
+
+![Data Packages](../screenshots/admin/data-packages.png)
+
+## What you can do
+
+- **Upload a package file.** The server computes the SHA-256 hash, size, and
+  MIME type and stores the blob content-addressed under the data directory —
+  uploading identical content twice stores one blob (dedup by hash).
+- **Scope a package to teams.** The group picker lists teams from Access
+  Control; a package with no groups is public and visible to every device,
+  otherwise only the selected teams see it.
+- **Build a package.** Give it a name, attach files and/or pick map sources;
+  the server assembles an ATAK-importable zip (`MANIFEST/manifest.xml` plus a
+  folder of the files), hashes it, stores it, and registers it. Each selected
+  map source is bundled as its ATAK `customMapSource` XML, so importing the
+  package adds the basemap to the device. `.zip` is appended to the name if
+  missing.
+- **Explore a package.** Expand a row to list the zip's entries (path, size,
+  compressed flag) and download any single entry. Non-zip blobs report
+  "not a valid zip" instead of a listing.
+- **Download the whole package.** Served with its stored MIME type and name;
+  uploads and downloads through this page are recorded in the audit log.
+- **Rename or re-scope a stored package** without re-uploading it (Edit).
+- **Delete a package.** Removes the record; the blob on disk is deleted only
+  when no other package record still references the same hash.
+
+## API
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/datapackages` | List stored packages (id, name, hash, size, MIME type, groups, created). |
+| POST | `/api/datapackages/upload` | Multipart upload (`file`, repeated `groups`); hash/size/MIME computed server-side. |
+| POST | `/api/datapackages/build` | Build and register a mission-package zip from multipart `name`, repeated `file`, `mapSourceIds` (also accepts existing content `hashes` and `cotUids`). |
+| GET | `/api/datapackages/{id}/download` | Download the stored package blob. |
+| GET | `/api/datapackages/{id}/contents` | List the entries inside the package zip. |
+| GET | `/api/datapackages/{id}/entry?path=…` | Download one entry out of the package zip. |
+| PUT | `/api/datapackages/{id}` | Rename and/or replace the package's team scope (`name`, `groups`). |
+| DELETE | `/api/datapackages/{id}` | Delete the record; the blob goes too once no record shares its hash. |
+
+All endpoints require an authenticated caller (bearer token or API key); the
+write methods (POST/PUT/DELETE under `/api/datapackages`) additionally require
+the `administrator` role. The page also reads `GET /api/teams` (group picker)
+and `GET /api/mapsources` (builder picker).
+
+## Related
+
+- [Map Sources](./map-sources.md) — the tile-source definitions the builder can bundle.
+- [Offline Maps](./offline-maps.md) — MBTiles exports that publish into this package list.
+- [Elevation](./elevation.md) — DTED (Digital Terrain Elevation Data) packages, also published here.
+- [Access Control](./access-control.md) — the teams that package group scoping refers to.

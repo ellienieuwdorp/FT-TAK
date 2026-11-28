@@ -6,8 +6,10 @@ front end. Themed and architected like FT-ESS.
 
 Wire-compatible target clients: ATAK, iTAK, WinTAK, TAKAware, TAKX, CloudTAK, PyTAK.
 
-See [`DESIGN.md`](./DESIGN.md) for the architecture and bounded-context map, and
-[`FEATURES.md`](./FEATURES.md) for the full living feature list.
+See [`DESIGN.md`](./DESIGN.md) for the architecture and bounded-context map,
+[`FEATURES.md`](./FEATURES.md) for the full living feature list, and the
+[admin console guide](./docs/admin/README.md) for a screenshotted doc of every
+admin menu item.
 
 ## Screenshots
 
@@ -51,7 +53,8 @@ See [`DESIGN.md`](./DESIGN.md) for the architecture and bounded-context map, and
 - Draw tools (geofences, shapes, CasEvac 9-line), roster with fly-to, GeoChat +
   shared notes, missions with right-click management, timeline playback,
   mobile shell (chat + admin, no WebGL)
-- Admin console: dashboard, users/certificates, access control (RBAC),
+- Admin console ([guide — every menu item documented with screenshots](./docs/admin/README.md)):
+  dashboard, users/certificates, access control (RBAC),
   configurable service ports + per-listener certificate source (self-signed /
   Let's Encrypt / custom), port firewall with IP allowlists, schedules, live
   log tail, API keys, Swagger at `/api/docs`
