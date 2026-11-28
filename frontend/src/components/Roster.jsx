@@ -1456,25 +1456,42 @@ export default function Roster({
                     </div>
                     <div className="obj-side">
                       <div className="obj-actions">
-                        <button
-                          type="button"
-                          className="obj-btn"
-                          title="Go to on map"
-                          aria-label={`Go to CasEvac ${c.title || c.callsign || c.uid} on the map`}
-                          onClick={() => onGoTo?.({ lat: c.lat, lon: c.lon })}
-                        >
-                          ⌖
-                        </button>
-                        <button
-                          type="button"
-                          className={`obj-btn ${cevEditFor === c.uid ? 'obj-btn--active' : ''}`}
-                          title="Edit CasEvac (9-line)"
-                          aria-label={`Edit CasEvac ${c.title || c.callsign || c.uid}`}
-                          onClick={() => setCevEditFor((v) => (v === c.uid ? null : c.uid))}
-                        >
-                          ✎
-                        </button>
-                        <CasevacBadge casevac={c} onCancel={onCancelCasevac} />
+                        {feedback && feedback.uid === c.uid ? (
+                          <span className={`obj-feedback ${feedback.ok ? '' : 'obj-feedback--fail'}`}>
+                            {feedback.label}
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="obj-btn"
+                              title="Go to on map"
+                              aria-label={`Go to CasEvac ${c.title || c.callsign || c.uid} on the map`}
+                              onClick={() => onGoTo?.({ lat: c.lat, lon: c.lon })}
+                            >
+                              ⌖
+                            </button>
+                            <button
+                              type="button"
+                              className="obj-btn"
+                              title="Broadcast to all TAK clients"
+                              aria-label={`Broadcast CasEvac ${c.title || c.callsign || c.uid}`}
+                              onClick={() => doSend(c.uid, null)}
+                            >
+                              ⇡
+                            </button>
+                            <button
+                              type="button"
+                              className={`obj-btn ${cevEditFor === c.uid ? 'obj-btn--active' : ''}`}
+                              title="Edit CasEvac (9-line)"
+                              aria-label={`Edit CasEvac ${c.title || c.callsign || c.uid}`}
+                              onClick={() => setCevEditFor((v) => (v === c.uid ? null : c.uid))}
+                            >
+                              ✎
+                            </button>
+                            <CasevacBadge casevac={c} onCancel={onCancelCasevac} />
+                          </>
+                        )}
                       </div>
                       <div className="obj-time">{relativeTime(c.receivedAt || c.timestamp)}</div>
                     </div>
@@ -1740,6 +1757,9 @@ export default function Roster({
                 <>
                   <button type="button" className="member-menu__item" onClick={act(() => onGoTo?.({ lat: item.lat, lon: item.lon }))}>
                     ◎ Go to on map
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => doSend(item.uid, null))}>
+                    ⇡ Broadcast to all
                   </button>
                   <button
                     type="button"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createGeofence, getGeofences, updateGeofence, deleteGeofence, createCasevac, getCasevacs, deleteCasevac, createShape } from '../api.js';
+import { createGeofence, getGeofences, updateGeofence, deleteGeofence, broadcastGeofence, getZoneNotifies, setZoneNotify, createCasevac, getCasevacs, deleteCasevac, createShape, sendCot } from '../api.js';
 import { casevacUrgency, relativeTime } from '../format.js';
 
 // Operator-map drawing tools: draw a geofence (click centre, move for radius,
@@ -113,6 +113,31 @@ function fencesToGeoJson(fences) {
 
 function emptyFc() {
   return { type: 'FeatureCollection', features: [] };
+}
+
+// Two-tone WebAudio chirp for zone alerts — no asset, works offline. Rising
+// pair for an entry, falling for an exit. Silently a no-op until the browser
+// has had a user gesture (the popup still shows).
+let zoneAudioCtx;
+function zoneBeep(entering) {
+  try {
+    zoneAudioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = zoneAudioCtx.currentTime;
+    (entering ? [660, 880] : [880, 660]).forEach((freq, i) => {
+      const osc = zoneAudioCtx.createOscillator();
+      const gain = zoneAudioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t0 + i * 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.1, t0 + i * 0.18 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
+      osc.connect(gain).connect(zoneAudioCtx.destination);
+      osc.start(t0 + i * 0.18);
+      osc.stop(t0 + i * 0.18 + 0.17);
+    });
+  } catch {
+    /* audio unavailable — visual popup carries the alert */
+  }
 }
 
 /**
@@ -317,6 +342,15 @@ export default function MapDrawTools({ map }) {
   const [casevacs, setCasevacs] = useState(null); // null until the panel loads
   const [casevacView, setCasevacView] = useState(null); // uid with the 9-line open
   const [casevacEdit, setCasevacEdit] = useState(null); // uid with the edit form open
+  const [cevSend, setCevSend] = useState(null); // { uid, ok } transient rebroadcast feedback
+
+  // Re-broadcast a stored CasEvac to every TAK client (same POST the marker
+  // rows use — the server re-issues the stored CoT with fresh time/stale).
+  const broadcastCasevac = async (c) => {
+    const res = await sendCot(c.uid, null);
+    setCevSend({ uid: c.uid, ok: res.ok });
+    setTimeout(() => setCevSend((v) => (v && v.uid === c.uid ? null : v)), 1500);
+  };
 
   // Shape draw state: clicked vertices (polygon/line), circle centre+radius,
   // and the confirm form ({ kind, points?|lat/lon/radius?, name, color }).
@@ -375,8 +409,16 @@ export default function MapDrawTools({ map }) {
     if (Array.isArray(list)) setFences(list);
   };
 
+  // Zone-alert opt-ins (fence ids) + the popup stack; everyone starts opted out.
+  const [notifyIds, setNotifyIds] = useState(() => new Set());
+  const notifyIdsRef = useRef(notifyIds);
+  notifyIdsRef.current = notifyIds;
+  const [zonePops, setZonePops] = useState([]);
+  const [sentFence, setSentFence] = useState(null); // transient ✓ on the send button
+
   useEffect(() => {
     loadFences();
+    getZoneNotifies().then((ids) => { if (Array.isArray(ids)) setNotifyIds(new Set(ids)); });
     const t = setInterval(loadFences, 30000);
     // Fence mutations elsewhere (map context menu, roster rows) announce
     // themselves here so the overlay updates without waiting for the poll.
@@ -387,6 +429,44 @@ export default function MapDrawTools({ map }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Subscribed zone alerts: live geofence enter/exit events (re-announced on
+  // window by App) matched against opted-in fences by the title's fence name —
+  // sound + popup, auto-dismissed. Opt-in only; no subscriptions = silence.
+  useEffect(() => {
+    const onEvt = (ev) => {
+      const e = ev.detail;
+      if (!e || (e.kind !== 'geofence-enter' && e.kind !== 'geofence-exit')) return;
+      const subs = notifyIdsRef.current;
+      if (!subs.size || typeof e.title !== 'string') return;
+      const fence = (fencesRef.current || []).find(
+        (f) => subs.has(f.id) && e.title.endsWith(`geofence ${f.name}`));
+      if (!fence) return;
+      zoneBeep(e.kind === 'geofence-enter');
+      const popId = String(e.id || Math.random());
+      setZonePops((prev) => [...prev.slice(-3), { id: popId, title: e.title, kind: e.kind }]);
+      setTimeout(() => setZonePops((prev) => prev.filter((p) => p.id !== popId)), 8000);
+    };
+    window.addEventListener('fttak:cot-event', onEvt);
+    return () => window.removeEventListener('fttak:cot-event', onEvt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleNotify = async (f) => {
+    const on = !notifyIds.has(f.id);
+    await setZoneNotify(f.id, on);
+    setNotifyIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(f.id); else next.delete(f.id);
+      return next;
+    });
+  };
+
+  const sendFenceToAtak = async (f) => {
+    await broadcastGeofence(f.id);
+    setSentFence(f.id);
+    setTimeout(() => setSentFence((cur) => (cur === f.id ? null : cur)), 1800);
+  };
 
   // --- map overlay (sources + layers), resilient to style reloads ------------
   useEffect(() => {
@@ -885,6 +965,22 @@ export default function MapDrawTools({ map }) {
 
   return (
     <>
+      {zonePops.length > 0 && (
+        <div style={{
+          position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)',
+          zIndex: 80, display: 'grid', gap: 6, pointerEvents: 'none',
+        }}>
+          {zonePops.map((p) => (
+            <div key={p.id} style={{
+              background: '#1a1205', border: '1px solid #f59e0b', color: '#fbbf24',
+              padding: '8px 14px', borderRadius: 8, fontSize: 13, fontWeight: 600,
+              letterSpacing: '.02em', boxShadow: '0 4px 16px rgba(0,0,0,.55)',
+            }}>
+              ⚠ {p.title}
+            </div>
+          ))}
+        </div>
+      )}
       <button
         type="button"
         className={`map-rail__tool ${mode === 'geofence' ? 'map-rail__tool--active' : ''}`}
@@ -1075,6 +1171,14 @@ export default function MapDrawTools({ map }) {
                   </div>
                   <button type="button" className="btn btn--ghost btn--sm" title="Go to on map"
                     onClick={() => flyToFence(f)}>⌖</button>
+                  <button type="button" className="btn btn--ghost btn--sm"
+                    title={notifyIds.has(f.id)
+                      ? 'Zone alerts ON (sound + popup) — click to turn off'
+                      : 'Notify me (sound + popup) when something enters/exits'}
+                    style={notifyIds.has(f.id) ? { color: '#f59e0b' } : undefined}
+                    onClick={() => toggleNotify(f)}>{notifyIds.has(f.id) ? '🔔' : '🔕'}</button>
+                  <button type="button" className="btn btn--ghost btn--sm" title="Send to ATAK now"
+                    onClick={() => sendFenceToAtak(f)}>{sentFence === f.id ? '✓' : '📡'}</button>
                   <button type="button" className="btn btn--ghost btn--sm" title="Edit name / radius / trigger"
                     onClick={() =>
                       setFenceEdit({ id: f.id, name: f.name || '', radius: Math.round(f.radiusMeters) || 0, trigger: f.trigger || 'both' })}>
@@ -1120,19 +1224,29 @@ export default function MapDrawTools({ map }) {
                         {casevacUrgency(c.medevac).label} · {relativeTime(c.receivedAt || c.timestamp)}
                       </div>
                     </div>
-                    <button type="button" className="btn btn--ghost btn--sm" title="Go to on map"
-                      onClick={() => flyTo(c.lat, c.lon)}>⌖</button>
-                    <button type="button" className="btn btn--ghost btn--sm" title="View the 9-line"
-                      onClick={() => setCasevacView((v) => (v === c.uid ? null : c.uid))}>
-                      {casevacView === c.uid ? '▾' : '▸'}
-                    </button>
-                    <button type="button" className="btn btn--ghost btn--sm" title="Edit CasEvac (9-line)"
-                      onClick={() => {
-                        setCasevacView(null);
-                        setCasevacEdit((v) => (v === c.uid ? null : c.uid));
-                      }}>✎</button>
-                    <button type="button" className="btn btn--ghost btn--sm" title="Delete CasEvac"
-                      onClick={() => removeCasevac(c)}>✕</button>
+                    {cevSend?.uid === c.uid ? (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: cevSend.ok ? '#35c3b0' : '#ef4444' }}>
+                        {cevSend.ok ? 'SENT TO ALL' : 'SEND FAILED'}
+                      </span>
+                    ) : (
+                      <>
+                        <button type="button" className="btn btn--ghost btn--sm" title="Go to on map"
+                          onClick={() => flyTo(c.lat, c.lon)}>⌖</button>
+                        <button type="button" className="btn btn--ghost btn--sm" title="Broadcast to all TAK clients"
+                          onClick={() => broadcastCasevac(c)}>⇡</button>
+                        <button type="button" className="btn btn--ghost btn--sm" title="View the 9-line"
+                          onClick={() => setCasevacView((v) => (v === c.uid ? null : c.uid))}>
+                          {casevacView === c.uid ? '▾' : '▸'}
+                        </button>
+                        <button type="button" className="btn btn--ghost btn--sm" title="Edit CasEvac (9-line)"
+                          onClick={() => {
+                            setCasevacView(null);
+                            setCasevacEdit((v) => (v === c.uid ? null : c.uid));
+                          }}>✎</button>
+                        <button type="button" className="btn btn--ghost btn--sm" title="Delete CasEvac"
+                          onClick={() => removeCasevac(c)}>✕</button>
+                      </>
+                    )}
                   </div>
                   {casevacEdit === c.uid && (
                     <CasevacEditForm
