@@ -531,6 +531,21 @@ function toTrackData(trackFrames, includeGlyphs = false) {
   return { type: 'FeatureCollection', features };
 }
 
+/** User object-size factor from Map settings (markerSize percent, 50–200). */
+function markerSizeFactor() {
+  return Math.min(2, Math.max(0.5, (Number(getSettings().markerSize) || 100) / 100));
+}
+
+/** Zoom-based DOM-pin shrink: full size at z≥13, down to a 35% floor. */
+function zoomMarkerScale(z) {
+  return Math.max(0.35, Math.min(1, (z - 5) / 8));
+}
+
+/** GPU dot radius: the zoom interpolation scaled by the object-size factor. */
+function trackDotRadius(factor) {
+  return ['interpolate', ['linear'], ['zoom'], 3, 2.5 * factor, 10, 5 * factor, 14, 7 * factor];
+}
+
 /** Create the track source + circle/label layers once per map (idempotent). */
 function ensureTrackLayers(map) {
   if (map.getSource(TRACK_SOURCE)) return;
@@ -549,7 +564,7 @@ function ensureTrackLayers(map) {
     // glyphs at that scale are unreadable and expensive.
     filter: DOT_LAYER_FILTER,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.5, 10, 5, 14, 7],
+      'circle-radius': trackDotRadius(markerSizeFactor()),
       'circle-color': ['get', 'color'],
       'circle-stroke-color': '#0b0d10',
       'circle-stroke-width': 1,
@@ -567,7 +582,7 @@ function ensureTrackLayers(map) {
     layout: {
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
-      'text-size': 10,
+      'text-size': 10 * markerSizeFactor(),
       'text-offset': [0, 1.1],
       'text-anchor': 'top',
       'text-allow-overlap': false,
@@ -1266,7 +1281,7 @@ export default function TakMap({
       const el = containerRef.current;
       if (!el) return;
       // Full size at z≥13, shrinking to a 35% floor by regional zoom.
-      el.style.setProperty('--marker-scale', Math.max(0.35, Math.min(1, (z - 5) / 8)).toFixed(3));
+      el.style.setProperty('--marker-scale', (zoomMarkerScale(z) * markerSizeFactor()).toFixed(3));
       // Wide zooms: hundreds of callsign labels (e.g. an AIS feed) bury the
       // map — auto-hide them below z11; hovering a pin still reveals its name.
       el.classList.toggle('operator__map--far', z < 11);
@@ -1660,6 +1675,29 @@ export default function TakMap({
     const z = Math.min(16, Math.max(3, Number(settings.trackLabelZoom) || 9));
     map.setLayerZoomRange('tak-tracks-label', z, 24);
   }, [settings.trackLabelZoom, mapReady]);
+
+  // Object size (Map settings) — multiplies the zoom-based --marker-scale so
+  // every DOM pin (2525 symbols, feed glyphs, dots, emergency glyphs, labels)
+  // rescales live, and rebuilds the GPU dot/label sizing to match. 100% is a
+  // no-op: the factor is 1 and everything reverts to the stock expressions.
+  useEffect(() => {
+    const map = mapRef.current;
+    const factor = markerSizeFactor();
+    const el = containerRef.current;
+    if (el && map) {
+      el.style.setProperty(
+        '--marker-scale',
+        (zoomMarkerScale(map.getZoom()) * factor).toFixed(3)
+      );
+    }
+    if (!map) return;
+    if (map.getLayer('tak-tracks-dot')) {
+      map.setPaintProperty('tak-tracks-dot', 'circle-radius', trackDotRadius(factor));
+    }
+    if (map.getLayer('tak-tracks-label')) {
+      map.setLayoutProperty('tak-tracks-label', 'text-size', 10 * factor);
+    }
+  }, [settings.markerSize, mapReady]);
 
   // Default-basemap setting applies live, but only while the user hasn't made
   // an explicit in-map choice (which persists under BASE_KEY and wins).
