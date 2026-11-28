@@ -2726,6 +2726,18 @@ export default function TakMap({
               <button type="button" className="map-menu__item" onClick={menuCenterHere}>
                 Center here
               </button>
+              {/* Casevacs are stored CoT — the same re-broadcast the pin/shape
+                  menus use works; menuSend shows the SENT/SEND FAILED cue and
+                  auto-closes (the feedback div lives in sendActions, so this
+                  block renders its own). */}
+              <button type="button" className="map-menu__item" onClick={() => menuSend(null)}>
+                ⇡ Broadcast to all
+              </button>
+              {sendState && (
+                <div className={`map-menu__feedback ${sendState.ok ? '' : 'map-menu__feedback--fail'}`}>
+                  {sendState.label}
+                </div>
+              )}
               <button
                 type="button"
                 className="map-menu__item map-menu__item--danger"
