@@ -496,9 +496,25 @@ export default function MapDrawTools({ map }) {
     // Fence mutations elsewhere (map context menu, roster rows) announce
     // themselves here so the overlay updates without waiting for the poll.
     window.addEventListener('fttak:geofences-changed', loadFences);
+    // The roster's 🔔 buttons own the opt-in UI now — mirror their toggles so
+    // the live sound+popup alerts (below) follow without a reload.
+    const onNotifyChanged = (ev) => {
+      const d = ev.detail;
+      if (!d?.id) {
+        getZoneNotifies().then((ids) => { if (Array.isArray(ids)) setNotifyIds(new Set(ids)); });
+        return;
+      }
+      setNotifyIds((prev) => {
+        const next = new Set(prev);
+        if (d.on) next.add(d.id); else next.delete(d.id);
+        return next;
+      });
+    };
+    window.addEventListener('fttak:zone-notify-changed', onNotifyChanged);
     return () => {
       clearInterval(t);
       window.removeEventListener('fttak:geofences-changed', loadFences);
+      window.removeEventListener('fttak:zone-notify-changed', onNotifyChanged);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

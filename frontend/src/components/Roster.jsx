@@ -23,6 +23,9 @@ import {
   getGeofences,
   deleteGeofence,
   updateGeofence,
+  broadcastGeofence,
+  getZoneNotifies,
+  setZoneNotify,
   getDataPackages,
   updateDataPackage,
   deleteDataPackage,
@@ -1016,6 +1019,39 @@ export default function Roster({
     }
   };
 
+  // 🔔 Per-fence web zone-alert opt-ins (fence ids, current user) — loaded
+  // once; the buttons flip it optimistically. MapDrawTools owns the live
+  // sound+popup alerts and keeps its own copy of this set, so every change
+  // announces itself on 'fttak:zone-notify-changed' for it to mirror.
+  const [notifyIds, setNotifyIds] = useState(() => new Set());
+  useEffect(() => {
+    getZoneNotifies().then((ids) => Array.isArray(ids) && setNotifyIds(new Set(ids)));
+  }, []);
+  const toggleFenceNotify = async (g) => {
+    const on = !notifyIds.has(g.id);
+    const apply = (enable) => {
+      setNotifyIds((prev) => {
+        const next = new Set(prev);
+        if (enable) next.add(g.id);
+        else next.delete(g.id);
+        return next;
+      });
+      window.dispatchEvent(new CustomEvent('fttak:zone-notify-changed', { detail: { id: g.id, on: enable } }));
+    };
+    apply(on); // optimistic…
+    const res = await setZoneNotify(g.id, on);
+    if (!res.ok) apply(!on); // …reverted on failure
+  };
+
+  // 📡 Re-send a fence's shapes to every TAK client now, with the transient
+  // SENT/FAILED cue the member/marker rows use.
+  const [fenceSent, setFenceSent] = useState(null); // { id, ok } transient
+  const sendFenceToAtak = async (g) => {
+    const res = await broadcastGeofence(g.id);
+    setFenceSent({ id: g.id, ok: res.ok });
+    setTimeout(() => setFenceSent((cur) => (cur?.id === g.id ? null : cur)), 1500);
+  };
+
   // Inline fence edit (name / radius / trigger / active) — mirrors the
   // MissionRow pattern: the ✎ toggles a small form under the row.
   const [fenceEdit, setFenceEdit] = useState(null); // { id, shape, name, radius, trigger, active } | null
@@ -1095,45 +1131,74 @@ export default function Roster({
           </div>
         </div>
         <div className="obj-actions">
-          <button
-            type="button"
-            className="obj-btn"
-            title="Go to on map"
-            aria-label={`Go to geofence ${g.name} on the map`}
-            onClick={() => fenceGoTo(g)}
-          >
-            ⌖
-          </button>
-          <button
-            type="button"
-            className={`obj-btn ${fenceEdit?.id === g.id ? 'obj-btn--active' : ''}`}
-            title="Edit geofence (name / radius / trigger / active)"
-            aria-label={`Edit geofence ${g.name}`}
-            onClick={() =>
-              setFenceEdit((cur) =>
-                cur?.id === g.id
-                  ? null
-                  : {
-                      id: g.id,
-                      shape: g.shape,
-                      name: g.name || '',
-                      radius: Math.round(g.radiusMeters) || 0,
-                      trigger: g.trigger || 'both',
-                      active: g.active !== false,
-                    }
-              )}
-          >
-            ✎
-          </button>
-          <button
-            type="button"
-            className="obj-btn obj-btn--danger"
-            title="Delete geofence"
-            aria-label={`Delete geofence ${g.name}`}
-            onClick={() => removeGeofence(g)}
-          >
-            ✕
-          </button>
+          {fenceSent?.id === g.id ? (
+            <span className={`obj-feedback ${fenceSent.ok ? '' : 'obj-feedback--fail'}`}>
+              {fenceSent.ok ? 'SENT TO ATAK' : 'SEND FAILED'}
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="obj-btn"
+                title="Go to on map"
+                aria-label={`Go to geofence ${g.name} on the map`}
+                onClick={() => fenceGoTo(g)}
+              >
+                ⌖
+              </button>
+              <button
+                type="button"
+                className={`obj-btn ${notifyIds.has(g.id) ? 'obj-btn--active' : ''}`}
+                title={notifyIds.has(g.id)
+                  ? 'Zone alerts ON (sound + popup) — click to turn off'
+                  : 'Notify me (sound + popup) when something enters/exits'}
+                aria-label={`${notifyIds.has(g.id) ? 'Disable' : 'Enable'} zone alerts for geofence ${g.name}`}
+                style={notifyIds.has(g.id) ? { color: '#f59e0b' } : undefined}
+                onClick={() => toggleFenceNotify(g)}
+              >
+                {notifyIds.has(g.id) ? '🔔' : '🔕'}
+              </button>
+              <button
+                type="button"
+                className="obj-btn"
+                title="Send to ATAK now"
+                aria-label={`Send geofence ${g.name} to all TAK clients now`}
+                onClick={() => sendFenceToAtak(g)}
+              >
+                📡
+              </button>
+              <button
+                type="button"
+                className={`obj-btn ${fenceEdit?.id === g.id ? 'obj-btn--active' : ''}`}
+                title="Edit geofence (name / radius / trigger / active)"
+                aria-label={`Edit geofence ${g.name}`}
+                onClick={() =>
+                  setFenceEdit((cur) =>
+                    cur?.id === g.id
+                      ? null
+                      : {
+                          id: g.id,
+                          shape: g.shape,
+                          name: g.name || '',
+                          radius: Math.round(g.radiusMeters) || 0,
+                          trigger: g.trigger || 'both',
+                          active: g.active !== false,
+                        }
+                  )}
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                className="obj-btn obj-btn--danger"
+                title="Delete geofence"
+                aria-label={`Delete geofence ${g.name}`}
+                onClick={() => removeGeofence(g)}
+              >
+                ✕
+              </button>
+            </>
+          )}
         </div>
       </div>
       {fenceEdit?.id === g.id && (
@@ -2079,6 +2144,12 @@ export default function Roster({
                       }))}
                   >
                     ✎ Edit
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => toggleFenceNotify(item))}>
+                    {notifyIds.has(item.id) ? '🔕 Zone alerts off' : '🔔 Zone alerts on'}
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => sendFenceToAtak(item))}>
+                    📡 Send to ATAK now
                   </button>
                   <button type="button" className="member-menu__item" onClick={act(() => toggleFenceActive(item))}>
                     {item.active !== false ? '⏸ Disable' : '▶ Enable'}
