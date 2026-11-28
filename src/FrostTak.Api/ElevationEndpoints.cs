@@ -17,15 +17,41 @@ public static class ElevationEndpoints
     {
         var api = app.MapGroup("/api/elevation");
 
-        api.MapGet("/jobs", (HttpContext ctx, ElevationService elevation) =>
-            !IsAdmin(ctx)
-                ? Forbidden()
-                : Results.Ok(new
+        api.MapGet("/jobs", async (HttpContext ctx, ElevationService elevation,
+            IAdminStore<DataPackage> packages, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            // Lazily reconcile stale package refs: a package deleted through
+            // the generic datapackages route leaves jobs pointing at nothing —
+            // clear those so the UI (view/delete-package actions) stays
+            // truthful without a client-side join.
+            var jobs = elevation.List();
+            if (jobs.Any(j => j.PackageId is { Length: > 0 }))
+            {
+                var existing = (await packages.ListAsync(ct)).Select(p => p.Id).ToHashSet();
+                var stale = jobs.Where(j => j.PackageId is { Length: > 0 } && !existing.Contains(j.PackageId)).ToList();
+                if (stale.Count > 0)
                 {
-                    maxTiles = ElevationService.MaxTilesPerJob,
-                    cacheBytes = elevation.CacheBytes(),
-                    jobs = elevation.List(),
-                }));
+                    foreach (var j in stale)
+                    {
+                        elevation.ClearPackageRef(j.Id);
+                    }
+
+                    jobs = elevation.List();
+                }
+            }
+
+            return Results.Ok(new
+            {
+                maxTiles = ElevationService.MaxTilesPerJob,
+                cacheBytes = elevation.CacheBytes(),
+                jobs,
+            });
+        });
 
         api.MapPost("/package", (CreateElevationPackageRequest req, HttpContext ctx,
             ElevationService elevation, AuditLog audit) =>
@@ -150,6 +176,57 @@ public static class ElevationEndpoints
             return Results.Ok(elevation.Get(id));
         });
 
+        // Attach a finished job's package to an EXISTING mission as content.
+        // No blob copy: mission sync (/Marti/sync/content) already resolves
+        // data-package hashes, so recording the ADD_CONTENT change + pushing
+        // the mission-change CoT is all subscribed devices need to pull it.
+        api.MapPost("/jobs/{id}/mission", async (string id, AttachElevationToMissionRequest req,
+            HttpContext ctx, ElevationService elevation, IAdminStore<DataPackage> packages,
+            IAdminStore<Domain.Missions.Mission> missions, MissionDataService missionData,
+            Application.Abstractions.ISystemClock clock, Application.Messaging.ICotBroker broker,
+            Application.Ports.ICotStore cotStore, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var job = elevation.Get(id);
+            if (job is null || job.Status != "done" || job.PackageId is not { Length: > 0 } packageId)
+            {
+                return Results.NotFound(new { error = "no finished package for this job" });
+            }
+
+            var pkg = await packages.GetAsync(packageId, ct);
+            if (pkg?.Hash is not { Length: > 0 } hash)
+            {
+                elevation.ClearPackageRef(id); // stale ref — heal and report
+                return Results.NotFound(new { error = "the package no longer exists" });
+            }
+
+            var wanted = (req.Mission ?? "").Trim();
+            if (wanted.Length == 0)
+            {
+                return Results.BadRequest(new { error = "mission is required" });
+            }
+
+            var mission = (await missions.ListAsync(ct)).FirstOrDefault(m =>
+                string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase) || m.Id == wanted);
+            if (mission is null)
+            {
+                return Results.NotFound(new { error = $"mission '{wanted}' not found" });
+            }
+
+            missionData.RecordChange(new MissionChangeEntry(
+                "ADD_CONTENT", mission.Name, mission.Id, clock.UtcNow, Actor(ctx), null, hash));
+            await MissionChangeBroadcaster.PushAsync(
+                broker, cotStore, clock, mission, "ADD_CONTENT", hash, Actor(ctx), ct);
+
+            audit.Record(Actor(ctx), "elevation.mission.attach", job.Name,
+                $"package {pkg.Name} → mission {mission.Name}");
+            return Results.Ok(new { mission = mission.Name, package = pkg.Name });
+        });
+
         // Wipe cached GeoTIFF/DTED tiles — refused mid-job (the worker is
         // reading/writing them). Size comes back on GET /jobs as cacheBytes.
         api.MapDelete("/cache", (HttpContext ctx, ElevationService elevation, AuditLog audit) =>
@@ -183,3 +260,5 @@ public static class ElevationEndpoints
 
 public sealed record CreateElevationPackageRequest(
     string Name, int Level, double South, double West, double North, double East, List<string>? Groups);
+
+public sealed record AttachElevationToMissionRequest(string? Mission);

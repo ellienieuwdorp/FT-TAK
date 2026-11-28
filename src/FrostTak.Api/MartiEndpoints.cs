@@ -702,6 +702,7 @@ public static class MartiEndpoints
         app.MapGet("/Marti/api/missions/{name}/changes", async (
             string name, int? secago, IAdminStore<Domain.Missions.Mission> missions,
             MissionDataService missionData, Application.Ports.ICotStore cotStore,
+            IAdminStore<Domain.DataPackages.DataPackage> packages,
             FtTakOptions options, ISystemClock clock, CancellationToken ct) =>
         {
             var mission = await FindMissionAsync(missions, name, ct);
@@ -710,7 +711,7 @@ public static class MartiEndpoints
                 return Results.Json(new { version = "3", type = "MissionChange", nodeId = NodeId, data = Array.Empty<object>() });
             }
 
-            return await MissionChangesAsync(mission, secago, missionData, cotStore, options, clock, ct);
+            return await MissionChangesAsync(mission, secago, missionData, cotStore, packages, options, clock, ct);
         });
 
         // The mission's current CoT set: the newest stored event per associated uid.
@@ -757,7 +758,8 @@ public static class MartiEndpoints
 
     private static async Task<IResult> MissionChangesAsync(
         Domain.Missions.Mission mission, int? secago, MissionDataService missionData,
-        Application.Ports.ICotStore cotStore, FtTakOptions options, ISystemClock clock, CancellationToken ct)
+        Application.Ports.ICotStore cotStore, IAdminStore<Domain.DataPackages.DataPackage> packages,
+        FtTakOptions options, ISystemClock clock, CancellationToken ct)
     {
         var entries = missionData.ChangesFor(mission.Name).ToList();
         if (entries.Count == 0 || entries.All(e => e.Type != "CREATE_MISSION"))
@@ -799,6 +801,31 @@ public static class MartiEndpoints
                     uid = content.Uid,
                     expiration = -1,
                 };
+            }
+            else if (e.ContentHash is not null)
+            {
+                // Hash not in the sync store — data-package-backed content
+                // (e.g. an elevation package attached to the mission). The
+                // sync/content download route already resolves these by hash;
+                // mirror that fallback here so the change announces with real
+                // metadata instead of a null resource.
+                var dp = (await packages.ListAsync(ct)).FirstOrDefault(p => p.Hash == e.ContentHash);
+                if (dp is not null)
+                {
+                    contentResource = new
+                    {
+                        filename = dp.Name,
+                        hash = dp.Hash,
+                        keywords = (List<string>)[],
+                        mimeType = dp.MimeType ?? "application/zip",
+                        name = dp.Name,
+                        size = dp.SizeBytes,
+                        submissionTime = MartiIso(dp.CreatedAt),
+                        submitter = "server",
+                        uid = dp.Id,
+                        expiration = -1,
+                    };
+                }
             }
 
             data.Add(new
@@ -1014,12 +1041,13 @@ public static class MartiEndpoints
         app.MapGet("/Marti/api/missions/guid/{guid}/changes", async (
             string guid, int? secago, IAdminStore<Domain.Missions.Mission> missions,
             MissionDataService missionData, Application.Ports.ICotStore cotStore,
+            IAdminStore<Domain.DataPackages.DataPackage> packages,
             FtTakOptions options, ISystemClock clock, CancellationToken ct) =>
         {
             var mission = (await missions.ListAsync(ct)).FirstOrDefault(m => GuidMatches(m, guid));
             return mission is null
                 ? Results.Json(new { version = "3", type = "MissionChange", nodeId = NodeId, data = Array.Empty<object>() })
-                : await MissionChangesAsync(mission, secago, missionData, cotStore, options, clock, ct);
+                : await MissionChangesAsync(mission, secago, missionData, cotStore, packages, options, clock, ct);
         });
 
         app.MapGet("/Marti/api/missions/guid/{guid}/cot", async (

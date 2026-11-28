@@ -20,6 +20,9 @@ import {
   deleteElevationJob,
   deleteElevationJobPackage,
   clearElevationCache,
+  addElevationJobToMission,
+  getMissions,
+  sendChat,
   getMe,
 } from '../api.js';
 import { parseAreas } from './FocusAreaTool.jsx';
@@ -138,10 +141,14 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     }
   };
 
-  const areaCenter = (a) =>
-    a.kind === 'circle'
-      ? { lat: a.lat, lon: a.lon }
-      : { lat: (a.north + a.south) / 2, lon: (a.east + a.west) / 2 };
+  // Fly-to bounds for a focus area: the bbox itself, or the circle's
+  // enclosing box (1° lat ≈ 111.32 km; lon shrinks by cos(lat)).
+  const areaBounds = (a) => {
+    if (a.kind !== 'circle') return { bounds: [[a.west, a.south], [a.east, a.north]] };
+    const dLat = a.radiusKm / 111.32;
+    const dLon = a.radiusKm / (111.32 * Math.max(0.1, Math.cos((a.lat * Math.PI) / 180)));
+    return { bounds: [[a.lon - dLon, a.lat - dLat], [a.lon + dLon, a.lat + dLat]] };
+  };
 
   const recent = (jobs ?? []).slice(0, 6);
   const running = recent.filter((j) => j.status === 'running' || j.status === 'queued').length;
@@ -186,6 +193,43 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     refreshJobs();
   };
 
+  // --- add-to-mission picker + chat notice ----------------------------------
+  const [missionPickFor, setMissionPickFor] = useState(null); // job id | null
+  const [missionList, setMissionList] = useState(null);
+  const [missionSel, setMissionSel] = useState('');
+
+  const openMissionPick = async (j) => {
+    setElevMsg(null);
+    if (missionPickFor === j.id) {
+      setMissionPickFor(null);
+      return;
+    }
+    setMissionPickFor(j.id);
+    setMissionList(null);
+    const list = await getMissions();
+    setMissionList(Array.isArray(list) ? list : []);
+    setMissionSel(Array.isArray(list) && list.length > 0 ? list[0].name : '');
+  };
+
+  const attachToMission = async (j) => {
+    if (!missionSel) return;
+    const res = await addElevationJobToMission(j.id, missionSel);
+    setElevMsg(res.ok
+      ? { ok: true, msg: `Attached to mission ${res.body?.mission ?? missionSel} — subscribed devices sync it.` }
+      : { ok: false, msg: res.body?.error || 'Attach failed.' });
+    if (res.ok) setMissionPickFor(null);
+  };
+
+  const sendNotice = async (j) => {
+    setElevMsg(null);
+    const res = await sendChat(
+      `DTED elevation package "${j.name}" (DTED${j.level}) is ready on ` +
+      'the server — see Data Packages, or sync it via its mission.');
+    setElevMsg(res.ok
+      ? { ok: true, msg: 'Notice sent to the chat net.' }
+      : { ok: false, msg: res.body?.error || 'Chat send failed.' });
+  };
+
   return (
     <>
       <div className="roster__section-head">Focus Area · Ingest Gate</div>
@@ -226,7 +270,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                   className="obj-btn"
                   title="Go to on map"
                   aria-label="Go to focus area on the map"
-                  onClick={() => onGoTo?.(areaCenter(a))}
+                  onClick={() => onGoTo?.(areaBounds(a))}
                 >
                   ⌖
                 </button>
@@ -322,7 +366,16 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                   </div>
                   <div className="obj-actions" style={{ alignItems: 'center', gap: 6 }}>
                     {statusChip(j)}
-                    {j.status === 'done' && (
+                    <button
+                      type="button"
+                      className="obj-btn"
+                      title="Go to area on map"
+                      aria-label={`Go to the area of ${j.name} on the map`}
+                      onClick={() => onGoTo?.({ bounds: [[j.west, j.south], [j.east, j.north]] })}
+                    >
+                      ⌖
+                    </button>
+                    {j.status === 'done' && j.packageId && (
                       <button
                         type="button"
                         className="obj-btn"
@@ -331,6 +384,28 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                         onClick={onShowPackages}
                       >
                         ⇥
+                      </button>
+                    )}
+                    {j.status === 'done' && j.packageId && (
+                      <button
+                        type="button"
+                        className={`obj-btn ${missionPickFor === j.id ? 'obj-btn--active' : ''}`}
+                        title="Add to a mission (subscribed devices sync it)"
+                        aria-label={`Add ${j.name} to a mission`}
+                        onClick={() => openMissionPick(j)}
+                      >
+                        ◆
+                      </button>
+                    )}
+                    {j.status === 'done' && j.packageId && (
+                      <button
+                        type="button"
+                        className="obj-btn"
+                        title="Send a notice to the chat net"
+                        aria-label={`Announce ${j.name} in chat`}
+                        onClick={() => sendNotice(j)}
+                      >
+                        ➤
                       </button>
                     )}
                     {j.status === 'done' && j.packageId && (
@@ -369,6 +444,29 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                 </div>
                 {(j.status === 'running' || j.status === 'queued') && (
                   <Progress done={j.tilesDone ?? 0} total={j.tilesTotal ?? 0} />
+                )}
+                {missionPickFor === j.id && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', paddingLeft: 28 }}>
+                    {missionList == null ? (
+                      <span style={{ fontSize: 12, opacity: 0.7 }}>Loading missions…</span>
+                    ) : missionList.length === 0 ? (
+                      <span style={{ fontSize: 12, opacity: 0.7 }}>No missions — create one on the Missions tab first.</span>
+                    ) : (
+                      <>
+                        <select
+                          className="field__input"
+                          style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '2px 6px' }}
+                          value={missionSel}
+                          onChange={(ev) => setMissionSel(ev.target.value)}
+                        >
+                          {missionList.map((m) => <option key={m.name} value={m.name}>{m.name}</option>)}
+                        </select>
+                        <button type="button" className="btn btn--sm" onClick={() => attachToMission(j)}>
+                          Attach
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
             ))

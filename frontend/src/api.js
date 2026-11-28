@@ -1410,3 +1410,9 @@ export function deleteElevationJobPackage(id) {
 export function clearElevationCache() {
   return sendJson('DELETE', '/elevation/cache');
 }
+
+/** Attach a finished job's package to an existing mission (by name or id);
+ *  subscribed devices get the ADD_CONTENT change and pull it over sync. */
+export function addElevationJobToMission(id, mission) {
+  return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/mission`, { mission });
+}
