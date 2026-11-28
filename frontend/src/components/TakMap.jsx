@@ -1104,6 +1104,11 @@ export default function TakMap({
   // Add-marker mode: the toolbar arms it, the next map click opens the form.
   // The map's click handler is registered once, so it reads the mode via a ref.
   const [addMode, setAddMode] = useState(false);
+  // One-shot marker relocate (pin menu → Move): next map click re-positions
+  // the marker server-side; the pin updates via the normal frame round-trip.
+  const [moveFor, setMoveFor] = useState(null); // { uid, label } | null
+  const moveForRef = useRef(null);
+  moveForRef.current = moveFor;
   // Flips true once the map instance is live, so rail children that need it
   // (the geofence/casevac draw tools) mount with a real map.
   const [mapReady, setMapReady] = useState(false);
@@ -1314,6 +1319,14 @@ export default function TakMap({
     });
 
     map.on('click', (e) => {
+      // Relocate mode wins over placement: one click moves the marker.
+      if (moveForRef.current) {
+        const mv = moveForRef.current;
+        setMoveFor(null);
+        updateMarker(mv.uid, { lat: e.lngLat.lat, lon: e.lngLat.lng });
+        return;
+      }
+
       if (!addModeRef.current) return;
       // Keep the placement form on-screen: clamp the anchor so the panel
       // (≈240×250) never slides off the right/bottom edge of the map.
@@ -1538,12 +1551,21 @@ export default function TakMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Crosshair cursor while placing.
+  // Crosshair cursor while placing or relocating; Esc cancels a pending move.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.getCanvas().style.cursor = addMode ? 'crosshair' : '';
-  }, [addMode]);
+    map.getCanvas().style.cursor = addMode || moveFor ? 'crosshair' : '';
+  }, [addMode, moveFor]);
+
+  useEffect(() => {
+    if (!moveFor) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMoveFor(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moveFor]);
 
   // ---- multi-select (box / lasso) ----
   // While a mode is armed the map pan is suspended so the drag draws the
@@ -2565,6 +2587,11 @@ export default function TakMap({
       )}
 
       {addMode && !draft && <div className="map-rail__hint">Click the map to place a marker</div>}
+      {moveFor && (
+        <div className="map-rail__hint">
+          Click the map to move {moveFor.label} — Esc cancels
+        </div>
+      )}
 
       {/* Budget feedback: one chip, never two. Overflow (global DOM budget,
           nearest-to-centre kept) wins over the low-zoom LOD text when both
@@ -2708,6 +2735,17 @@ export default function TakMap({
                 <>
                   <button type="button" className="map-menu__item" onClick={menuEdit}>
                     Edit…
+                  </button>
+                  <button
+                    type="button"
+                    className="map-menu__item"
+                    onClick={() => {
+                      setMoveFor({ uid: menu.object.uid, label: menu.object.label || menu.object.uid });
+                      setAddMode(false);
+                      setMenu(null);
+                    }}
+                  >
+                    ✥ Move
                   </button>
                   <button
                     type="button"
