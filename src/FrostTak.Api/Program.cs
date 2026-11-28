@@ -261,6 +261,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<FrostTak.Api.Typed
 builder.Services.AddSingleton<RetentionService>();
 builder.Services.AddSingleton<OfflineMapService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<OfflineMapService>());
+builder.Services.AddSingleton<ElevationService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ElevationService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionService>());
 
 // --- events + audit + geofencing ---
@@ -507,6 +509,7 @@ app.MapSecurityEndpoints();
 app.MapSettingsEndpoints();
 app.MapNetworkEndpoints();
 app.MapOfflineMapEndpoints();
+app.MapElevationEndpoints();
 app.MapEnrollmentPackageEndpoints();
 app.MapMartiEndpoints();
 app.MapUpdateServerEndpoints(options);

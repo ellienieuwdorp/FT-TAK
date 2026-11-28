@@ -27,6 +27,12 @@ WORKDIR /app
 # can write to it, including when a named volume is first initialised from here.
 RUN mkdir -p /data && chown app:app /data
 
+# gdal-bin provides gdalwarp/gdal_translate for the Elevation feature
+# (Copernicus GLO-30 GeoTIFF → DTED data packages).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gdal-bin \
+    && rm -rf /var/lib/apt/lists/*
+
 # 8080 = HTTP/SignalR API, 8087 = plaintext CoT, 8089 = mTLS CoT (TAK clients).
 ENV ASPNETCORE_URLS=http://+:8080 \
     FtTak__DataDir=/data \
