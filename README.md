@@ -6,27 +6,73 @@ front end. Themed and architected like FT-ESS.
 
 Wire-compatible target clients: ATAK, iTAK, WinTAK, TAKAware, TAKX, CloudTAK, PyTAK.
 
-See [`DESIGN.md`](./DESIGN.md) for the architecture, bounded-context map, and roadmap.
+See [`DESIGN.md`](./DESIGN.md) for the architecture and bounded-context map, and
+[`FEATURES.md`](./FEATURES.md) for the full living feature list.
 
-## Status
+## Screenshots
 
-Foundation + CoT ingestion + the full TAK streaming transport layer are built and
-verified end-to-end:
+**Operator map** — live air tracks, a no-fly-zone geofence, markers, roster and GeoChat:
 
-- ✅ Clean Architecture solution (`Domain → Application → Infrastructure → Api`), net9.0
-- ✅ Explicit CQRS (typed command/query handlers, no mediator)
-- ✅ Plaintext CoT listener (`:8087`) + **mTLS listener (`:8089`)** with a dev CA
-- ✅ Full TAK streaming protocol in one shared connection core: `</event>`/`<auth>`
-  XML framing, `t-x-c-t` keep-alive, **TAK Protocol v1 protobuf negotiation**
-  (`t-x-takp-v/q/r`) and `0xbf`-framed `TakMessage` codec
-- ✅ CoT → persistence (EF Core, SQLite/Postgres) → EUD presence → fan-out (re-encoded
-  per client to XML or protobuf)
-- ✅ Realtime push to the web map over SignalR (`/hub/cot`)
-- ✅ REST: `GET /api/health`, `GET /api/cot/recent`, `GET /api/euds`, `POST /api/cot`
-- ✅ 30 xUnit tests green (13 domain + 17 protocol); verified against a real TLS
-  client and an independently encoded protobuf `TakMessage`
+![Tac map](docs/screenshots/tac-map-air.png)
 
-Next: UDP mesh, then identity/PKI enrollment, groups, missions — see the roadmap.
+| Geofences & draw tools | Admin dashboard | Plugins | Network |
+|---|---|---|---|
+| ![Operator map](docs/screenshots/operator-map.png) | ![Dashboard](docs/screenshots/admin-dashboard.png) | ![Plugins](docs/screenshots/admin-plugins.png) | ![Network](docs/screenshots/admin-network.png) |
+
+## Features
+
+**TAK server core**
+
+- Full TAK streaming wire protocol in one shared connection core: XML CoT framing,
+  `t-x-c-t` keep-alive, TAK Protocol v1 protobuf negotiation + `0xbf`-framed
+  `TakMessage` codec — plaintext (`:8087`) and mTLS (`:8089`) listeners
+- Certificate enrollment for ATAK/iTAK/WinTAK (`signClient/v2`, Basic or QR
+  one-time-token auth), own CA, client-cert revocation + CA-signed CRL,
+  EUD device profiles, enrollment/connection data packages, ATAK update server
+- Marti API surface: Missions / Data Sync (create, subscriptions, changes journal,
+  hash-addressed content sync), contacts, video (`/Marti/vcm`), device profiles
+- Channels (TAK in/out groups): per-user and per-group assignment, device channel
+  selection honored (deselect-all = silence), `<dest>`-addressed DM routing
+- Geofencing (circle/polygon, enter/exit COT events, alert CoT to chosen groups),
+  live CoT event + audit feeds, data retention sweeps, scheduled jobs
+- CQRS Clean Architecture (`Domain → Application → Infrastructure → Api`),
+  EF Core on SQLite (zero-dep) or Postgres, realtime SignalR push (`/hub/cot`)
+
+**Browser TAK client**
+
+- MapLibre operator map: live affiliation-coloured tracks, GPU track layer that
+  stays smooth under thousand-track ADS-B/AIS feeds, satellite/street/dark
+  basemaps, 3D tilt, timeline playback
+- Maps & tools: ATAK map-source import (WMS/WMTS + XML variants), server-side
+  tile-cache proxy for basemaps/overlays, offline MBTiles area downloads,
+  DE26-style data-package export of maps
+- Importing: drag-and-drop data packages and folders (recursive package walk,
+  manifest decode, per-file actions, bulk import into missions)
+- Draw tools (geofences, shapes, CasEvac 9-line), roster with fly-to, GeoChat +
+  shared notes, missions with right-click management, timeline playback,
+  mobile shell (chat + admin, no WebGL)
+- Admin console: dashboard, users/certificates, access control (RBAC),
+  configurable service ports + per-listener certificate source (self-signed /
+  Let's Encrypt / custom), port firewall with IP allowlists, schedules, live
+  log tail, API keys, Swagger at `/api/docs`
+
+**Plugins**
+
+- In-process plugin system: SDK contract, `.zip` upload with sha256 + zip-slip
+  guards, per-plugin settings schema, scheduled jobs, CoT ingest filters
+- Built-ins: ADS-B aircraft feed, AIS vessel feed, Telegram chat bridge,
+  watchlist alerts, notification bridge (ntfy / Telegram / webhook), focus-area
+  ingest gate, Claude assistant (DM `@claude` from ATAK), scheduled SITREP digest
+
+**Integrations**
+
+- [OpenTAK Onboarding Portal](https://github.com/mattronix/opentak-onboarding-portal)
+  works out of the box: FT-TAK serves the portal-facing API contract
+  (login/session semantics, user add/delete/activate, certificates, EUDs,
+  groups, Meshtastic QR) so self-service registration, approval emails and
+  QR one-time-token device enrollment all run against FT-TAK
+- MediaMTX for video streams, Meshtastic bridge over MQTT, ATAK update server
+  for APK distribution
 
 ## Quickstart
 
