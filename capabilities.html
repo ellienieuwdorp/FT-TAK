@@ -95,8 +95,9 @@
     <nav class="nav-links">
       <a href="index.html#features">Features</a>
       <a href="capabilities.html" class="active">Capabilities</a>
+      <a href="#security">Security</a>
+      <a href="#performance">Performance</a>
       <a href="index.html#plugins">Plugins</a>
-      <a href="index.html#start">Get started</a>
       <a class="btn btn-ghost btn-sm ghl" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div>
@@ -114,6 +115,7 @@
       <a href="#casevac">CasEvac</a>
       <a href="#geofencing">Geofencing</a>
       <a href="#users">User management</a>
+      <a href="#security">Security</a>
       <a href="#plugins">Plugins</a>
       <a href="#performance">Performance</a>
     </div>
@@ -236,6 +238,28 @@
         <div class="mini"><code>RBAC roles</code><code>channels &amp; groups</code><code>PBKDF2</code><code>Security Map</code></div>
       </div>
       <div class="shot reveal"><img src="assets/users.png" width="1400" height="788" alt="FT-TAK users admin page" loading="lazy" /></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECURITY -->
+<section class="deep" id="security">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M8.5 12l2.2 2.2L16 9"/></svg></span><h2>Security model</h2></div>
+    <div class="grid">
+      <div>
+        <p class="lead">Defence in depth, end to end: mutual-TLS transports, a certificate authority you own, role-based routing, a port firewall, and an accountability view that traces every credential back to a person.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Mutual TLS</b> on the CoT stream (<code>:8089</code>) and secure Marti API (<code>:8443</code>) — Kestrel terminates its own TLS and authenticates the client certificate directly.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Your own CA</b> issues and revokes client certs, publishes a CA-signed <b>CRL</b>, and force-disconnects revoked sessions already on the wire.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Port firewall</b> — per-listener enable plus IP/CIDR allowlists and a global allowlist for the TAK ports; the web/API port is never gated, so you can't lock yourself out.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>RBAC &amp; identity</b> — channels and groups gate CoT routing, PBKDF2-hashed passwords (never serialized), bearer tokens and scoped API keys.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Accountability</b> — the Security Map pivots user → EUD → certificate, flags unowned devices and unbound certs, and revokes in place; every consequential action hits the audit trail.</li>
+        </ul>
+        <div class="mini"><code>mTLS :8089 / :8443</code><code>CA + CRL + revocation</code><code>IP allowlists</code><code>PBKDF2</code></div>
+        <p class="note">FT-TAK is open source and self-hosted — you review the code and run it on infrastructure you control. It is young software under active development; audit it for your own threat model before production use.</p>
+      </div>
+      <div class="shot reveal"><img src="assets/security.png" width="1400" height="788" alt="FT-TAK Security Map — user, EUD and certificate accountability" loading="lazy" /></div>
     </div>
   </div>
 </section>
