@@ -6,6 +6,7 @@
 // After a successful send we call onSent so App refetches the history.
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { sendChat, getNotes, createNote, updateNote, deleteNote } from '../api.js';
 import { initial, relativeTime } from '../format.js';
 
@@ -64,15 +65,23 @@ function ChatMessage({ c }) {
   );
 }
 
-// A single COT EVENTS / AUDIT row. onClick (geo events: fly the map there)
-// and actions (e.g. the reply button) are optional — AUDIT rows pass neither.
-function FeedRow({ icon, severity, title, detail, meta, onClick, actions }) {
+// A single COT EVENTS / AUDIT row. onClick (geo events: fly the map there),
+// onContextMenu (event actions menu) and actions (the ⌖ go-to button) are all
+// optional — AUDIT rows pass none of them.
+function FeedRow({ icon, severity, title, detail, meta, onClick, onContextMenu, actions }) {
   return (
     <div
       className={`feed-row feed-row--${severity || 'info'}`}
       onClick={onClick}
+      onContextMenu={onContextMenu}
       style={onClick ? { cursor: 'pointer' } : undefined}
-      title={onClick ? 'Click to go to on the map' : undefined}
+      title={
+        onContextMenu
+          ? onClick
+            ? 'Click to go to on the map · right-click: ask Claude'
+            : 'Right-click: ask Claude about this event'
+          : undefined
+      }
     >
       <span className="feed-row__icon" aria-hidden>{icon}</span>
       <div className="feed-row__body">
@@ -201,7 +210,47 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
   const clearEvents = () =>
     setClearedIds((prev) => new Set([...prev, ...events.map((e) => e.id)]));
 
-  // "Reply" pre-fills the chat composer with an @claude prompt about the event.
+  // Right-click menu on an event row ("Ask Claude", go-to). Same dismissal
+  // pattern as the roster's member menu: click-away / Escape.
+  const [eventMenu, setEventMenu] = useState(null); // { e, x, y } | null
+  const openEventMenu = (e, clickEv) => {
+    clickEv.preventDefault();
+    setEventMenu({ e, x: clickEv.clientX, y: clickEv.clientY });
+  };
+
+  useEffect(() => {
+    if (!eventMenu) return undefined;
+    // Ignore events in the same tick as the opening right-click.
+    const openedAt = Date.now();
+    const maybeClose = (ev) => {
+      if (Date.now() - openedAt < 50) return;
+      if (!ev.target.closest?.('.member-menu')) setEventMenu(null);
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') setEventMenu(null);
+    };
+    window.addEventListener('pointerdown', maybeClose, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', maybeClose, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [eventMenu]);
+
+  // "Ask Claude" (event context menu) pre-fills the chat composer with an
+  // @claude prompt about the event, then focuses it with the cursor at the
+  // end — the tick state defers the focus until the chat tab has rendered.
+  const composerRef = useRef(null);
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    if (!focusTick) return;
+    const el = composerRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, [focusTick]);
+
   const replyToEvent = (ev) => {
     const where =
       Number.isFinite(ev.lat) && Number.isFinite(ev.lon)
@@ -212,6 +261,8 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
     setTab('chat');
     setSub('everyone');
     setToUid('');
+    toggleMin(false);
+    setFocusTick((t) => t + 1);
   };
 
   if (minimized) {
@@ -318,19 +369,24 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                     ? () => onGoTo({ lat: e.lat, lon: e.lon })
                     : undefined
                 }
+                onContextMenu={(clickEv) => openEventMenu(e, clickEv)}
                 actions={
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--sm"
-                    title="Reply — ask the Claude assistant about this event"
-                    aria-label="Reply to this event in chat"
-                    onClick={(clickEv) => {
-                      clickEv.stopPropagation();
-                      replyToEvent(e);
-                    }}
-                  >
-                    ↩
-                  </button>
+                  // ⌖ flies the map to the event — stays on this tab; hidden
+                  // when the event carries no coordinates.
+                  onGoTo && Number.isFinite(e.lat) && Number.isFinite(e.lon) ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      title="Go to on map"
+                      aria-label="Go to this event on the map"
+                      onClick={(clickEv) => {
+                        clickEv.stopPropagation();
+                        onGoTo({ lat: e.lat, lon: e.lon });
+                      }}
+                    >
+                      ⌖
+                    </button>
+                  ) : undefined
                 }
               />
             ))
@@ -473,6 +529,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
           </select>
         )}
         <input
+          ref={composerRef}
           type="text"
           placeholder={
             sub === 'notes'
@@ -493,6 +550,42 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
         </button>
         {sendError && <span className="comms__send-error">{sendError}</span>}
       </form>
+      )}
+
+      {eventMenu && createPortal(
+        <div
+          className="member-menu"
+          style={{
+            left: Math.min(eventMenu.x, window.innerWidth - 240),
+            top: Math.min(eventMenu.y, window.innerHeight - 130),
+          }}
+        >
+          <div className="member-menu__head">{eventMenu.e.title}</div>
+          {onGoTo && Number.isFinite(eventMenu.e.lat) && Number.isFinite(eventMenu.e.lon) && (
+            <button
+              type="button"
+              className="member-menu__item"
+              onClick={() => {
+                onGoTo({ lat: eventMenu.e.lat, lon: eventMenu.e.lon });
+                setEventMenu(null);
+              }}
+            >
+              ⌖ Go to on map
+            </button>
+          )}
+          <button
+            type="button"
+            className="member-menu__item"
+            title="Ask Claude about this event — pre-fills the chat composer"
+            onClick={() => {
+              replyToEvent(eventMenu.e);
+              setEventMenu(null);
+            }}
+          >
+            💬 Ask Claude about this event
+          </button>
+        </div>,
+        document.body,
       )}
     </section>
   );
