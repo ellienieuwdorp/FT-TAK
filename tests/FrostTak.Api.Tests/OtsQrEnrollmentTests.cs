@@ -118,8 +118,13 @@ public class OtsQrEnrollmentTests(OtsParityFixture fx)
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignClientV2Async(username, "not.a.jwt")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignClientV2Async(username, "")).StatusCode);
 
-        // Flip the last signature character → signature check must fail.
-        var tampered = jwt[..^1] + (jwt[^1] == 'A' ? 'B' : 'A');
+        // Flip a character in the MIDDLE of the signature → signature check must
+        // fail. (Not the last char: base64url leaves 4 unused low bits there for
+        // a 256-byte RSA signature, so an 'A'→'B' flip can decode to the exact
+        // same bytes and verify — this test flaked on that.)
+        var sigStart = jwt.LastIndexOf('.') + 1;
+        var mid = sigStart + (jwt.Length - sigStart) / 2;
+        var tampered = jwt[..mid] + (jwt[mid] == 'A' ? 'B' : 'A') + jwt[(mid + 1)..];
         Assert.Equal(HttpStatusCode.Unauthorized, (await SignClientV2Async(username, tampered)).StatusCode);
     }
 
