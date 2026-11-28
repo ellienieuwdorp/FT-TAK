@@ -119,6 +119,16 @@
   .metric .l { color: var(--muted); font-size: 14px; margin-top: 8px; }
   @media (max-width: 720px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
 
+  /* ---- core values ---- */
+  .values { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .val { background: var(--bg-2); padding: 26px 24px; transition: background .25s; }
+  .val:hover { background: var(--bg-3); }
+  .val .vic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(145deg, rgba(0,146,143,0.22), rgba(0,146,143,0.06)); border: 1px solid rgba(0,146,143,0.35); color: var(--teal-2); margin-bottom: 14px; }
+  .val b { display: block; font-family: 'Bitter', serif; font-size: 16px; color: var(--text); margin-bottom: 5px; }
+  .val span { color: var(--muted); font-size: 14px; }
+  @media (max-width: 860px) { .values { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 460px) { .values { grid-template-columns: 1fr; } }
+
   /* ---- flow diagram ---- */
   .flow { position:relative; border:1px solid var(--line); border-radius:20px; background:linear-gradient(180deg,var(--bg-2),var(--bg)); padding:40px 28px; }
   .flow svg { width:100%; height:auto; display:block; }
@@ -251,6 +261,30 @@
     <div class="browser reveal">
       <div class="browser-bar"><span class="dots"><i></i><i></i><i></i></span><span class="url">https://tak.yourdomain.net</span></div>
       <img src="assets/hero-map.jpg" width="1800" height="1013" alt="FT-TAK operator map showing live air tracks, a no-fly-zone geofence, markers, the member roster and GeoChat" loading="eager" />
+    </div>
+  </div>
+</section>
+
+<section class="section" style="padding-top:40px; padding-bottom:0;">
+  <div class="wrap">
+    <p class="eyebrow">What we build by</p>
+    <div class="values reveal">
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg></div>
+        <b>Always-open</b><span>Open source and self-hostable — your data, your infrastructure, no lock-in.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.1 4.6L19 8.3l-3.5 3.3.9 4.9L12 14.1 7.6 16.5l.9-4.9L5 8.3l4.9-.7L12 3Z"/></svg></div>
+        <b>Well designed</b><span>Considered UX from the wire protocol to the browser — not a prototype in a trench coat.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <b>Transparent</b><span>Open code, documented behaviour, and honest status — no black boxes.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg></div>
+        <b>Open to input</b><span>Issues, pull requests and ideas are welcome — the roadmap is a conversation.</span>
+      </div>
     </div>
   </div>
 </section>
