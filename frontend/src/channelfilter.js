@@ -27,7 +27,12 @@ export function getHiddenChannels() {
 }
 
 export function toggleChannel(name) {
-  hidden = hidden.includes(name) ? hidden.filter((n) => n !== name) : [...hidden, name];
+  setHiddenChannels(hidden.includes(name) ? hidden.filter((n) => n !== name) : [...hidden, name]);
+}
+
+/** Replace the hidden set wholesale — "show only X" / "show all" bulk actions. */
+export function setHiddenChannels(names) {
+  hidden = [...new Set(names.filter((n) => typeof n === 'string'))];
   try {
     localStorage.setItem(KEY, JSON.stringify(hidden));
   } catch {
