@@ -13,6 +13,31 @@ const LEVEL_RANK = Object.fromEntries(LEVELS.map((l, i) => [l, i]));
 const MAX_ROWS = 3000;
 const PAGE = 500;
 
+// Filter persistence (mirrors frontend/src/settings.js): the min-level and
+// text filters survive a refresh under fttak.logs.*; Pause/Clear stay
+// session-only.
+const LEVEL_KEY = 'fttak.logs.level';
+const Q_KEY = 'fttak.logs.q';
+
+function readStored(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw == null) return fallback;
+    const v = JSON.parse(raw);
+    return typeof v === typeof fallback ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable — filters stay session-local */
+  }
+}
+
 function levelChip(level) {
   const cls =
     level === 'Error' || level === 'Critical'
@@ -36,8 +61,11 @@ function timeOf(ts) {
 export default function Logs() {
   const [rows, setRows] = useState([]);
   const [paused, setPaused] = useState(false);
-  const [minLevel, setMinLevel] = useState('Information');
-  const [q, setQ] = useState('');
+  const [minLevel, setMinLevel] = useState(() => {
+    const v = readStored(LEVEL_KEY, 'Information');
+    return LEVELS.includes(v) ? v : 'Information';
+  });
+  const [q, setQ] = useState(() => readStored(Q_KEY, ''));
   const [error, setError] = useState(false);
 
   const cursorRef = useRef(0); // lastSeq we've consumed
@@ -120,7 +148,10 @@ export default function Logs() {
             className="field__input"
             style={{ width: 'auto' }}
             value={minLevel}
-            onChange={(e) => setMinLevel(e.target.value)}
+            onChange={(e) => {
+              setMinLevel(e.target.value);
+              writeStored(LEVEL_KEY, e.target.value);
+            }}
             aria-label="Minimum level"
           >
             {LEVELS.map((l) => (
@@ -134,7 +165,10 @@ export default function Logs() {
             style={{ flex: 1, minWidth: 180 }}
             placeholder="Filter message or category…"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              writeStored(Q_KEY, e.target.value);
+            }}
           />
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPaused((p) => !p)}>
             {paused ? 'Resume' : 'Pause'}
