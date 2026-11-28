@@ -15,7 +15,16 @@ public sealed record KmlFeature(string Kind, string Name, string CotXml, double 
 /// <see cref="Href"/> names the image inside the KMZ (or an external URL).
 /// </summary>
 public sealed record KmlGroundOverlay(
-    string Name, string Href, double North, double South, double East, double West, double Rotation);
+    string Name, string Href, double North, double South, double East, double West, double Rotation)
+{
+    /// <summary>
+    /// Explicit image corners as [lat,lon], order TL·TR·BR·BL — set when the
+    /// overlay was positioned with <c>gx:LatLonQuad</c> (e.g. ATAK-exported
+    /// GRGs) instead of a LatLonBox. The box fields then hold the quad's
+    /// bounding box; renderers should prefer the quad when present.
+    /// </summary>
+    public List<double[]>? Quad { get; init; }
+}
 
 /// <summary>
 /// Parses KML (and KMZ — a zipped KML) into CoT so Google-Earth / ATAK overlays
@@ -160,23 +169,8 @@ public static class KmlImporter
         var n = 0;
         foreach (var go in Descendants(root, "GroundOverlay"))
         {
-            var box = Descendants(go, "LatLonBox").FirstOrDefault();
             var href = Descendants(go, "href").FirstOrDefault()?.Value?.Trim();
-            if (box is null || string.IsNullOrWhiteSpace(href))
-            {
-                continue;
-            }
-
-            double Num(string name, double fallback = double.NaN) =>
-                double.TryParse(Child(box, name)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
-                    ? v
-                    : fallback;
-
-            var north = Num("north");
-            var south = Num("south");
-            var east = Num("east");
-            var west = Num("west");
-            if (double.IsNaN(north) || double.IsNaN(south) || double.IsNaN(east) || double.IsNaN(west))
+            if (string.IsNullOrWhiteSpace(href))
             {
                 continue;
             }
@@ -184,10 +178,67 @@ public static class KmlImporter
             var name = Child(go, "name")?.Value?.Trim();
             if (string.IsNullOrWhiteSpace(name))
             {
-                name = $"Image overlay {++n}";
+                name = $"Image overlay {n + 1}";
             }
 
-            overlays.Add(new KmlGroundOverlay(name, href, north, south, east, west, Num("rotation", 0)));
+            var box = Descendants(go, "LatLonBox").FirstOrDefault();
+            if (box is not null)
+            {
+                double Num(string field, double fallback = double.NaN) =>
+                    double.TryParse(Child(box, field)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+                        ? v
+                        : fallback;
+
+                var north = Num("north");
+                var south = Num("south");
+                var east = Num("east");
+                var west = Num("west");
+                if (double.IsNaN(north) || double.IsNaN(south) || double.IsNaN(east) || double.IsNaN(west))
+                {
+                    continue;
+                }
+
+                n++;
+                overlays.Add(new KmlGroundOverlay(name, href, north, south, east, west, Num("rotation", 0)));
+                continue;
+            }
+
+            // gx:LatLonQuad (ATAK GRG exports): four "lon,lat[,alt]" corners,
+            // KML order LL·LR·UR·UL (counter-clockwise from lower-left).
+            var quadEl = Descendants(go, "LatLonQuad").FirstOrDefault();
+            var coords = quadEl is null ? null : Descendants(quadEl, "coordinates").FirstOrDefault()?.Value
+                ?? quadEl?.Elements().FirstOrDefault(e => e.Name.LocalName == "coordinates")?.Value;
+            if (quadEl is null)
+            {
+                continue;
+            }
+
+            coords ??= quadEl.Value;
+            var pts = new List<(double Lat, double Lon)>();
+            foreach (var tuple in coords.Split([' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = tuple.Split(',');
+                if (parts.Length >= 2
+                    && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon)
+                    && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat))
+                {
+                    pts.Add((lat, lon));
+                }
+            }
+
+            if (pts.Count < 4)
+            {
+                continue;
+            }
+
+            n++;
+            var (ll, lr, ur, ul) = (pts[0], pts[1], pts[2], pts[3]);
+            overlays.Add(new KmlGroundOverlay(
+                name, href,
+                pts.Max(p => p.Lat), pts.Min(p => p.Lat), pts.Max(p => p.Lon), pts.Min(p => p.Lon), 0)
+            {
+                Quad = [[ul.Lat, ul.Lon], [ur.Lat, ur.Lon], [lr.Lat, lr.Lon], [ll.Lat, ll.Lon]],
+            });
         }
 
         return overlays;

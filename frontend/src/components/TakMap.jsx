@@ -1640,11 +1640,15 @@ export default function TakMap({
           const hw = ((o.east - o.west) / 2) * mLon;
           const hh = ((o.north - o.south) / 2) * mLat;
           const rot = ((o.rotationDeg || 0) * Math.PI) / 180;
-          // Image corner order: TL, TR, BR, BL.
-          const corners = [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map(([x, y]) => [
-            cLon + (x * Math.cos(rot) - y * Math.sin(rot)) / mLon,
-            cLat + (x * Math.sin(rot) + y * Math.cos(rot)) / mLat,
-          ]);
+          // Image corner order: TL, TR, BR, BL. A gx:LatLonQuad overlay (ATAK
+          // GRG exports) carries its exact corners; otherwise derive them from
+          // the LatLonBox + rotation.
+          const corners = Array.isArray(o.quad) && o.quad.length === 4
+            ? o.quad.map(([lat, lon]) => [lon, lat])
+            : [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map(([x, y]) => [
+                cLon + (x * Math.cos(rot) - y * Math.sin(rot)) / mLon,
+                cLat + (x * Math.sin(rot) + y * Math.cos(rot)) / mLat,
+              ]);
           try {
             if (!m.getSource(`src-${key}`)) {
               m.addSource(`src-${key}`, { type: 'image', url: imageOverlayUrl(o.id), coordinates: corners });

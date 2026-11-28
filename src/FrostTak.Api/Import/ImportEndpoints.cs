@@ -165,6 +165,11 @@ public static class ImportEndpoints
                         East = r.GetProperty("east").GetDouble(),
                         West = r.GetProperty("west").GetDouble(),
                         RotationDeg = r.TryGetProperty("rotation", out var rot) ? rot.GetDouble() : 0,
+                        Quad = r.TryGetProperty("quad", out var q) && q.ValueKind == System.Text.Json.JsonValueKind.Array
+                            ? q.EnumerateArray()
+                                .Select(c => c.EnumerateArray().Select(v => v.GetDouble()).ToArray())
+                                .ToList()
+                            : null,
                         Origin = r.TryGetProperty("source", out var src) ? src.GetString() : null,
                         CreatedAt = clock.UtcNow,
                     });
@@ -525,6 +530,7 @@ public static class ImportEndpoints
                 east = go.East,
                 west = go.West,
                 rotation = go.Rotation,
+                quad = go.Quad, // TL·TR·BR·BL [lat,lon] corners (gx:LatLonQuad GRGs)
                 source = string.IsNullOrWhiteSpace(origin) ? null : origin.Trim(),
             }));
             items.Add(new

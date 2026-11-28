@@ -22,6 +22,13 @@ public sealed class ImageOverlay
     public double RotationDeg { get; set; } // KML LatLonBox rotation, CCW
 
     /// <summary>
+    /// Explicit image corners as [lat,lon], order TL·TR·BR·BL — present when
+    /// the source KML used <c>gx:LatLonQuad</c> (ATAK GRG exports). Renderers
+    /// prefer this over the box+rotation fields when set.
+    /// </summary>
+    public List<double[]>? Quad { get; set; }
+
+    /// <summary>
     /// Where the overlay came from — the data package / KMZ name it was
     /// imported out of (e.g. "DE26-DP"). Null for rows predating the field
     /// (JSON self-heals) or with no known source. Lets the roster show the
