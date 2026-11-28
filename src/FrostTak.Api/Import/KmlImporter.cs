@@ -10,6 +10,14 @@ namespace FrostTak.Api.Import;
 public sealed record KmlFeature(string Kind, string Name, string CotXml, double Lat, double Lon);
 
 /// <summary>
+/// A KML GroundOverlay — a georeferenced image (satellite chip, chart scan,
+/// drone ortho) draped over a LatLonBox, optionally rotated (deg CCW).
+/// <see cref="Href"/> names the image inside the KMZ (or an external URL).
+/// </summary>
+public sealed record KmlGroundOverlay(
+    string Name, string Href, double North, double South, double East, double West, double Rotation);
+
+/// <summary>
 /// Parses KML (and KMZ — a zipped KML) into CoT so Google-Earth / ATAK overlays
 /// render on the map and flow through missions like any other CoT. Points become
 /// markers, LineStrings routes, Polygons drawing shapes. Namespace-agnostic
@@ -133,6 +141,73 @@ public static class KmlImporter
         var g = (abgr >> 8) & 0xFF;
         var r = abgr & 0xFF;
         return unchecked((int)((a << 24) | (r << 16) | (g << 8) | b));
+    }
+
+    /// <summary>Every GroundOverlay (image + LatLonBox) in the KML.</summary>
+    public static List<KmlGroundOverlay> GroundOverlays(string kml)
+    {
+        var overlays = new List<KmlGroundOverlay>();
+        XElement root;
+        try
+        {
+            root = XElement.Parse(kml);
+        }
+        catch (System.Xml.XmlException)
+        {
+            return overlays;
+        }
+
+        var n = 0;
+        foreach (var go in Descendants(root, "GroundOverlay"))
+        {
+            var box = Descendants(go, "LatLonBox").FirstOrDefault();
+            var href = Descendants(go, "href").FirstOrDefault()?.Value?.Trim();
+            if (box is null || string.IsNullOrWhiteSpace(href))
+            {
+                continue;
+            }
+
+            double Num(string name, double fallback = double.NaN) =>
+                double.TryParse(Child(box, name)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+                    ? v
+                    : fallback;
+
+            var north = Num("north");
+            var south = Num("south");
+            var east = Num("east");
+            var west = Num("west");
+            if (double.IsNaN(north) || double.IsNaN(south) || double.IsNaN(east) || double.IsNaN(west))
+            {
+                continue;
+            }
+
+            var name = Child(go, "name")?.Value?.Trim();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                name = $"Image overlay {++n}";
+            }
+
+            overlays.Add(new KmlGroundOverlay(name, href, north, south, east, west, Num("rotation", 0)));
+        }
+
+        return overlays;
+    }
+
+    /// <summary>The bytes of a named entry inside a KMZ, or null.</summary>
+    public static byte[]? ExtractEntry(byte[] kmz, string href)
+    {
+        using var zip = new ZipArchive(new MemoryStream(kmz), ZipArchiveMode.Read);
+        var entry = zip.GetEntry(href)
+            ?? zip.Entries.FirstOrDefault(e =>
+                string.Equals(e.FullName.Replace('\\', '/'), href.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+        {
+            return null;
+        }
+
+        using var ms = new MemoryStream();
+        entry.Open().CopyTo(ms);
+        return ms.ToArray();
     }
 
     private static IEnumerable<XElement> Descendants(XElement root, string local) =>

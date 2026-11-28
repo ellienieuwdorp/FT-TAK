@@ -490,6 +490,7 @@ app.MapMarkerEndpoints();
 app.MapMissionWebEndpoints();
 app.MapMissionFeedEndpoints();
 app.MapImportEndpoints(options);
+app.MapImageOverlayEndpoints(options);
 app.MapSystemStatsEndpoints();
 app.MapChannelEndpoints();
 app.MapHistoryFilesEndpoints(options);

@@ -199,6 +199,27 @@ export function setZoneNotify(id, on) {
   return sendJson(on ? 'PUT' : 'DELETE', `/geofences/${encodeURIComponent(id)}/notify`);
 }
 
+// ---- image overlays (imported KMZ GroundOverlays) --------------------------
+
+/** Imported image overlays: [{ id, name, north, south, east, west, rotationDeg, opacityPct, enabled }]. */
+export function getImageOverlays() {
+  return getJson('/overlays');
+}
+
+/** Patch an image overlay: { name?, opacityPct?, enabled? } — shared server-side. */
+export function updateImageOverlay(id, patch) {
+  return sendJson('PUT', `/overlays/${encodeURIComponent(id)}`, patch);
+}
+
+export function deleteImageOverlay(id) {
+  return sendJson('DELETE', `/overlays/${encodeURIComponent(id)}`);
+}
+
+/** The overlay's image URL (maplibre fetches it with the bearer header). */
+export function imageOverlayUrl(id) {
+  return `${window.location.origin}${BASE}/overlays/${encodeURIComponent(id)}/image`;
+}
+
 export function getChat(limit = 200) {
   return getJson(`/chat?limit=${limit}`);
 }

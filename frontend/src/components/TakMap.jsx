@@ -24,6 +24,7 @@ import {
   addMissionItems, createMarker, updateMarker, sendCot, getMapSources, getToken,
   getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
   getGeofences, updateGeofence, deleteGeofence,
+  getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayUrl,
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
 import MapSettings from './MapSettings.jsx';
@@ -591,6 +592,11 @@ function markerSizeFactor() {
   return Math.min(2, Math.max(0.5, (Number(getSettings().markerSize) || 100) / 100));
 }
 
+/** User label-size factor from Map settings (labelSize percent, 50–200). */
+function labelSizeFactor() {
+  return Math.min(2, Math.max(0.5, (Number(getSettings().labelSize) || 100) / 100));
+}
+
 /** Zoom-based DOM-pin shrink: full size at z≥13, down to a 35% floor. */
 function zoomMarkerScale(z) {
   return Math.max(0.35, Math.min(1, (z - 5) / 8));
@@ -637,7 +643,7 @@ function ensureTrackLayers(map) {
     layout: {
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
-      'text-size': 10 * markerSizeFactor(),
+      'text-size': 10 * labelSizeFactor(),
       'text-offset': [0, 1.1],
       'text-anchor': 'top',
       'text-allow-overlap': false,
@@ -1158,6 +1164,7 @@ export default function TakMap({
   const [mapSources, setMapSources] = useState([]); // server map sources, for the panel
   const [overlays, setOverlays] = useState({}); // { [sourceId]: { on, opacity } }
   const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
+  const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
   const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
@@ -1240,7 +1247,7 @@ export default function TakMap({
         // The server's tile proxy sits behind the API auth gate — attach the
         // bearer token to its requests (and only its requests).
         transformRequest: (url) => {
-          if (url.includes('/api/tiles/') || url.includes('/api/offlinemaps/')) {
+          if (url.includes('/api/tiles/') || url.includes('/api/offlinemaps/') || url.includes('/api/overlays/')) {
             const token = getToken();
             if (token) return { url, headers: { Authorization: `Bearer ${token}` } };
           }
@@ -1349,6 +1356,9 @@ export default function TakMap({
       if (!el) return;
       // Full size at z≥13, shrinking to a 35% floor by regional zoom.
       el.style.setProperty('--marker-scale', (zoomMarkerScale(z) * markerSizeFactor()).toFixed(3));
+      // Label text scales independently via its own pure factor (no zoom
+      // coupling) — theme.css multiplies .tak-marker__label font-size by it.
+      el.style.setProperty('--label-scale', labelSizeFactor().toFixed(3));
       // Wide zooms: hundreds of callsign labels (e.g. an AIS feed) bury the
       // map — auto-hide them below z11; hovering a pin still reveals its name.
       el.classList.toggle('operator__map--far', z < 11);
@@ -1506,6 +1516,51 @@ export default function TakMap({
           state[key] = st;
         }
         setOfflineLayers(layers);
+        setOverlays((prev) => ({ ...prev, ...state }));
+      });
+
+      // Imported KMZ GroundOverlays: georeferenced images draped on their
+      // LatLonBox (KML rotation honored, CCW about the centre). Enabled state
+      // and opacity are SERVER-side (shared by every operator), unlike the
+      // per-browser raster-overlay prefs above.
+      getImageOverlays().then((list) => {
+        const m = mapRef.current;
+        if (!Array.isArray(list) || !m) return;
+        const firstNonBase = m.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+        const state = {};
+        for (const o of list) {
+          const key = `img-${o.id}`;
+          const cLat = (o.north + o.south) / 2;
+          const cLon = (o.east + o.west) / 2;
+          const mLat = 111320;
+          const mLon = 111320 * Math.max(0.2, Math.cos((cLat * Math.PI) / 180));
+          const hw = ((o.east - o.west) / 2) * mLon;
+          const hh = ((o.north - o.south) / 2) * mLat;
+          const rot = ((o.rotationDeg || 0) * Math.PI) / 180;
+          // Image corner order: TL, TR, BR, BL.
+          const corners = [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map(([x, y]) => [
+            cLon + (x * Math.cos(rot) - y * Math.sin(rot)) / mLon,
+            cLat + (x * Math.sin(rot) + y * Math.cos(rot)) / mLat,
+          ]);
+          try {
+            if (!m.getSource(`src-${key}`)) {
+              m.addSource(`src-${key}`, { type: 'image', url: imageOverlayUrl(o.id), coordinates: corners });
+            }
+            if (!m.getLayer(`ovl-${key}`)) {
+              m.addLayer({
+                id: `ovl-${key}`,
+                type: 'raster',
+                source: `src-${key}`,
+                layout: { visibility: o.enabled ? 'visible' : 'none' },
+                paint: { 'raster-opacity': (o.opacityPct ?? 70) / 100, 'raster-fade-duration': 0 },
+              }, firstNonBase);
+            }
+          } catch {
+            continue;
+          }
+          state[key] = { on: !!o.enabled, opacity: o.opacityPct ?? 70 };
+        }
+        setImageOverlays(list);
         setOverlays((prev) => ({ ...prev, ...state }));
       });
 
@@ -1753,9 +1808,9 @@ export default function TakMap({
   }, [settings.trackLabelZoom, mapReady]);
 
   // Object size (Map settings) — multiplies the zoom-based --marker-scale so
-  // every DOM pin (2525 symbols, feed glyphs, dots, emergency glyphs, labels)
-  // rescales live, and rebuilds the GPU dot/label sizing to match. 100% is a
-  // no-op: the factor is 1 and everything reverts to the stock expressions.
+  // every DOM pin glyph (2525 symbols, feed glyphs, dots, emergency glyphs)
+  // rescales live, and rebuilds the GPU dot sizing to match. 100% is a no-op:
+  // the factor is 1 and everything reverts to the stock expressions.
   useEffect(() => {
     const map = mapRef.current;
     const factor = markerSizeFactor();
@@ -1766,14 +1821,23 @@ export default function TakMap({
         (zoomMarkerScale(map.getZoom()) * factor).toFixed(3)
       );
     }
-    if (!map) return;
-    if (map.getLayer('tak-tracks-dot')) {
+    if (map?.getLayer('tak-tracks-dot')) {
       map.setPaintProperty('tak-tracks-dot', 'circle-radius', trackDotRadius(factor));
     }
-    if (map.getLayer('tak-tracks-label')) {
+  }, [settings.markerSize, mapReady]);
+
+  // Label size (Map settings) — a pure multiplier, deliberately not coupled to
+  // zoom (labels keep their own visibility logic): DOM callsign/shape labels
+  // scale via the --label-scale var in theme.css, GL track labels via
+  // text-size. 100% reproduces the stock 10px sizing exactly.
+  useEffect(() => {
+    const factor = labelSizeFactor();
+    containerRef.current?.style.setProperty('--label-scale', factor.toFixed(3));
+    const map = mapRef.current;
+    if (map?.getLayer('tak-tracks-label')) {
       map.setLayoutProperty('tak-tracks-label', 'text-size', 10 * factor);
     }
-  }, [settings.markerSize, mapReady]);
+  }, [settings.labelSize, mapReady]);
 
   // Default-basemap setting applies live, but only while the user hasn't made
   // an explicit in-map choice (which persists under BASE_KEY and wins).
@@ -2401,8 +2465,25 @@ export default function TakMap({
       } catch {
         /* storage disabled */
       }
+      // Imported image overlays share state server-side (every operator sees
+      // the same enabled/opacity), so mirror the patch to the API.
+      if (id.startsWith('img-')) {
+        updateImageOverlay(id.slice(4), { enabled: next[id].on, opacityPct: next[id].opacity });
+      }
       return next;
     });
+  };
+
+  const removeImageOverlay = async (o) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete image overlay ${o.name}?`)) return;
+    await deleteImageOverlay(o.id);
+    const m = mapRef.current;
+    try {
+      if (m?.getLayer(`ovl-img-${o.id}`)) m.removeLayer(`ovl-img-${o.id}`);
+      if (m?.getSource(`src-img-${o.id}`)) m.removeSource(`src-img-${o.id}`);
+    } catch { /* already gone */ }
+    setImageOverlays((prev) => prev.filter((x) => x.id !== o.id));
   };
 
   // Live EUD positions are never bulk-deletable (same rule as the pin menu).
@@ -2658,6 +2739,48 @@ export default function TakMap({
                       onChange={(e) => patchOverlay(s.id, { opacity: Number(e.target.value) })}
                       aria-label={`${s.name} opacity`}
                     />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {imageOverlays.length > 0 && (
+            <div className="layers-grp">
+              <div className="layers-grp__label">Image overlays · imported KMZ</div>
+              {imageOverlays.map((o) => {
+                const key = `img-${o.id}`;
+                const st = overlays[key] ?? { on: !!o.enabled, opacity: o.opacityPct ?? 70 };
+                return (
+                  <div key={o.id} className={`layer-src ${st.on ? 'layer-src--on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={st.on}
+                      onChange={() => patchOverlay(key, { on: !st.on })}
+                      aria-label={`Toggle ${o.name}`}
+                    />
+                    <span className="layer-src__name" title={o.name}>{o.name}</span>
+                    <span className="layer-opt__tag">KMZ</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      value={st.opacity}
+                      disabled={!st.on}
+                      onChange={(e) => patchOverlay(key, { opacity: Number(e.target.value) })}
+                      aria-label={`${o.name} opacity`}
+                    />
+                    {isAdminUser && (
+                      <button
+                        type="button"
+                        className="layers-panel__close"
+                        title={`Delete overlay ${o.name}`}
+                        aria-label={`Delete overlay ${o.name}`}
+                        onClick={() => removeImageOverlay(o)}
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 );
               })}

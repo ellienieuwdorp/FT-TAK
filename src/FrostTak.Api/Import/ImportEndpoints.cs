@@ -137,6 +137,39 @@ public static class ImportEndpoints
                     continue;
                 }
 
+                if (plan.Action == "overlay")
+                {
+                    // Install a staged GroundOverlay image as a shared map overlay.
+                    var metaPath = staged + ".meta";
+                    if (!File.Exists(metaPath))
+                    {
+                        result.Add(new { plan.Id, action = plan.Action, error = "overlay metadata missing" });
+                        continue;
+                    }
+
+                    using var meta = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(metaPath, ct));
+                    var r = meta.RootElement;
+                    var overlayId = Guid.NewGuid().ToString("N");
+                    var ext = Path.GetExtension(r.GetProperty("file").GetString() ?? "") is { Length: > 0 } e ? e : ".png";
+                    var imageFile = overlayId + ext.ToLowerInvariant();
+                    Directory.CreateDirectory(ImageOverlayEndpoints.ImageDir(options));
+                    File.Copy(staged, Path.Combine(ImageOverlayEndpoints.ImageDir(options), imageFile), overwrite: true);
+                    ImageOverlayEndpoints.Repository(options).Add(new ImageOverlay
+                    {
+                        Id = overlayId,
+                        Name = r.GetProperty("name").GetString() ?? "Image overlay",
+                        ImageFile = imageFile,
+                        North = r.GetProperty("north").GetDouble(),
+                        South = r.GetProperty("south").GetDouble(),
+                        East = r.GetProperty("east").GetDouble(),
+                        West = r.GetProperty("west").GetDouble(),
+                        RotationDeg = r.TryGetProperty("rotation", out var rot) ? rot.GetDouble() : 0,
+                        CreatedAt = clock.UtcNow,
+                    });
+                    result.Add(new { plan.Id, action = "overlay", added = 1, overlayId });
+                    continue;
+                }
+
                 var content = await File.ReadAllTextAsync(staged, ct);
 
                 if (plan.Action == "mapsource")
@@ -236,6 +269,42 @@ public static class ImportEndpoints
                 var feats = KmlImporter.Parse(kml, clock);
                 StageCot(items, dir, idPrefix + "geo.cots", "geo", $"{label} · {feats.Count} feature(s)",
                     feats.Select(f => f.CotXml), "board");
+
+                // GroundOverlays (georeferenced imagery): an imagery-only KMZ
+                // has zero Placemarks and used to vanish from inspect entirely.
+                // Each becomes an installable map overlay with its own opacity.
+                var gi = 0;
+                foreach (var go in KmlImporter.GroundOverlays(kml))
+                {
+                    var img = KmlImporter.ExtractEntry(bytes, go.Href);
+                    if (img is null)
+                    {
+                        continue; // external URL or missing entry — nothing to install
+                    }
+
+                    var id = $"{idPrefix}ovl{gi++}";
+                    File.WriteAllBytes(Path.Combine(dir, id), img);
+                    File.WriteAllText(Path.Combine(dir, id + ".meta"), System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        name = go.Name,
+                        file = Path.GetFileName(go.Href.Replace('\\', '/')),
+                        north = go.North,
+                        south = go.South,
+                        east = go.East,
+                        west = go.West,
+                        rotation = go.Rotation,
+                    }));
+                    items.Add(new
+                    {
+                        id,
+                        kind = "overlay",
+                        name = $"{label} · {go.Name} · image overlay",
+                        count = 1,
+                        defaultAction = "overlay",
+                        actions = new[] { "overlay", "ignore" },
+                        declared = (string?)null,
+                    });
+                }
             }
 
             return;
