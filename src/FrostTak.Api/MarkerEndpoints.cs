@@ -77,9 +77,12 @@ public static class MarkerEndpoints
                 : Results.BadRequest(new { error = result.Reason });
         });
 
-        // Draw a shared shape: an ATAK drawing polygon/polyline (u-d-f) or a
-        // circle (u-d-c-c), pushed through ingest like a marker so every TAK
-        // client and the web map receive it. Deletion reuses DELETE /markers.
+        // Draw a shared shape: an ATAK drawing polygon/polyline (u-d-f), circle
+        // (u-d-c-c), rectangle (u-d-r, exactly 4 corners) or ellipse (u-d-c-e,
+        // majorMeters/minorMeters are SEMI-axes like the circle radius; the CoT
+        // carries full axis lengths per ATAK's schema), pushed through ingest
+        // like a marker so every TAK client and the web map receive it.
+        // Deletion reuses DELETE /markers.
         api.MapPost("/shapes", async (
             ShapeCreateRequest req, ISystemClock clock,
             ICommandHandler<IngestCotCommand, IngestResult> ingest, CancellationToken ct) =>
@@ -126,8 +129,43 @@ public static class MarkerEndpoints
                     break;
                 }
 
+                case "rectangle":
+                {
+                    var corners = (req.Points ?? [])
+                        .Where(p => p.Lat is >= -90 and <= 90 && p.Lon is >= -180 and <= 180)
+                        .Select(p => (p.Lat, p.Lon))
+                        .ToList();
+                    if (corners.Count != 4)
+                    {
+                        return Results.BadRequest(new { error = "a rectangle needs exactly 4 corner points" });
+                    }
+
+                    xml = CotFactory.BuildRectangle(uid, name, corners, stroke, fill, clock.UtcNow);
+                    break;
+                }
+
+                case "ellipse":
+                {
+                    if (req.Lat is not { } lat || lat is < -90 or > 90
+                        || req.Lon is not { } lon || lon is < -180 or > 180)
+                    {
+                        return Results.BadRequest(new { error = "an ellipse needs a centre lat/lon" });
+                    }
+
+                    if (req.MajorMeters is not { } major || major is < 1 or > 2_000_000
+                        || req.MinorMeters is not { } minor || minor is < 1 or > 2_000_000)
+                    {
+                        return Results.BadRequest(new { error = "majorMeters/minorMeters (semi-axes) must be between 1 and 2000000" });
+                    }
+
+                    // Request semi-axes → CoT full axis lengths (ATAK's u-d-c-e schema).
+                    xml = CotFactory.BuildEllipse(
+                        uid, name, lat, lon, major * 2, minor * 2, req.AngleDegrees ?? 0, stroke, fill, clock.UtcNow);
+                    break;
+                }
+
                 default:
-                    return Results.BadRequest(new { error = "kind must be polygon, line or circle" });
+                    return Results.BadRequest(new { error = "kind must be polygon, line, circle, rectangle or ellipse" });
             }
 
             var result = await ingest.HandleAsync(new IngestCotCommand(xml, "web:shape"), ct);
@@ -184,4 +222,5 @@ internal sealed record ShapePoint(double Lat, double Lon);
 internal sealed record ShapeCreateRequest(
     string? Kind, string? Name, List<ShapePoint>? Points,
     double? Lat, double? Lon, double? RadiusMeters,
-    string? StrokeColor, string? FillColor);
+    string? StrokeColor, string? FillColor,
+    double? MajorMeters = null, double? MinorMeters = null, double? AngleDegrees = null);

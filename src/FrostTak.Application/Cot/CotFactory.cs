@@ -115,6 +115,78 @@ public static class CotFactory
     }
 
     /// <summary>
+    /// A rectangle (<c>u-d-r</c>): exactly four corner points, serialized the
+    /// way ATAK's DrawingRectangle does — four <c>&lt;link point/&gt;</c>
+    /// corners (NOT closed by repeating the first) plus a <c>&lt;tog&gt;</c>
+    /// element. ATAK rejects/mangles u-d-r events with any other vertex count.
+    /// </summary>
+    public static string BuildRectangle(
+        string uid, string name, IReadOnlyList<(double Lat, double Lon)> corners,
+        int strokeArgb, int fillArgb, DateTimeOffset now, TimeSpan? staleAfter = null)
+    {
+        if (corners.Count != 4)
+        {
+            throw new ArgumentException("a u-d-r rectangle needs exactly 4 corners", nameof(corners));
+        }
+
+        var t = Iso(now);
+        var s = Iso(now + (staleAfter ?? TimeSpan.FromHours(24)));
+        var centerLat = corners.Average(p => p.Lat);
+        var centerLon = corners.Average(p => p.Lon);
+
+        var links = new System.Text.StringBuilder();
+        foreach (var (lat, lon) in corners)
+        {
+            links.Append($"<link point=\"{N(lat)},{N(lon)}\"/>");
+        }
+
+        return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"u-d-r\" how=\"h-e\" " +
+               $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
+               $"<point lat=\"{N(centerLat)}\" lon=\"{N(centerLon)}\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
+               "<detail>" +
+               links +
+               $"<strokeColor value=\"{strokeArgb}\"/><strokeWeight value=\"3\"/>" +
+               $"<fillColor value=\"{fillArgb}\"/>" +
+               $"<contact callsign=\"{X(name)}\"/><tog enabled=\"0\"/><labels_on value=\"true\"/><archive/>" +
+               "</detail></event>";
+    }
+
+    /// <summary>
+    /// An ellipse (<c>u-d-c-e</c>): centre point plus
+    /// <c>&lt;shape&gt;&lt;ellipse major minor angle/&gt;&lt;/shape&gt;</c>.
+    /// ATAK quirk: for ellipses major/minor are the FULL axis lengths in metres
+    /// (the circle type u-d-c-c stores the radius there instead), and angle is
+    /// the major-axis heading in degrees clockwise from true north. Axes are
+    /// normalised so major &gt;= minor (swapping rotates the heading by 90°),
+    /// matching how ATAK keeps the displayed orientation stable.
+    /// </summary>
+    public static string BuildEllipse(
+        string uid, string name, double lat, double lon,
+        double majorAxisMeters, double minorAxisMeters, double angleDegrees,
+        int strokeArgb, int fillArgb, DateTimeOffset now, TimeSpan? staleAfter = null)
+    {
+        if (minorAxisMeters > majorAxisMeters)
+        {
+            (majorAxisMeters, minorAxisMeters) = (minorAxisMeters, majorAxisMeters);
+            angleDegrees += 90;
+        }
+
+        angleDegrees = ((angleDegrees % 360) + 360) % 360;
+
+        var t = Iso(now);
+        var s = Iso(now + (staleAfter ?? TimeSpan.FromHours(24)));
+        return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"u-d-c-e\" how=\"h-e\" " +
+               $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
+               $"<point lat=\"{N(lat)}\" lon=\"{N(lon)}\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
+               "<detail>" +
+               $"<shape><ellipse major=\"{N(majorAxisMeters)}\" minor=\"{N(minorAxisMeters)}\" angle=\"{N(angleDegrees)}\"/></shape>" +
+               $"<strokeColor value=\"{strokeArgb}\"/><strokeWeight value=\"3\"/>" +
+               $"<fillColor value=\"{fillArgb}\"/>" +
+               $"<contact callsign=\"{X(name)}\"/><labels_on value=\"true\"/><archive/>" +
+               "</detail></event>";
+    }
+
+    /// <summary>
     /// A delete tasking (<c>t-x-d-d</c> + <c>__forcedelete</c>): ATAK removes the
     /// referenced UID from its map on receipt.
     /// </summary>

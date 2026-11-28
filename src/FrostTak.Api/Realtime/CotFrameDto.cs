@@ -30,7 +30,10 @@ public sealed record CotFrameDto(
     string? IconsetPath,
     string? Icon = null,
     string? IconColor = null,
-    IReadOnlyCollection<string>? Channels = null)
+    IReadOnlyCollection<string>? Channels = null,
+    double? EllipseMajor = null,
+    double? EllipseMinor = null,
+    double? EllipseAngle = null)
 {
     /// <summary>Project with the channels the sender published into (for the web channel filter).</summary>
     public static CotFrameDto From(CotEvent e, IReadOnlyCollection<string>? channels) =>
@@ -41,6 +44,7 @@ public sealed record CotFrameDto(
         IReadOnlyList<double[]>? points = null;
         int? stroke = null, fill = null;
         double? radius = null;
+        double? ellipseMajor = null, ellipseMinor = null, ellipseAngle = null;
         string? iconsetPath = null;
         string? icon = null;
         string? iconColor = null;
@@ -70,13 +74,18 @@ public sealed record CotFrameDto(
                     stroke = ParseColor(detail.Element("strokeColor"));
                     fill = ParseColor(detail.Element("fillColor"));
 
-                    // Circles (u-d-c-c): radius from the ellipse major axis (meters).
+                    // <shape><ellipse major minor angle/>: ATAK quirk — for
+                    // circles (u-d-c-c) major/minor hold the RADIUS in metres,
+                    // but for ellipses (u-d-c-e) they hold the FULL axis length
+                    // and angle is the heading in degrees clockwise from true
+                    // north. All three travel raw; the client decides by type.
                     var ellipse = detail.Element("shape")?.Element("ellipse");
-                    if (ellipse is not null &&
-                        double.TryParse((string?)ellipse.Attribute("major"), NumberStyles.Float,
-                            CultureInfo.InvariantCulture, out var major))
+                    if (ellipse is not null)
                     {
-                        radius = major;
+                        ellipseMajor = ParseDouble(ellipse.Attribute("major"));
+                        ellipseMinor = ParseDouble(ellipse.Attribute("minor"));
+                        ellipseAngle = ParseDouble(ellipse.Attribute("angle"));
+                        radius = ellipseMajor; // u-d-c-c: major == minor == radius
                     }
                 }
 
@@ -110,7 +119,12 @@ public sealed record CotFrameDto(
             radius,
             iconsetPath,
             icon,
-            iconColor);
+            iconColor)
+        {
+            EllipseMajor = ellipseMajor,
+            EllipseMinor = ellipseMinor,
+            EllipseAngle = ellipseAngle,
+        };
     }
 
     private static double[]? ParsePoint(string? raw)
@@ -126,6 +140,11 @@ public sealed record CotFrameDto(
 
         return [lat, lon];
     }
+
+    private static double? ParseDouble(XAttribute? attr) =>
+        double.TryParse((string?)attr, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+            ? v
+            : null;
 
     private static int? ParseColor(XElement? el) =>
         int.TryParse((string?)el?.Attribute("value"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)
