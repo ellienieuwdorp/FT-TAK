@@ -14,7 +14,6 @@ import {
   HubConnectionState,
   LogLevel,
 } from '@microsoft/signalr';
-import { getToken } from './api.js';
 
 /**
  * Start the hub connection and wire handlers.
@@ -29,10 +28,7 @@ import { getToken } from './api.js';
  */
 export function startRealtime(handlers = {}) {
   const connection = new HubConnectionBuilder()
-    // The bearer rides as access_token (websocket) / Authorization (negotiate):
-    // the hub resolves it to the user's RBAC channel visibility — without it
-    // the session is anonymous and only receives the __ANON__ lane.
-    .withUrl('/hub/cot', { accessTokenFactory: () => getToken() || '' })
+    .withUrl('/hub/cot')
     .withAutomaticReconnect()
     .configureLogging(LogLevel.Warning)
     .build();

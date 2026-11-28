@@ -50,9 +50,8 @@ public sealed class EventLog(FtTakOptions options, ISystemClock clock, IHubConte
         }
 
         // Fire-and-forget push; a slow/absent hub must never block the caller
-        // (the geofence evaluator runs on the broker's hot path). Events are an
-        // operational feed: any signed-in session, never anonymous map views.
-        _ = hub.Clients.Group(Hubs.CotHub.AuthenticatedGroup).SendAsync("event", rec)
+        // (the geofence evaluator runs on the broker's hot path).
+        _ = hub.Clients.All.SendAsync("event", rec)
             .ContinueWith(t => logger.LogDebug(t.Exception, "event push failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
     }
@@ -117,8 +116,7 @@ public sealed class AuditLog(FtTakOptions options, ISystemClock clock, IHubConte
             }
         }
 
-        // The audit trail records admin actions — administrators only.
-        _ = hub.Clients.Group(Hubs.CotHub.AdminsGroup).SendAsync("audit", rec)
+        _ = hub.Clients.All.SendAsync("audit", rec)
             .ContinueWith(t => logger.LogDebug(t.Exception, "audit push failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
     }

@@ -244,9 +244,6 @@ builder.Services.AddHostedService<FrostTak.Api.Plugins.PluginHostService>();
 
 // --- realtime + ingestion transports ---
 builder.Services.AddSignalR();
-// Web-session channel scoping: hub connections register their RBAC-visible
-// channel set here; the broadcaster targets frames at matching sessions only.
-builder.Services.AddSingleton<FrostTak.Api.Realtime.WebCotSubscribers>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeCotJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeExpiredTokensJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeStaleEudsJobRunner>();
