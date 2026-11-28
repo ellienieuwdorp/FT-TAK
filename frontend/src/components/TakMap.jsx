@@ -499,12 +499,19 @@ function toShapeData(shapeFrames, fillPctFor) {
         coords.reduce((s, c) => s + c[0], 0) / coords.length,
         coords.reduce((s, c) => s + c[1], 0) / coords.length,
       ];
+      // A multi-point u-d-f is a POLYGON only when it is closed; an open route
+      // or polyline must stay a line. ATAK (and our BuildShape) mark a closed
+      // shape two ways: a <fillColor> element and a repeated first vertex
+      // (ring closure). An open route/line carries neither. Without this check
+      // every 3+ point route was force-closed into a filled polygon.
       const isRoute = type.startsWith('b-m-r');
-      if (!isRoute && coords.length >= 3) {
+      const [fx, fy] = coords[0];
+      const [lx, ly] = coords[coords.length - 1];
+      const ringClosed = coords.length >= 3 && fx === lx && fy === ly;
+      const isClosed = f.fillColor != null || ringClosed;
+      if (!isRoute && isClosed && coords.length >= 3) {
         const ring = coords.slice();
-        const [x0, y0] = ring[0];
-        const [xn, yn] = ring[ring.length - 1];
-        if (x0 !== xn || y0 !== yn) ring.push([x0, y0]); // close the ring
+        if (!ringClosed) ring.push([fx, fy]); // close the ring
         geometry = { type: 'Polygon', coordinates: [ring] };
       } else {
         geometry = { type: 'LineString', coordinates: coords };

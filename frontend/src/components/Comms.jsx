@@ -51,33 +51,68 @@ function useVerticalResize(storageKey, initialHeight) {
 // buttons. Decimal pairs only, range-validated, so versions/ids don't match.
 const COORD_RE = /(?:lat\s+)?(-?\d{1,2}\.\d{2,7})°?\s*,\s*(?:lon\s+)?(-?\d{1,3}\.\d{2,7})°?/gi;
 
-function textWithCoordActions(text, onGoTo) {
-  if (!onGoTo || typeof text !== 'string') return text;
+// @mentions — an "@" at a word boundary followed by a name (@claude, @alpha,
+// @TRACKER-1). Highlighted so you can see at a glance that a message is aimed
+// at someone. The boundary group keeps email-like "foo@bar" from matching.
+const MENTION_RE = /(^|[^\w@])(@[A-Za-z0-9][A-Za-z0-9_.-]*)/g;
+
+// Split a plain string, wrapping @mentions in a highlight. Returns an array of
+// strings and <mark> nodes (empty array for empty input).
+function splitMentions(text, nextKey) {
+  if (!text) return [];
+  const nodes = [];
+  MENTION_RE.lastIndex = 0;
+  let last = 0;
+  let m;
+  while ((m = MENTION_RE.exec(text)) !== null) {
+    const start = m.index + m[1].length; // position of the "@"
+    if (start > last) nodes.push(text.slice(last, start));
+    nodes.push(
+      <mark key={`mn${nextKey()}`} className="chat-msg__mention">{m[2]}</mark>,
+    );
+    last = start + m[2].length;
+  }
+  if (last < text.length) nodes.push(text.slice(last));
+  return nodes;
+}
+
+// Render chat text: coordinate pairs become fly-to buttons (when onGoTo is
+// available), @mentions are highlighted, everything else is plain text.
+function renderChatText(text, onGoTo) {
+  if (typeof text !== 'string') return text;
+  const nodes = [];
+  let keyi = 0;
+  const nextKey = () => keyi++;
+  const pushPlain = (s) => { for (const part of splitMentions(s, nextKey)) nodes.push(part); };
+
+  if (!onGoTo) {
+    pushPlain(text);
+    return nodes.length ? nodes : text;
+  }
+
   COORD_RE.lastIndex = 0;
-  const parts = [];
   let last = 0;
   let m;
   while ((m = COORD_RE.exec(text)) !== null) {
     const lat = Number(m[1]);
     const lon = Number(m[2]);
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
-    parts.push(text.slice(last, m.index));
-    parts.push(
+    pushPlain(text.slice(last, m.index));
+    nodes.push(
       <button
-        key={m.index}
+        key={`co${nextKey()}`}
         type="button"
         className="chat-msg__coord"
         title="Go to on map"
         onClick={() => onGoTo({ lat, lon })}
       >
         ◎ {text.slice(m.index, COORD_RE.lastIndex)}
-      </button>
+      </button>,
     );
     last = COORD_RE.lastIndex;
   }
-  if (parts.length === 0) return text;
-  parts.push(text.slice(last));
-  return parts;
+  pushPlain(text.slice(last));
+  return nodes.length ? nodes : text;
 }
 
 function ChatMessage({ c, onGoTo }) {
@@ -93,7 +128,7 @@ function ChatMessage({ c, onGoTo }) {
           )}
           <span className="chat-msg__time">{relativeTime(c.sentAt)}</span>
         </div>
-        <div className="chat-msg__text">{textWithCoordActions(c.text, onGoTo)}</div>
+        <div className="chat-msg__text">{renderChatText(c.text, onGoTo)}</div>
       </div>
     </div>
   );
@@ -153,6 +188,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(null);
+  const [mention, setMention] = useState(null); // @-complete: { start, items, active } | null
   const bodyRef = useRef(null);
   const messages = chat ?? [];
 
@@ -284,6 +320,59 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
       el.setSelectionRange(el.value.length, el.value.length);
     }
   }, [focusTick]);
+
+  // @-mention autocomplete. Candidates: the assistant ("Claude") plus every
+  // connected callsign. Type "@", Tab/Enter completes the highlighted name.
+  const mentionNames = (() => {
+    const out = ['Claude'];
+    const seen = new Set(['claude']);
+    for (const m of recipients) {
+      const cs = String(m.callsign ?? '').trim();
+      const k = cs.toLowerCase();
+      if (cs && !seen.has(k)) { seen.add(k); out.push(cs); }
+    }
+    return out;
+  })();
+
+  // The "@word" being typed at the caret → a candidate list, or null.
+  const refreshMention = (value, caret) => {
+    const c = caret ?? value.length;
+    const m = value.slice(0, c).match(/(?:^|\s)@([\w.-]*)$/);
+    if (!m) { setMention(null); return; }
+    const q = m[1].toLowerCase();
+    const items = mentionNames.filter((n) => n.toLowerCase().startsWith(q)).slice(0, 6);
+    setMention(items.length ? { start: c - m[1].length - 1, items, active: 0 } : null);
+  };
+
+  const completeMention = (name) => {
+    const el = composerRef.current;
+    const caret = el?.selectionStart ?? draft.length;
+    const start = mention?.start ?? caret;
+    const before = draft.slice(0, start);
+    const insert = `@${name} `;
+    setDraft(before + insert + draft.slice(caret));
+    setMention(null);
+    requestAnimationFrame(() => {
+      const pos = before.length + insert.length;
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    });
+  };
+
+  const mentionKeyDown = (e) => {
+    if (!mention || mention.items.length === 0) return;
+    if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault();
+      completeMention(mention.items[mention.active]);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setMention((x) => x && { ...x, active: (x.active + 1) % x.items.length });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setMention((x) => x && { ...x, active: (x.active - 1 + x.items.length) % x.items.length });
+    } else if (e.key === 'Escape') {
+      setMention(null);
+    }
+  };
 
   const replyToEvent = (ev) => {
     const where =
@@ -513,7 +602,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                       style={{ width: '100%', marginTop: 4 }}
                     />
                   ) : (
-                    <div className="chat-msg__text" style={{ whiteSpace: 'pre-wrap' }}>{n.text}</div>
+                    <div className="chat-msg__text" style={{ whiteSpace: 'pre-wrap' }}>{renderChatText(n.text, onGoTo)}</div>
                   )}
                 </div>
               </div>
@@ -546,6 +635,21 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
 
       {tab === 'chat' && (
       <form className="comms__composer" onSubmit={send}>
+        {mention && mention.items.length > 0 && (
+          <ul className="comms__mentions">
+            {mention.items.map((n, i) => (
+              <li key={n}>
+                <button
+                  type="button"
+                  className={i === mention.active ? 'comms__mention--active' : ''}
+                  onMouseDown={(e) => { e.preventDefault(); completeMention(n); }}
+                >
+                  @{n}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         {sub !== 'notes' && (
           <select
             className="comms__to"
@@ -576,7 +680,10 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
           onChange={(e) => {
             setDraft(e.target.value);
             setSendError(null);
+            refreshMention(e.target.value, e.target.selectionStart);
           }}
+          onKeyDown={mentionKeyDown}
+          onBlur={() => setMention(null)}
           maxLength={2000}
         />
         <button type="submit" className="btn btn--sm comms__send" disabled={sending || !draft.trim()}>

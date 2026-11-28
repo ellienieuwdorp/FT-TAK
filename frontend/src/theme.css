@@ -279,7 +279,7 @@ body {
 /* The live chip occupies the top-left corner, so drop the top-left map
    controls (basemap switcher) below it to avoid overlap. */
 .operator .maplibregl-ctrl-top-left {
-  margin-top: 52px;
+  margin-top: 104px; /* clear the LIVE chip + the search bar stacked above */
   margin-left: 56px; /* clear the full-height tool sidebar */
 }
 
@@ -3088,12 +3088,22 @@ body {
   white-space: nowrap;
 }
 
+/* @mention highlight — flags a message that's directed at someone. */
+.chat-msg__mention {
+  background: rgba(0, 146, 143, 0.18);
+  color: var(--accent, #00928f);
+  font-weight: 600;
+  padding: 0 3px;
+  border-radius: 3px;
+}
+
 .chat-msg__coord:hover {
   border-color: var(--accent, #00928f);
   background: var(--surface-float);
 }
 
 .comms__composer {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -3103,6 +3113,43 @@ body {
   border-top: 1px solid var(--border-panel);
   background: var(--surface-float-head);
   margin: 0;
+}
+
+/* @mention autocomplete menu — floats above the composer. */
+.comms__mentions {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 12px;
+  z-index: 25;
+  min-width: 170px;
+  max-width: 260px;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: var(--surface-float);
+  border: 1px solid var(--border-panel);
+  border-radius: 4px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+.comms__mentions li button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  padding: 6px 9px;
+  cursor: pointer;
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.comms__mentions li button:hover,
+.comms__mentions li button.comms__mention--active {
+  background: rgba(0, 146, 143, 0.16);
+  color: var(--accent, #00928f);
 }
 
 .comms__composer input {
