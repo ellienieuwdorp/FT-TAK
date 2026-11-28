@@ -14,7 +14,7 @@ namespace FrostTak.Api;
 public static class DevEndpoints
 {
     /// <summary>Bump when the plugin SDK's public surface changes.</summary>
-    public const string SdkVersion = "1.1.0";
+    public const string SdkVersion = "1.2.0";
 
     public static void MapDevEndpoints(this WebApplication app)
     {

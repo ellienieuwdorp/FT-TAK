@@ -188,6 +188,7 @@ public sealed class PluginHost(
                 () => { lock (_settings) { return _settings.TryGetValue(id, out var json) ? json : null; } },
                 refreshCt => channelRouting.RefreshAsync(refreshCt),
                 ResolveEudOwnerAsync,
+                FindOwnedEudsAsync,
                 AssociateMissionItemAsync,
                 (spec, runner, jobCt) => RegisterPluginJobAsync(id, entry, spec, runner, jobCt),
                 (filter, _) => { RegisterPluginFilter(id, entry, filter); return Task.CompletedTask; },
@@ -621,6 +622,28 @@ public sealed class PluginHost(
             db.Euds.Where(e => e.Uid == eudUid).Select(e => e.Username), ct);
     }
 
+    // Reverse of ResolveEudOwnerAsync: a username's devices seen in the last
+    // 24h (older ones are almost certainly offline, and addressing a dead uid
+    // just sends a DM nowhere). Case-insensitive on the username so a web
+    // login and a cert CN that differ only in case still match.
+    private async Task<IReadOnlyList<FrostTak.Plugins.Sdk.OwnedEud>> FindOwnedEudsAsync(string username, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return [];
+        }
+
+        var factory = services.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<Infrastructure.Persistence.TakDbContext>>();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var cutoff = services.GetRequiredService<FrostTak.Application.Abstractions.ISystemClock>().UtcNow.AddHours(-24);
+        var rows = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            db.Euds.Where(e => e.Username != null
+                    && e.Username.ToLower() == username.ToLower()
+                    && e.LastSeen >= cutoff)
+                .Select(e => new { e.Uid, e.Callsign }), ct);
+        return rows.Select(r => new FrostTak.Plugins.Sdk.OwnedEud(r.Uid, r.Callsign)).ToList();
+    }
+
     // Mirrors MissionWebEndpoints' item association: content link + change
     // journal + mission CoT push, so plugin-attached items behave exactly like
     // web-attached ones for subscribed ATAK clients.
@@ -867,6 +890,7 @@ internal sealed class PluginContext(
     Func<string?> settingsJson,
     Func<CancellationToken, Task> refreshChannelRouting,
     Func<string, CancellationToken, Task<string?>> resolveEudOwner,
+    Func<string, CancellationToken, Task<IReadOnlyList<FrostTak.Plugins.Sdk.OwnedEud>>> findOwnedEuds,
     Func<string, string, bool, CancellationToken, Task<string?>> associateMissionItem,
     Func<PluginJobSpec, IPluginJobRunner, CancellationToken, Task> registerScheduledJob,
     Func<IPluginCotFilter, CancellationToken, Task> registerCotFilter,
@@ -902,6 +926,9 @@ internal sealed class PluginContext(
 
     public Task<string?> ResolveEudOwnerAsync(string eudUid, CancellationToken ct) =>
         resolveEudOwner(eudUid, ct);
+
+    public Task<IReadOnlyList<FrostTak.Plugins.Sdk.OwnedEud>> FindOwnedEudsAsync(string username, CancellationToken ct) =>
+        findOwnedEuds(username, ct);
 
     public Task<string?> AssociateMissionItemAsync(string missionName, string uid, bool add, CancellationToken ct) =>
         associateMissionItem(missionName, uid, add, ct);

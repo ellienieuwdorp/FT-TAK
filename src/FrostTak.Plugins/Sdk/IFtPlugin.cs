@@ -28,6 +28,9 @@ public interface IFtPlugin
     object? GetStatus() => null;
 }
 
+/// <summary>A TAK device bound to a user: its uid and last-known callsign.</summary>
+public readonly record struct OwnedEud(string Uid, string? Callsign);
+
 /// <summary>Host services handed to a plugin at start.</summary>
 public interface IPluginContext
 {
@@ -62,6 +65,14 @@ public interface IPluginContext
     /// attribute EUD traffic to an account (e.g. for role checks).
     /// </summary>
     Task<string?> ResolveEudOwnerAsync(string eudUid, CancellationToken ct);
+
+    /// <summary>
+    /// The TAK devices (uid + last-known callsign) bound to a username and seen
+    /// recently — the reverse of <see cref="ResolveEudOwnerAsync"/>. Lets a
+    /// plugin reach a user's phone from their account: e.g. mirror a DM a web
+    /// session had with the assistant onto the same user's ATAK device.
+    /// </summary>
+    Task<IReadOnlyList<OwnedEud>> FindOwnedEudsAsync(string username, CancellationToken ct);
 
     /// <summary>
     /// Attach (<paramref name="add"/> = true) or detach a map object uid

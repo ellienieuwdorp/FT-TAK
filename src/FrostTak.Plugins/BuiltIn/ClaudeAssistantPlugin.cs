@@ -409,6 +409,30 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
             // All channels + __ANON__: a DM still routes to its <marti><dest>
             // addressee only, but channel-scoped receivers are reachable at all.
             await ingest.HandleAsync(new IngestCotCommand(xml, SourceId, await AllChannelsAsync(context, ct)), ct);
+
+            // Bridge a web DM onto the user's phone. When the DM came from a web
+            // session (FT-TAK-WEB-{username}), deliver a copy of the reply to the
+            // same user's connected TAK device(s), so a conversation started in
+            // the browser shows up in ATAK too. Only for web senders — a
+            // phone-origin DM already reached the phone above, so this never
+            // changes the working phone-chat path.
+            if (isDirect && chat.SenderUid is { } webSender
+                && webSender.StartsWith(WebUidPrefix, StringComparison.Ordinal))
+            {
+                var owner = webSender[WebUidPrefix.Length..];
+                foreach (var eud in await context.FindOwnedEudsAsync(owner, ct))
+                {
+                    if (string.IsNullOrEmpty(eud.Uid)
+                        || string.Equals(eud.Uid, webSender, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var mirror = CotFactory.BuildGeoChat(Uid, callsign, reply, clock.UtcNow,
+                        room: eud.Callsign ?? "DM", destCallsign: eud.Callsign, destUid: eud.Uid);
+                    await ingest.HandleAsync(new IngestCotCommand(mirror, SourceId, await AllChannelsAsync(context, ct)), ct);
+                }
+            }
         }
         finally
         {
