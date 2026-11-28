@@ -117,7 +117,6 @@ export default function Operator({
         // makes pins visibly lag the canvas while panning).
         hiddenUids={hiddenUids}
         alertUids={replaying ? undefined : alertUids}
-        channels={channels}
         casevacs={casevacs}
         onDeleteCasevac={onDeleteCasevac}
         onCancelAlert={onCancelAlert}
@@ -182,6 +181,7 @@ export default function Operator({
       <Roster
         members={members}
         markers={markers}
+        channels={channels}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((v) => !v)}
         onDeleteMarker={onDeleteMarker}

@@ -25,6 +25,7 @@ import {
   updateGeofence,
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
+import ChannelFilter from './ChannelFilter.jsx';
 import { casevacUrgency } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { feedGlyph } from '../feedIcons.js';
@@ -738,6 +739,7 @@ const MarkerRow = memo(function MarkerRow({
 export default function Roster({
   members,
   markers,
+  channels,
   collapsed,
   onToggleCollapse,
   onDeleteMarker,
@@ -1008,6 +1010,7 @@ export default function Roster({
   const missionNames = missionList.map((m) => m.name);
   const memberList = members ?? [];
   const markerList = markers ?? [];
+  const channelList = channels ?? [];
   // Live (≤5 min) vs standby (5min-24h, ATAK backgrounded) — counts show
   // online only; standby rows render greyed in their own section. Both are
   // team-sorted; the online list also gets per-team section headers.
@@ -1045,6 +1048,7 @@ export default function Roster({
     { id: 'missions', label: 'Missions', count: missionList.length },
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
     { id: 'geofences', label: 'Fences', count: geofences.length },
+    { id: 'channels', label: 'Channels', count: channelList.length },
     ...(activeAlerts.length > 0
       ? [{ id: 'alerts', label: 'Alerts', count: activeAlerts.length, alert: true }]
       : []),
@@ -1418,6 +1422,11 @@ export default function Roster({
             ) : (
               geofences.map(renderFenceRow)
             )}
+          </>
+        ) : tab === 'channels' ? (
+          <>
+            <div className="roster__section-head">Channels · Map Visibility</div>
+            <ChannelFilter channels={channelList} />
           </>
         ) : tab === 'casevac' ? (
           <>

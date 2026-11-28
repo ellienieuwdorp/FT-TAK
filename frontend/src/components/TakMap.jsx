@@ -27,7 +27,6 @@ import {
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
 import MapSettings from './MapSettings.jsx';
-import ChannelFilter from './ChannelFilter.jsx';
 import MapLegend from './MapLegend.jsx';
 import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
@@ -1032,7 +1031,6 @@ export default function TakMap({
   onMissionsChanged,
   hiddenUids,
   alertUids,
-  channels,
   casevacs,
   onDeleteCasevac,
   onCancelAlert,
@@ -2425,7 +2423,6 @@ export default function TakMap({
         >
           ✛
         </button>
-        <ChannelFilter channels={channels} />
         <MapLegend />
         <MapSettings />
         <div className="map-rail__sep" />
