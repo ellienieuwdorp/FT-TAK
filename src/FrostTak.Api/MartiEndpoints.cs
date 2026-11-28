@@ -468,25 +468,31 @@ public static class MartiEndpoints
 
         // Data Sync missions for the given tool (default "public").
         app.MapGet("/Marti/api/missions", async (
-            string? tool, bool? passwordProtected, IAdminStore<Domain.Missions.Mission> missions, CancellationToken ct) =>
+            string? tool, bool? passwordProtected, IAdminStore<Domain.Missions.Mission> missions,
+            MissionDataService missionData, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var wanted = string.IsNullOrWhiteSpace(tool) ? null : tool;
-            var data = (await missions.ListAsync(ct))
-                .Where(m => wanted is null || string.Equals(m.Tool, wanted, StringComparison.OrdinalIgnoreCase))
-                .Select(MissionJson)
-                .ToList();
+            var data = new List<object>();
+            foreach (var m in (await missions.ListAsync(ct))
+                .Where(m => wanted is null || string.Equals(m.Tool, wanted, StringComparison.OrdinalIgnoreCase)))
+            {
+                data.Add(await MissionJsonFullAsync(m, missionData, cotStore, options, packages, ct));
+            }
 
             return Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data });
         });
 
         // Single mission detail (client fetches before subscribing).
         app.MapGet("/Marti/api/missions/{name}", async (
-            string name, IAdminStore<Domain.Missions.Mission> missions, CancellationToken ct) =>
+            string name, IAdminStore<Domain.Missions.Mission> missions,
+            MissionDataService missionData, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var mission = await FindMissionAsync(missions, name, ct);
             return mission is null
                 ? Results.Json(new { success = false, error = $"Mission {name} not found" }, statusCode: 404)
-                : Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { MissionJson(mission) } });
+                : Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct) } });
         });
 
         // Create (or update) a mission — what ATAK/iTAK call to make a Data Sync
@@ -495,7 +501,8 @@ public static class MartiEndpoints
             string name, HttpRequest request, IAdminStore<Domain.Missions.Mission> missions,
             MissionDataService missionData,
             ICommandHandler<Application.Cot.IngestCotCommand, Application.Cot.IngestResult> ingest,
-            ISystemClock clock, CancellationToken ct) =>
+            ISystemClock clock, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var description = request.Query["description"].ToString();
             var tool = request.Query["tool"].ToString();
@@ -515,7 +522,7 @@ public static class MartiEndpoints
 
                 await missions.UpdateAsync(existing, ct);
                 return Results.Json(
-                    new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { MissionJson(existing) } },
+                    new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { await MissionJsonFullAsync(existing, missionData, cotStore, options, packages, ct) } },
                     statusCode: 200);
             }
 
@@ -580,7 +587,9 @@ public static class MartiEndpoints
         app.MapPut("/Marti/api/missions/{name}/subscription", async (
             string name, string? uid, IAdminStore<Domain.Missions.Mission> missions,
             IAdminStore<Domain.Missions.MissionSubscription> subs,
-            Security.IMissionRouting routing, ISystemClock clock, CancellationToken ct) =>
+            Security.IMissionRouting routing, ISystemClock clock,
+            MissionDataService missionData, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var mission = await FindMissionAsync(missions, name, ct);
             if (mission is null)
@@ -624,7 +633,7 @@ public static class MartiEndpoints
                 {
                     token = Guid.NewGuid().ToString("N"),
                     clientUid,
-                    mission = MissionJson(mission),
+                    mission = await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct),
                     username = "anonymous",
                     createTime = MartiIso(existing?.CreateTime ?? clock.UtcNow),
                     role = string.Equals(mission.CreatorUid, clientUid, StringComparison.Ordinal) ? OwnerRole : SubscriberRole,
@@ -714,6 +723,36 @@ public static class MartiEndpoints
             return await MissionChangesAsync(mission, secago, missionData, cotStore, packages, options, clock, ct);
         });
 
+        // Latest stored CoT for one uid, as raw XML — the resolution path ATAK
+        // uses when it knows a uid (from a mission change, a link, or a
+        // go-to) but has no local copy; without it the client sits on
+        // "searching for <callsign> on <server>…" forever. 404 when nothing
+        // is stored under the uid, exactly like TAK Server.
+        app.MapGet("/Marti/api/cot/xml/{uid}", async (
+            string uid, Application.Ports.ICotStore cotStore, CancellationToken ct) =>
+        {
+            var evt = await cotStore.GetLatestByUidAsync(uid, ct);
+            return evt is null
+                ? Results.NotFound()
+                : Results.Content(evt.RawXml, "application/xml");
+        });
+
+        // Every stored revision for the uid (track history), oldest-first in
+        // an <events> wrapper — TAK Server's /cot/xml/{uid}/all.
+        app.MapGet("/Marti/api/cot/xml/{uid}/all", async (
+            string uid, Application.Ports.ICotStore cotStore, CancellationToken ct) =>
+        {
+            var history = await cotStore.GetHistoryAsync(null, null, uid, 1000, ct);
+            var sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?><events>");
+            foreach (var (evt, _) in history)
+            {
+                sb.Append(evt.RawXml);
+            }
+
+            sb.Append("</events>");
+            return Results.Content(sb.ToString(), "application/xml");
+        });
+
         // The mission's current CoT set: the newest stored event per associated uid.
         app.MapGet("/Marti/api/missions/{name}/cot", async (
             string name, MissionDataService missionData, Application.Ports.ICotStore cotStore, CancellationToken ct) =>
@@ -725,6 +764,7 @@ public static class MartiEndpoints
             string name, HttpRequest request, string? creatorUid,
             IAdminStore<Domain.Missions.Mission> missions, MissionDataService missionData,
             ISystemClock clock, Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+            FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages,
             CancellationToken ct) =>
         {
             var mission = await FindMissionAsync(missions, name, ct);
@@ -733,13 +773,14 @@ public static class MartiEndpoints
                 return Results.Json(new { success = false }, statusCode: 404);
             }
 
-            return await MissionContentsPutAsync(mission, request, creatorUid, missionData, clock, broker, cotStore, ct);
+            return await MissionContentsPutAsync(mission, request, creatorUid, missionData, clock, broker, cotStore, options, packages, ct);
         });
 
         app.MapDelete("/Marti/api/missions/{name}/contents", async (
             string name, string? uid, string? creatorUid,
             IAdminStore<Domain.Missions.Mission> missions, MissionDataService missionData,
             ISystemClock clock, Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+            FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages,
             CancellationToken ct) =>
         {
             var mission = await FindMissionAsync(missions, name, ct);
@@ -748,7 +789,7 @@ public static class MartiEndpoints
                 return Results.Json(new { success = false }, statusCode: 404);
             }
 
-            return await MissionContentsDeleteAsync(mission, uid, creatorUid, missionData, clock, broker, cotStore, ct);
+            return await MissionContentsDeleteAsync(mission, uid, creatorUid, missionData, clock, broker, cotStore, options, packages, ct);
         });
 
         MapGuidAliases(app);
@@ -866,7 +907,8 @@ public static class MartiEndpoints
     private static async Task<IResult> MissionContentsPutAsync(
         Domain.Missions.Mission mission, HttpRequest request, string? creatorUid,
         MissionDataService missionData, ISystemClock clock,
-        Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore, CancellationToken ct)
+        Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+        FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct)
     {
         var body = await System.Text.Json.JsonSerializer.DeserializeAsync<ContentsRequest>(
             request.Body, JsonWeb, ct) ?? new ContentsRequest(null, null);
@@ -891,13 +933,14 @@ public static class MartiEndpoints
                 broker, cotStore, clock, mission, "ADD_CONTENT", hash, creatorUid, ct);
         }
 
-        return Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { MissionJson(mission) } });
+        return Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct) } });
     }
 
     private static async Task<IResult> MissionContentsDeleteAsync(
         Domain.Missions.Mission mission, string? uid, string? creatorUid,
         MissionDataService missionData, ISystemClock clock,
-        Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore, CancellationToken ct)
+        Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+        FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct)
     {
         if (uid is not null && missionData.RemoveUid(mission.Name, uid))
         {
@@ -907,7 +950,7 @@ public static class MartiEndpoints
                 broker, cotStore, clock, mission, "REMOVE_CONTENT", uid, creatorUid, ct);
         }
 
-        return Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { MissionJson(mission) } });
+        return Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct) } });
     }
 
     // --- guid route aliases ---------------------------------------------------
@@ -918,19 +961,23 @@ public static class MartiEndpoints
     private static void MapGuidAliases(WebApplication app)
     {
         app.MapGet("/Marti/api/missions/guid/{guid}", async (
-            string guid, IAdminStore<Domain.Missions.Mission> missions, CancellationToken ct) =>
+            string guid, IAdminStore<Domain.Missions.Mission> missions,
+            MissionDataService missionData, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var mission = (await missions.ListAsync(ct)).FirstOrDefault(m => GuidMatches(m, guid));
             return mission is null
                 ? Results.Json(new { success = false, error = "Mission not found" }, statusCode: 404)
-                : Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { MissionJson(mission) } });
+                : Results.Json(new { version = "3", type = "Mission", nodeId = NodeId, data = new[] { await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct) } });
         });
 
         app.MapPut("/Marti/api/missions/guid/{guid}/subscription", async (
             string guid, string? uid, HttpContext ctx,
             IAdminStore<Domain.Missions.Mission> missions,
             IAdminStore<Domain.Missions.MissionSubscription> subs,
-            Security.IMissionRouting routing, ISystemClock clock, CancellationToken ct) =>
+            Security.IMissionRouting routing, ISystemClock clock,
+            MissionDataService missionData, Application.Ports.ICotStore cotStore, FtTakOptions options,
+            IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct) =>
         {
             var mission = (await missions.ListAsync(ct)).FirstOrDefault(m => GuidMatches(m, guid));
             if (mission is null)
@@ -971,7 +1018,7 @@ public static class MartiEndpoints
                 {
                     token = Guid.NewGuid().ToString("N"),
                     clientUid,
-                    mission = MissionJson(mission),
+                    mission = await MissionJsonFullAsync(mission, missionData, cotStore, options, packages, ct),
                     username = "anonymous",
                     createTime = MartiIso(existing?.CreateTime ?? clock.UtcNow),
                     role = string.Equals(mission.CreatorUid, clientUid, StringComparison.Ordinal) ? OwnerRole : SubscriberRole,
@@ -1064,24 +1111,26 @@ public static class MartiEndpoints
             string guid, HttpRequest request, string? creatorUid,
             IAdminStore<Domain.Missions.Mission> missions, MissionDataService missionData,
             ISystemClock clock, Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+            FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages,
             CancellationToken ct) =>
         {
             var mission = (await missions.ListAsync(ct)).FirstOrDefault(m => GuidMatches(m, guid));
             return mission is null
                 ? Results.Json(new { success = false }, statusCode: 404)
-                : await MissionContentsPutAsync(mission, request, creatorUid, missionData, clock, broker, cotStore, ct);
+                : await MissionContentsPutAsync(mission, request, creatorUid, missionData, clock, broker, cotStore, options, packages, ct);
         });
 
         app.MapDelete("/Marti/api/missions/guid/{guid}/contents", async (
             string guid, string? uid, string? creatorUid,
             IAdminStore<Domain.Missions.Mission> missions, MissionDataService missionData,
             ISystemClock clock, Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+            FtTakOptions options, IAdminStore<Domain.DataPackages.DataPackage> packages,
             CancellationToken ct) =>
         {
             var mission = (await missions.ListAsync(ct)).FirstOrDefault(m => GuidMatches(m, guid));
             return mission is null
                 ? Results.Json(new { success = false }, statusCode: 404)
-                : await MissionContentsDeleteAsync(mission, uid, creatorUid, missionData, clock, broker, cotStore, ct);
+                : await MissionContentsDeleteAsync(mission, uid, creatorUid, missionData, clock, broker, cotStore, options, packages, ct);
         });
     }
 
@@ -1327,7 +1376,9 @@ public static class MartiEndpoints
 
     // Marti Mission object (mission.to_json). Every field is always present —
     // the TAK client rejects missions with a missing/mis-shaped field.
-    private static object MissionJson(Domain.Missions.Mission m) => new
+    // uids/contents default to empty (correct for a just-created mission); the
+    // read paths ATAK syncs from populate them via MissionJsonFullAsync.
+    private static object MissionJson(Domain.Missions.Mission m, object[]? uids = null, object[]? contents = null) => new
     {
         name = m.Name,
         description = m.Description ?? "",
@@ -1346,8 +1397,8 @@ public static class MartiEndpoints
         inviteOnly = false,
         expiration = -1,
         guid = MissionGuid(m),
-        uids = Array.Empty<object>(),
-        contents = Array.Empty<object>(),
+        uids = uids ?? Array.Empty<object>(),
+        contents = contents ?? Array.Empty<object>(),
         passwordProtected = false,
         missionChanges = Array.Empty<object>(),
         // OTS emits group OBJECTS; a bare string array breaks the client parser.
@@ -1356,6 +1407,90 @@ public static class MartiEndpoints
         owner = (object?)null,
         qr_code = "",
     };
+
+    /// <summary>
+    /// The mission with its associated map items ("uids") and attached files
+    /// ("contents") populated in Marti wire shape. ATAK materializes mission
+    /// map items from the uids entries on download/sync — an empty array reads
+    /// as "mission has no content" and leaves the client "searching for X on
+    /// server" when it tries to resolve items it only knows from the change
+    /// feed. Entry shapes mirror the change feed's details/contentResource.
+    /// </summary>
+    private static async Task<object> MissionJsonFullAsync(
+        Domain.Missions.Mission m, MissionDataService missionData,
+        Application.Ports.ICotStore cotStore, FtTakOptions options,
+        IAdminStore<Domain.DataPackages.DataPackage> packages, CancellationToken ct)
+    {
+        var uids = new List<object>();
+        foreach (var entry in missionData.UidsFor(m.Name))
+        {
+            var evt = await cotStore.GetLatestByUidAsync(entry.Uid, ct);
+            uids.Add(new
+            {
+                data = entry.Uid,
+                timestamp = MartiIso(entry.AddedAt),
+                creatorUid = entry.CreatorUid ?? "",
+                details = new
+                {
+                    type = evt?.Type ?? "",
+                    callsign = evt?.Callsign ?? "",
+                    location = new { lat = evt?.Point.Lat ?? 0, lon = evt?.Point.Lon ?? 0 },
+                },
+            });
+        }
+
+        var contents = new List<object>();
+        foreach (var hash in missionData.FileHashesFor(m.Name))
+        {
+            if (SyncContentEndpoints.Find(options, hash) is { } content)
+            {
+                contents.Add(new
+                {
+                    data = new
+                    {
+                        filename = content.Name,
+                        hash = content.Hash,
+                        keywords = content.Keywords,
+                        mimeType = content.Mime,
+                        name = content.Name,
+                        size = content.Size,
+                        submissionTime = MartiIso(content.SubmissionTime),
+                        submitter = content.Submitter,
+                        uid = content.Uid,
+                        expiration = -1,
+                    },
+                    timestamp = MartiIso(content.SubmissionTime),
+                    creatorUid = content.Submitter,
+                });
+            }
+            else if ((await packages.ListAsync(ct)).FirstOrDefault(p => p.Hash == hash) is { } dp)
+            {
+                // Data-package-backed content (e.g. an attached elevation
+                // package) — same fallback the change feed and the
+                // sync/content download route use.
+                contents.Add(new
+                {
+                    data = new
+                    {
+                        filename = dp.Name,
+                        hash = dp.Hash,
+                        keywords = (List<string>)[],
+                        mimeType = dp.MimeType ?? "application/zip",
+                        name = dp.Name,
+                        size = dp.SizeBytes,
+                        submissionTime = MartiIso(dp.CreatedAt),
+                        submitter = "server",
+                        uid = dp.Id,
+                        expiration = -1,
+                    },
+                    timestamp = MartiIso(dp.CreatedAt),
+                    creatorUid = "server",
+                });
+            }
+        }
+
+        return MissionJson(m, uids.ToArray(), contents.ToArray());
+    }
 
     /// <summary>
     /// The mission guid on the wire MUST be a real UUID (ATAK parses it as
