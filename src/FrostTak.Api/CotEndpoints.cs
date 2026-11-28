@@ -33,10 +33,16 @@ public static class CotEndpoints
         api.MapGet("/cot/recent", async (
             int? limit,
             IQueryHandler<GetRecentCotQuery, IReadOnlyList<Domain.Cot.CotEvent>> query,
+            Application.Cot.FocusAreaState focusArea,
             CancellationToken ct) =>
         {
+            // The focus-area egress gate applies to the backfill too —
+            // otherwise events persisted before the gate went live (or past a
+            // sources-scoped ingest filter) resurface on every page load.
             var events = await query.HandleAsync(new GetRecentCotQuery(limit ?? 200), ct);
-            return Results.Ok(events.Select(e => CotFrameDto.From(e, e.Channels)));
+            return Results.Ok(events
+                .Where(focusArea.ShouldDeliver)
+                .Select(e => CotFrameDto.From(e, e.Channels)));
         });
 
         // includeStale widens the window to 24h so the roster can show devices

@@ -525,26 +525,16 @@ public sealed class CotStreamConnection(
 
                 // Focus-area EGRESS gate: while the focus-area plugin is active,
                 // a positioned event lying OUTSIDE every focus area is not
-                // transmitted to this TAK client. Exemptions (never geo-gated):
-                //  · <dest>-addressed events — direct messages reach their
-                //    addressee regardless of position, exactly like the channel
-                //    bypass above (addressed == true skips this gate).
-                //  · GeoChat (b-t-f…) — chat must always be delivered; it often
-                //    rides on placeholder points anyway.
-                //  · Control/negotiation (t-x-…) — connection plumbing (pings,
-                //    protocol negotiation, mission-change notices), not SA data.
-                //  · Presence reports (CotType.IsPresence) — team members must
-                //    stay visible on the map even when outside the area.
-                //  · Positionless events — the 0/0 placeholder or out-of-range
-                //    lat/lon (chat/control shapes carry ce/le = 9999999
-                //    no-value sentinels on such points); no geometry to test,
-                //    so fail open. Mirrors the plugin's ShouldIngest check.
-                if (!addressed && focusArea is { Enabled: true } &&
-                    !CotType.IsChat(envelope.Event.Type) &&
-                    !envelope.Event.Type.StartsWith("t-x-", StringComparison.Ordinal) &&
-                    !CotType.IsPresence(envelope.Event.Type) &&
-                    HasRealPosition(envelope.Event.Point) &&
-                    !focusArea.Contains(envelope.Event.Point.Lat, envelope.Event.Point.Lon))
+                // transmitted to this TAK client. The shared predicate
+                // (FocusAreaState.ShouldDeliver — also used by the web SignalR
+                // broadcaster and the recent-CoT backfill) exempts chat,
+                // control traffic, positionless events, and — unless the
+                // plugin's "apply to EUDs" option is on — presence reports, so
+                // team members stay visible outside the area. One extra
+                // exemption here: <dest>-addressed events reach their
+                // addressee regardless of position, exactly like the channel
+                // bypass above (addressed == true skips this gate).
+                if (!addressed && focusArea is not null && !focusArea.ShouldDeliver(envelope.Event))
                 {
                     logger.LogDebug("{Source} focus-area gate dropped {Type} {Uid}",
                         sourceId, envelope.Event.Type, envelope.Event.Uid);
@@ -655,6 +645,4 @@ public sealed class CotStreamConnection(
     /// A usable WGS84 position: inside valid bounds and not the 0/0 placeholder
     /// that positionless events (chat, control, mission notices) ride on.
     /// </summary>
-    private static bool HasRealPosition(CotPoint p) =>
-        p.IsValid && (p.Lat != 0 || p.Lon != 0);
 }

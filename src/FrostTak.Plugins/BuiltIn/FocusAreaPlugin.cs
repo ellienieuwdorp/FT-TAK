@@ -10,12 +10,14 @@ namespace FrostTak.Plugins.BuiltIn;
 /// Built-in focus-area plugin: a server-wide geographic gate. Define one or
 /// more areas (bounding boxes and/or circles); positioned events OUTSIDE every
 /// area are dropped at ingest — before they are persisted, fanned out to TAK
-/// clients, or shown on the web map. Catches plugin feeds (AIS, ADS-B) and,
-/// optionally, every other source too. The plugin also keeps the server-wide
-/// <see cref="FocusAreaState"/> in sync, which the TAK fan-out consults to
-/// stop EGRESS of out-of-area events to connected ATAK clients (events that
-/// pre-date the gate, or arrived past a pluginSourcesOnly ingest filter).
-/// Disabling the plugin lifts both gates.
+/// clients, or shown on the web map. Catches plugin feeds (AIS, ADS-B) by
+/// default, connected TAK devices too with the applyToEuds option, and every
+/// other source with pluginSourcesOnly off. The plugin also keeps the
+/// server-wide <see cref="FocusAreaState"/> in sync, whose ShouldDeliver gate
+/// the TAK fan-out, the web SignalR broadcaster and the recent-CoT backfill
+/// all consult to stop EGRESS of out-of-area events (events that pre-date the
+/// gate, or arrived past a sources-scoped ingest filter). Disabling the
+/// plugin lifts both gates.
 /// </summary>
 public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
 {
@@ -23,7 +25,7 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
 
     // Parsed settings snapshot, swapped atomically on start/settings change so
     // the hot ShouldIngest path never parses text.
-    private volatile Config _config = new([], ["a-"], true);
+    private volatile Config _config = new([], ["a-"], true, false);
 
     // status
     private long _dropped;
@@ -33,7 +35,8 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
 
     // Area geometry (bbox/circle + Contains) is the shared FocusArea record in
     // FrostTak.Application.Cot — one implementation for ingest and egress.
-    private sealed record Config(IReadOnlyList<FocusArea> Areas, string[] TypePrefixes, bool PluginSourcesOnly);
+    private sealed record Config(
+        IReadOnlyList<FocusArea> Areas, string[] TypePrefixes, bool PluginSourcesOnly, bool ApplyToEuds);
 
     public PluginManifest Manifest { get; } = new()
     {
@@ -52,7 +55,12 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
                 Help: "a- covers all tracks (units, vessels, aircraft). Chat, alerts, and control traffic are never filtered unless you add their prefixes."),
             new PluginSettingField("pluginSourcesOnly", "Only filter plugin feeds (AIS, ADS-B, …)", "boolean",
                 Default: "true",
-                Help: "Off = also filter real devices and web markers outside the area. Your own team's PLI is dropped too — leave on unless you mean it."),
+                Help: "Off = also filter EVERY other source outside the area (connected devices, web markers, HTTP injects)."),
+            new PluginSettingField("applyToEuds", "Also filter connected EUDs (devices)", "boolean",
+                Default: "false",
+                Help: "On = traffic FROM connected TAK devices is dropped outside the area too, and team-member "
+                    + "PLI loses its stay-visible exemption on the map and TAK clients. Your own team disappears "
+                    + "when they leave the area — leave off unless you mean it."),
         ],
     };
 
@@ -61,6 +69,7 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         public string Areas { get; set; } = "";
         public string TypePrefixes { get; set; } = "a-";
         public bool PluginSourcesOnly { get; set; } = true;
+        public bool ApplyToEuds { get; set; }
     }
 
     public async Task StartAsync(IPluginContext context, CancellationToken ct)
@@ -74,9 +83,14 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
     {
         // The host removes the ingest filter when the plugin stops; the egress
         // gate is lifted explicitly so the fan-out stops filtering immediately.
+        // Dropping the context keeps it lifted: the host relays settings saves
+        // to stopped plugins too, and a Reload here would re-arm the egress
+        // gate while the plugin reports stopped. The next StartAsync re-reads
+        // the settings fresh.
         if (_context is { } context)
         {
             context.Services.GetRequiredService<FocusAreaState>().Disable();
+            _context = null;
         }
 
         return Task.CompletedTask;
@@ -97,6 +111,7 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         areas = _config.Areas.Count,
         typePrefixes = _config.TypePrefixes,
         pluginSourcesOnly = _config.PluginSourcesOnly,
+        applyToEuds = _config.ApplyToEuds,
         inspected = Interlocked.Read(ref _inspected),
         dropped = Interlocked.Read(ref _dropped),
         lastDropped = _lastDropped,
@@ -143,17 +158,19 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         var prefixes = settings.TypePrefixes
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        _config = new Config(areas, prefixes.Length > 0 ? prefixes : ["a-"], settings.PluginSourcesOnly);
+        _config = new Config(areas, prefixes.Length > 0 ? prefixes : ["a-"], settings.PluginSourcesOnly, settings.ApplyToEuds);
         _parseError = error;
 
-        // Mirror the parsed areas into the server-wide egress state so the TAK
-        // fan-out (CotStreamConnection) can gate deliveries while the plugin is
-        // running. An empty/unparseable area list disables the egress gate too.
-        context.Services.GetRequiredService<FocusAreaState>().Update(areas);
+        // Mirror the parsed areas (and the EUD mode, which decides whether
+        // presence reports keep their egress exemption) into the server-wide
+        // egress state consulted by the TAK fan-out, the web SignalR
+        // broadcaster and the recent-CoT backfill. An empty/unparseable area
+        // list disables the egress gate too.
+        context.Services.GetRequiredService<FocusAreaState>().Update(areas, settings.ApplyToEuds);
 
         context.Logger.LogInformation(
-            "Focus area gate: {Areas} area(s), prefixes [{Prefixes}], pluginSourcesOnly={PluginOnly}",
-            areas.Count, string.Join(' ', _config.TypePrefixes), settings.PluginSourcesOnly);
+            "Focus area gate: {Areas} area(s), prefixes [{Prefixes}], pluginSourcesOnly={PluginOnly}, applyToEuds={Euds}",
+            areas.Count, string.Join(' ', _config.TypePrefixes), settings.PluginSourcesOnly, settings.ApplyToEuds);
     }
 
     public bool ShouldIngest(FrostTak.Domain.Cot.CotEvent evt, string sourceId)
@@ -164,7 +181,7 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
             return true; // gate off
         }
 
-        if (config.PluginSourcesOnly && !sourceId.StartsWith("plugin:", StringComparison.Ordinal))
+        if (!IsFilterableSource(sourceId, config.PluginSourcesOnly, config.ApplyToEuds))
         {
             return true;
         }
@@ -205,6 +222,29 @@ public sealed class FocusAreaPlugin : IFtPlugin, IPluginCotFilter
         Interlocked.Increment(ref _dropped);
         _lastDropped = $"{evt.Uid} ({evt.Type}) at {lat.ToString("0.###", CultureInfo.InvariantCulture)}, {lon.ToString("0.###", CultureInfo.InvariantCulture)} from {sourceId}";
         return false;
+    }
+
+    /// <summary>
+    /// Which ingest sources the gate filters. Plugin feeds (<c>plugin:…</c>)
+    /// always; connected TAK device streams (<c>tcp:…</c>/<c>tls:…</c>) when
+    /// the EUD option is on; everything (web markers, HTTP injects, …) when
+    /// pluginSourcesOnly is off.
+    /// </summary>
+    public static bool IsFilterableSource(string sourceId, bool pluginSourcesOnly, bool applyToEuds)
+    {
+        if (!pluginSourcesOnly)
+        {
+            return true;
+        }
+
+        if (sourceId.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return applyToEuds &&
+            (sourceId.StartsWith("tcp:", StringComparison.Ordinal) ||
+             sourceId.StartsWith("tls:", StringComparison.Ordinal));
     }
 
     private static bool TryNum(string value, out double result) =>
