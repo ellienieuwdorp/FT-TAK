@@ -3,10 +3,12 @@ import { getPlugins, getPluginSettings, savePluginSettings, togglePlugin } from 
 
 // Operator map tool for the built-in Focus Area plugin (server-wide ingest
 // gate). One rail button opens a status panel (current areas, enabled state,
-// clear), and arms a draw mode: click centre → move for radius → click to set
-// → confirm panel saves `circle: lat, lon, radiusKm` into the plugin's
-// `areas` setting (PUT merges per-key, so typePrefixes/pluginSourcesOnly are
-// untouched). The current focus area renders as a dashed cyan ring overlay.
+// clear), and arms a draw mode — BOX (default): click one corner → move for the
+// opposite edge → click to set; CIRCLE: click centre → move for radius → click
+// to set. The confirm panel saves a `bbox: south, west, north, east` or
+// `circle: lat, lon, radiusKm` line into the plugin's `areas` setting (PUT
+// merges per-key, so typePrefixes/pluginSourcesOnly are untouched). The focus
+// area renders as a dashed cyan overlay.
 //
 // Self-contained like MapDrawTools: owns its rail button, map interactions,
 // preview + overlay sources, and the panels.
@@ -16,21 +18,21 @@ const AREA_SRC = 'fttak-focus-area';
 const AREA_PREVIEW_SRC = 'fttak-focus-preview';
 const CYAN = '#22d3ee';
 
-// Geodesic circle ring as [lon,lat] pairs (same maths as MapDrawTools).
-function circleRing(lat, lon, radiusM, segments = 72) {
-  const R = 6371000;
-  const d = radiusM / R;
-  const latR = (lat * Math.PI) / 180;
-  const lonR = (lon * Math.PI) / 180;
-  const ring = [];
-  for (let i = 0; i <= segments; i++) {
-    const brng = (2 * Math.PI * i) / segments;
-    const lat2 = Math.asin(Math.sin(latR) * Math.cos(d) + Math.cos(latR) * Math.sin(d) * Math.cos(brng));
-    const lon2 =
-      lonR + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(latR), Math.cos(d) - Math.sin(latR) * Math.sin(lat2));
-    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
-  }
-  return ring;
+// A bounding box from two clicked corners (order-independent).
+function bboxFromCorners(a, b) {
+  return {
+    south: Math.min(a.lat, b.lat),
+    north: Math.max(a.lat, b.lat),
+    west: Math.min(a.lon, b.lon),
+    east: Math.max(a.lon, b.lon),
+  };
+}
+
+// Closed [lon,lat] ring for a bbox (same winding MapDrawTools uses for shapes).
+function bboxRing(b) {
+  return [
+    [b.west, b.south], [b.east, b.south], [b.east, b.north], [b.west, b.north], [b.west, b.south],
+  ];
 }
 
 function haversineM(aLat, aLon, bLat, bLon) {
@@ -64,17 +66,27 @@ export function parseAreas(text) {
   return areas;
 }
 
+// Geodesic circle ring (circle areas + the circle draw preview).
+function circleRing(lat, lon, radiusM, segments = 72) {
+  const R = 6371000;
+  const d = radiusM / R;
+  const latR = (lat * Math.PI) / 180;
+  const lonR = (lon * Math.PI) / 180;
+  const ring = [];
+  for (let i = 0; i <= segments; i++) {
+    const brng = (2 * Math.PI * i) / segments;
+    const lat2 = Math.asin(Math.sin(latR) * Math.cos(d) + Math.cos(latR) * Math.sin(d) * Math.cos(brng));
+    const lon2 =
+      lonR + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(latR), Math.cos(d) - Math.sin(latR) * Math.sin(lat2));
+    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return ring;
+}
+
 function areasToGeoJson(areas) {
   const features = [];
   for (const a of areas) {
-    let ring = null;
-    if (a.kind === 'circle') {
-      ring = circleRing(a.lat, a.lon, a.radiusKm * 1000);
-    } else {
-      ring = [
-        [a.west, a.south], [a.east, a.south], [a.east, a.north], [a.west, a.north], [a.west, a.south],
-      ];
-    }
+    const ring = a.kind === 'circle' ? circleRing(a.lat, a.lon, a.radiusKm * 1000) : bboxRing(a);
     features.push({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} });
   }
   return { type: 'FeatureCollection', features };
@@ -86,9 +98,12 @@ function emptyFc() {
 
 export default function FocusAreaTool({ map }) {
   const [drawing, setDrawing] = useState(false);
-  const [center, setCenter] = useState(null); // { lat, lon }
-  const [radius, setRadius] = useState(0); // metres, live while drawing
-  const [form, setForm] = useState(null); // { lat, lon, radius } | null
+  const [drawMode, setDrawMode] = useState('box'); // 'box' | 'circle' — box is the default
+  const [corner, setCorner] = useState(null); // first click: box corner / circle centre { lat, lon }
+  const [box, setBox] = useState(null); // live/previewed bbox while box-drawing
+  const [radius, setRadius] = useState(0); // live radius (m) while circle-drawing
+  // Confirm form: { kind:'box', south, west, north, east } | { kind:'circle', lat, lon, radius } | null
+  const [form, setForm] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -102,8 +117,10 @@ export default function FocusAreaTool({ map }) {
 
   const drawingRef = useRef(drawing);
   drawingRef.current = drawing;
-  const centerRef = useRef(center);
-  centerRef.current = center;
+  const drawModeRef = useRef(drawMode);
+  drawModeRef.current = drawMode;
+  const cornerRef = useRef(corner);
+  cornerRef.current = corner;
 
   const refresh = async () => {
     const [settings, plugins] = await Promise.all([getPluginSettings(PLUGIN_ID), getPlugins()]);
@@ -117,7 +134,7 @@ export default function FocusAreaTool({ map }) {
     refresh();
   }, []);
 
-  // --- overlay (dashed cyan ring), resilient to basemap style swaps ----------
+  // --- overlay (dashed cyan box), resilient to basemap style swaps -----------
   useEffect(() => {
     if (!map) return undefined;
 
@@ -168,48 +185,66 @@ export default function FocusAreaTool({ map }) {
     if (src) src.setData(areasToGeoJson(areas));
   }, [map, areas]);
 
-  // Live preview circle while drawing (and while the confirm form tunes it).
+  // Live preview while drawing (and while the confirm form is open): the box
+  // so far, or the circle so far — whichever the form/draft describes.
   useEffect(() => {
     const src = map && map.getSource(AREA_PREVIEW_SRC);
     if (!src) return;
-    const c = form ? { lat: form.lat, lon: form.lon } : center;
-    const r = form ? form.radius : radius;
-    if (c && r > 0) {
+    let ring = null;
+    if (form) {
+      ring = form.kind === 'circle' ? circleRing(form.lat, form.lon, form.radius) : bboxRing(form);
+    } else if (box) {
+      ring = bboxRing(box);
+    } else if (corner && radius > 0) {
+      ring = circleRing(corner.lat, corner.lon, radius);
+    }
+    if (ring) {
       src.setData({
         type: 'FeatureCollection',
         features: [{
           type: 'Feature',
-          geometry: { type: 'Polygon', coordinates: [circleRing(c.lat, c.lon, r)] },
+          geometry: { type: 'Polygon', coordinates: [ring] },
           properties: {},
         }],
       });
     } else {
       src.setData(emptyFc());
     }
-  }, [map, center, radius, form]);
+  }, [map, box, corner, radius, form]);
 
-  // --- map interaction: click centre → move for radius → click to set --------
+  // --- map interaction: box = corner → opposite corner · circle = centre →
+  // radius. The first click anchors (corner/centre), the second confirms.
   useEffect(() => {
     if (!map) return undefined;
 
     const onClick = (e) => {
       if (!drawingRef.current) return;
-      if (!centerRef.current) {
-        setCenter({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+      const pt = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+      if (!cornerRef.current) {
+        setCorner(pt);
+        setBox(null);
         setRadius(0);
-      } else {
-        const c = centerRef.current;
-        const r = Math.max(100, Math.round(haversineM(c.lat, c.lon, e.lngLat.lat, e.lngLat.lng)));
-        setForm({ lat: c.lat, lon: c.lon, radius: r });
+      } else if (drawModeRef.current === 'circle') {
+        const c = cornerRef.current;
+        const r = Math.max(100, Math.round(haversineM(c.lat, c.lon, pt.lat, pt.lon)));
         setRadius(r);
+        setForm({ kind: 'circle', lat: c.lat, lon: c.lon, radius: r });
+        setDrawing(false);
+      } else {
+        const b = bboxFromCorners(cornerRef.current, pt);
+        setForm({ kind: 'box', ...b });
+        setBox(b);
         setDrawing(false);
       }
     };
 
     const onMove = (e) => {
-      if (drawingRef.current && centerRef.current) {
-        const c = centerRef.current;
+      if (!drawingRef.current || !cornerRef.current) return;
+      const c = cornerRef.current;
+      if (drawModeRef.current === 'circle') {
         setRadius(Math.round(haversineM(c.lat, c.lon, e.lngLat.lat, e.lngLat.lng)));
+      } else {
+        setBox(bboxFromCorners(c, { lat: e.lngLat.lat, lon: e.lngLat.lng }));
       }
     };
 
@@ -226,7 +261,8 @@ export default function FocusAreaTool({ map }) {
     const onKey = (e) => {
       if (e.key === 'Escape' && drawingRef.current) {
         setDrawing(false);
-        setCenter(null);
+        setCorner(null);
+        setBox(null);
         setRadius(0);
       }
     };
@@ -234,13 +270,23 @@ export default function FocusAreaTool({ map }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const resetDraft = () => {
+    setDrawing(false);
+    setCorner(null);
+    setBox(null);
+    setRadius(0);
+    setForm(null);
+  };
+
   // The roster's Tools tab arms the draw remotely (same window-event pattern
-  // as 'fttak:create-at' in MapDrawTools).
+  // as 'fttak:create-at' in MapDrawTools). Arms the panel's last-chosen mode
+  // (box by default).
   useEffect(() => {
     const arm = () => {
       setPanelOpen(false);
       setFeedback(null);
-      setCenter(null);
+      setCorner(null);
+      setBox(null);
       setRadius(0);
       setForm(null);
       setDrawing(true);
@@ -258,13 +304,6 @@ export default function FocusAreaTool({ map }) {
     return () => { canvas.style.cursor = prev; };
   }, [map, drawing]);
 
-  const resetDraft = () => {
-    setDrawing(false);
-    setCenter(null);
-    setRadius(0);
-    setForm(null);
-  };
-
   const onRailClick = () => {
     if (drawing || form) {
       resetDraft();
@@ -277,23 +316,27 @@ export default function FocusAreaTool({ map }) {
     });
   };
 
-  const armDraw = () => {
+  const armDraw = (kind) => {
+    const mode = kind === 'circle' || kind === 'box' ? kind : drawModeRef.current;
+    setDrawMode(mode);
     setPanelOpen(false);
     setFeedback(null);
-    setCenter(null);
+    setCorner(null);
+    setBox(null);
     setRadius(0);
     setForm(null);
     setDrawing(true);
   };
 
-  // Save the drawn circle as the plugin's focus area (replaces any existing
+  // Save the drawn box/circle as the plugin's focus area (replaces any existing
   // `areas` lines; the other settings keys are left untouched by the merge).
   const save = async (andEnable) => {
     if (!form) return;
     setBusy(true);
     setFeedback(null);
-    const km = Math.max(0.01, Number((form.radius / 1000).toFixed(3)));
-    const line = `circle: ${form.lat.toFixed(5)}, ${form.lon.toFixed(5)}, ${km}`;
+    const line = form.kind === 'circle'
+      ? `circle: ${form.lat.toFixed(5)}, ${form.lon.toFixed(5)}, ${Math.max(0.01, Number((form.radius / 1000).toFixed(3)))}`
+      : `bbox: ${form.south.toFixed(5)}, ${form.west.toFixed(5)}, ${form.north.toFixed(5)}, ${form.east.toFixed(5)}`;
     const res = await savePluginSettings(PLUGIN_ID, { areas: line });
     let ok = res.ok;
     if (ok && andEnable && !enabled) {
@@ -332,13 +375,23 @@ export default function FocusAreaTool({ map }) {
   const gateLive = enabled && areas.length > 0;
   const active = drawing || panelOpen || form != null || gateLive;
   const hint = drawing
-    ? (center ? 'Move and click again to set the focus radius · Esc cancels' : 'Click the map to set the focus area centre')
+    ? drawMode === 'circle'
+      ? (corner ? 'Move and click again to set the focus radius · Esc cancels' : 'Click the map to set the focus area centre')
+      : (corner ? 'Move and click the opposite corner to set the box · Esc cancels' : 'Click the map to set the first corner of the focus box')
     : null;
 
   const fmtArea = (a) =>
     a.kind === 'circle'
       ? `circle · ${a.lat.toFixed(3)}, ${a.lon.toFixed(3)} · ${a.radiusKm} km`
-      : `bbox · ${a.south.toFixed(2)},${a.west.toFixed(2)} → ${a.north.toFixed(2)},${a.east.toFixed(2)}`;
+      : `box · ${a.south.toFixed(3)},${a.west.toFixed(3)} → ${a.north.toFixed(3)},${a.east.toFixed(3)}`;
+
+  // Approximate box span in km (for the confirm readout).
+  const boxSpanKm = (b) => {
+    const midLat = (b.south + b.north) / 2;
+    const h = (b.north - b.south) * 111.32;
+    const w = (b.east - b.west) * 111.32 * Math.cos((midLat * Math.PI) / 180);
+    return { w: Math.abs(w), h: Math.abs(h) };
+  };
 
   return (
     <>
@@ -347,8 +400,8 @@ export default function FocusAreaTool({ map }) {
         className={`map-rail__tool ${active ? 'map-rail__tool--active' : ''}`}
         onClick={onRailClick}
         title={gateLive
-          ? 'Focus area — ingest gate LIVE (events outside the ring are dropped)'
-          : 'Focus area — draw a server-wide ingest gate'}
+          ? 'Focus area — ingest gate LIVE (events outside the area are dropped)'
+          : 'Focus area — draw a server-wide ingest gate (box or circle)'}
         aria-label="Focus area"
       >
         ◎
@@ -385,9 +438,12 @@ export default function FocusAreaTool({ map }) {
               {feedback && (
                 <div style={{ fontSize: 12, color: feedback.ok ? '#35c3b0' : '#ef4444' }}>{feedback.msg}</div>
               )}
-              <div className="form-actions">
-                <button className="btn btn--sm" type="button" onClick={armDraw}>
-                  {areas.length ? 'Redraw on map' : 'Draw on map'}
+              <div className="form-actions" style={{ flexWrap: 'wrap' }}>
+                <button className="btn btn--sm" type="button" onClick={() => armDraw('box')}>
+                  {areas.length ? 'Redraw box' : 'Draw box'}
+                </button>
+                <button className="btn btn--ghost btn--sm" type="button" onClick={() => armDraw('circle')}>
+                  Draw circle
                 </button>
                 {areas.length > 0 && (
                   <button className="btn btn--ghost btn--sm" type="button" disabled={busy} onClick={clearArea}>
@@ -409,25 +465,45 @@ export default function FocusAreaTool({ map }) {
               save(!enabled);
             }}
           >
-            <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 6 }}>
-              Centre {form.lat.toFixed(4)}, {form.lon.toFixed(4)}
-              {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
-            </div>
-            <label className="field">
-              <span className="field__label">Radius (km)</span>
-              <input
-                className="field__input"
-                type="number"
-                min="0.1"
-                step="0.1"
-                autoFocus
-                value={Number((form.radius / 1000).toFixed(3))}
-                onChange={(ev) => {
-                  const km = Math.max(0.1, Number(ev.target.value) || 0);
-                  setForm({ ...form, radius: Math.round(km * 1000) });
-                }}
-              />
-            </label>
+            {form.kind === 'circle' ? (
+              <>
+                <div style={{ fontSize: 12, opacity: 0.85, marginBottom: 6 }}>
+                  <span style={{ opacity: 0.7 }}>Centre&nbsp;</span>
+                  {form.lat.toFixed(4)}, {form.lon.toFixed(4)}
+                  {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
+                </div>
+                <label className="field">
+                  <span className="field__label">Radius (km)</span>
+                  <input
+                    className="field__input"
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    autoFocus
+                    value={Number((form.radius / 1000).toFixed(3))}
+                    onChange={(ev) => {
+                      const km = Math.max(0.1, Number(ev.target.value) || 0);
+                      setForm({ ...form, radius: Math.round(km * 1000) });
+                    }}
+                  />
+                </label>
+              </>
+            ) : (
+              <div style={{ fontSize: 12, opacity: 0.85, display: 'grid', gap: 4, marginBottom: 8 }}>
+                <div>
+                  <span style={{ opacity: 0.7 }}>SW&nbsp;</span>
+                  {form.south.toFixed(4)}, {form.west.toFixed(4)}
+                </div>
+                <div>
+                  <span style={{ opacity: 0.7 }}>NE&nbsp;</span>
+                  {form.north.toFixed(4)}, {form.east.toFixed(4)}
+                </div>
+                <div style={{ opacity: 0.7 }}>
+                  ≈ {boxSpanKm(form).w.toFixed(1)} × {boxSpanKm(form).h.toFixed(1)} km
+                  {areas.length > 0 && <> · replaces {areas.length} existing area{areas.length > 1 ? 's' : ''}</>}
+                </div>
+              </div>
+            )}
             {feedback && !feedback.ok && (
               <div style={{ fontSize: 12, color: '#ef4444' }}>{feedback.msg}</div>
             )}
@@ -440,6 +516,7 @@ export default function FocusAreaTool({ map }) {
                   Save only
                 </button>
               )}
+              <button className="btn btn--ghost" type="button" onClick={() => armDraw(form.kind)}>Redraw</button>
               <button className="btn btn--ghost" type="button" onClick={resetDraft}>Cancel</button>
             </div>
           </form>

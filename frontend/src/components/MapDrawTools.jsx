@@ -380,6 +380,7 @@ export function CasevacEditForm({ casevac, onReplaced, onClose }) {
 export default function MapDrawTools({ map }) {
   const settings = useSettings(); // live Map-Settings values (label size)
   const [mode, setMode] = useState(null); // null | 'geofence' | 'casevac' | 'polygon' | 'line' | 'circle'
+  const [railGroup, setRailGroup] = useState(null); // open rail flyout: 'shapes' | 'casevac' | null
   const [fences, setFences] = useState([]);
   const fencesRef = useRef([]);
   fencesRef.current = fences;
@@ -931,6 +932,26 @@ export default function MapDrawTools({ map }) {
     return () => { canvas.style.cursor = prev; };
   }, [map, mode]);
 
+  // Close an open rail flyout on click-away or Escape (ignore the opening click
+  // and clicks inside the rail itself).
+  useEffect(() => {
+    if (!railGroup) return undefined;
+    const openedAt = Date.now();
+    const onDown = (e) => {
+      if (Date.now() - openedAt < 50) return;
+      if (!e.target.closest?.('.map-rail__group')) setRailGroup(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setRailGroup(null);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [railGroup]);
+
   const resetDrafts = () => {
     setFenceCenter(null);
     setFenceRadius(0);
@@ -1137,62 +1158,100 @@ export default function MapDrawTools({ map }) {
       >
         ⬡
       </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'casevac' ? 'map-rail__tool--active' : ''}`}
-        onClick={armCasevac}
-        title="Place CasEvac (click the map)"
-      >
-        ⛑
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${panel === 'casevacs' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => togglePanel('casevacs')}
-        title="CasEvac list (fly to, view the 9-line, edit, delete)"
-      >
-        ⚑
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'polygon' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => arm('polygon')}
-        title="Draw area (click vertices, double-click to finish) — shared with all TAK clients"
-      >
-        ⬠
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'line' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => arm('line')}
-        title="Draw route/line (click points, double-click to finish) — shared with all TAK clients"
-      >
-        ╱
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'circle' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => arm('circle')}
-        title="Draw circle (click centre, move, click to set radius) — shared with all TAK clients"
-      >
-        ◯
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'rectangle' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => arm('rectangle')}
-        title="Draw rectangle (click a corner, move, click the opposite corner) — shared with all TAK clients"
-      >
-        ▭
-      </button>
-      <button
-        type="button"
-        className={`map-rail__tool ${mode === 'ellipse' ? 'map-rail__tool--active' : ''}`}
-        onClick={() => arm('ellipse')}
-        title="Draw ellipse (click centre, click to set the major axis + heading, click to set the minor axis) — shared with all TAK clients"
-      >
-        ⬭
-      </button>
+
+      {/* CasEvac group — place + list, collapsed behind one rail button. */}
+      <div className="map-rail__group">
+        <button
+          type="button"
+          className={`map-rail__tool ${(mode === 'casevac' || panel === 'casevacs') ? 'map-rail__tool--active' : ''} ${railGroup === 'casevac' ? 'map-rail__tool--open' : ''}`}
+          onClick={() => setRailGroup((g) => (g === 'casevac' ? null : 'casevac'))}
+          title="CasEvac — place or list"
+          aria-haspopup="true"
+          aria-expanded={railGroup === 'casevac'}
+        >
+          ⛑
+        </button>
+        {railGroup === 'casevac' && (
+          <div className="map-rail__flyout" role="menu">
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'casevac' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { armCasevac(); setRailGroup(null); }}
+              title="Place CasEvac (click the map)"
+            >
+              ⛑
+            </button>
+            <button
+              type="button"
+              className={`map-rail__tool ${panel === 'casevacs' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { togglePanel('casevacs'); setRailGroup(null); }}
+              title="CasEvac list (fly to, view the 9-line, edit, delete)"
+            >
+              ⚑
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Draw-shapes group — polygon, line, circle, rectangle, ellipse. One
+          rail button opens a flyout so the five shape tools don't each take a
+          slot. Shared with all TAK clients. */}
+      <div className="map-rail__group">
+        <button
+          type="button"
+          className={`map-rail__tool ${['polygon', 'line', 'circle', 'rectangle', 'ellipse'].includes(mode) ? 'map-rail__tool--active' : ''} ${railGroup === 'shapes' ? 'map-rail__tool--open' : ''}`}
+          onClick={() => setRailGroup((g) => (g === 'shapes' ? null : 'shapes'))}
+          title="Draw shapes — area, line, circle, rectangle, ellipse"
+          aria-haspopup="true"
+          aria-expanded={railGroup === 'shapes'}
+        >
+          ✎
+        </button>
+        {railGroup === 'shapes' && (
+          <div className="map-rail__flyout" role="menu">
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'polygon' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { arm('polygon'); setRailGroup(null); }}
+              title="Draw area (click vertices, double-click to finish)"
+            >
+              ⬠
+            </button>
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'line' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { arm('line'); setRailGroup(null); }}
+              title="Draw route/line (click points, double-click to finish)"
+            >
+              ╱
+            </button>
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'circle' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { arm('circle'); setRailGroup(null); }}
+              title="Draw circle (click centre, move, click to set radius)"
+            >
+              ◯
+            </button>
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'rectangle' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { arm('rectangle'); setRailGroup(null); }}
+              title="Draw rectangle (click a corner, move, click the opposite corner)"
+            >
+              ▭
+            </button>
+            <button
+              type="button"
+              className={`map-rail__tool ${mode === 'ellipse' ? 'map-rail__tool--active' : ''}`}
+              onClick={() => { arm('ellipse'); setRailGroup(null); }}
+              title="Draw ellipse (click centre, set the major axis + heading, set the minor axis)"
+            >
+              ⬭
+            </button>
+          </div>
+        )}
+      </div>
 
       {hint && <div className="map-rail__hint">{hint}</div>}
       {feedback && (
