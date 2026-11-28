@@ -42,6 +42,59 @@ function haversineM(aLat, aLon, bLat, bLon) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+/** Initial bearing a→b in degrees clockwise from true north (0..360). */
+function bearingDeg(aLat, aLon, bLat, bLon) {
+  const toRad = (x) => (x * Math.PI) / 180;
+  const dLon = toRad(bLon - aLon);
+  const y = Math.sin(dLon) * Math.cos(toRad(bLat));
+  const x =
+    Math.cos(toRad(aLat)) * Math.sin(toRad(bLat)) -
+    Math.sin(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.cos(dLon);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+/**
+ * Geodesic-approx ellipse ring as [lon,lat] pairs: semi-axes in metres,
+ * heading in degrees clockwise from true north (matches TakMap's u-d-c-e
+ * rendering, so the preview is exactly what everyone will see).
+ */
+function ellipseRing(lat, lon, semiMajorM, semiMinorM, headingDeg, segments = 64) {
+  const R = 6371000;
+  const latR = (lat * Math.PI) / 180;
+  const lonR = (lon * Math.PI) / 180;
+  const head = ((headingDeg || 0) * Math.PI) / 180;
+  const ring = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = (2 * Math.PI * i) / segments;
+    const x = semiMajorM * Math.cos(t);
+    const y = semiMinorM * Math.sin(t);
+    const d = Math.hypot(x, y) / R;
+    const brng = head + Math.atan2(y, x);
+    const lat2 = Math.asin(Math.sin(latR) * Math.cos(d) + Math.cos(latR) * Math.sin(d) * Math.cos(brng));
+    const lon2 =
+      lonR + Math.atan2(Math.sin(brng) * Math.sin(d) * Math.cos(latR), Math.cos(d) - Math.sin(latR) * Math.sin(lat2));
+    ring.push([(lon2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return ring;
+}
+
+/** Axis-aligned rectangle corners from two opposite corners (clockwise). */
+function rectCornersFrom(a, b) {
+  return [
+    { lat: a.lat, lon: a.lon },
+    { lat: a.lat, lon: b.lon },
+    { lat: b.lat, lon: b.lon },
+    { lat: b.lat, lon: a.lon },
+  ];
+}
+
+/** Closed [lon,lat] ring over a corner list (for the preview overlay). */
+function cornersToRing(corners) {
+  const ring = corners.map((c) => [c.lon, c.lat]);
+  ring.push(ring[0]);
+  return ring;
+}
+
 // Thin quads along a ring's edges — the footprint the 3D wall layer extrudes.
 // fill-extrusion can only raise whole polygons (the disc would become a solid
 // cylinder), so the "wall" is the boundary swept into ~10 m-wide segments.
@@ -332,6 +385,29 @@ export default function MapDrawTools({ map }) {
   // CasEvac form opened at a clicked point.
   const [casevacAt, setCasevacAt] = useState(null); // { lat, lon } | null
   const [casevacForm, setCasevacForm] = useState(BLANK_CASEVAC);
+
+  // Create-at-location from the map's right-click menu (TakMap dispatches a
+  // window event so the menu stays decoupled from this component's forms):
+  // casevac → open the 9-line at that point; geofence → open the fence confirm
+  // form centred there with an editable default radius.
+  useEffect(() => {
+    const onCreateAt = (ev) => {
+      const { kind, lat, lon } = ev.detail || {};
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (kind === 'casevac') {
+        setMode(null);
+        setCasevacAt({ lat, lon });
+        setCasevacForm(BLANK_CASEVAC);
+      } else if (kind === 'geofence') {
+        setMode(null);
+        setFenceCenter({ lat, lon });
+        setFenceRadius(500);
+        setFenceForm({ lat, lon, radius: 500, name: '', trigger: 'both' });
+      }
+    };
+    window.addEventListener('fttak:create-at', onCreateAt);
+    return () => window.removeEventListener('fttak:create-at', onCreateAt);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
@@ -353,11 +429,23 @@ export default function MapDrawTools({ map }) {
   };
 
   // Shape draw state: clicked vertices (polygon/line), circle centre+radius,
-  // and the confirm form ({ kind, points?|lat/lon/radius?, name, color }).
+  // and the confirm form ({ kind, points?|lat/lon/radius?|major/minor/angle?,
+  // name, color }).
   const [shapePts, setShapePts] = useState([]);
   const [shapeCenter, setShapeCenter] = useState(null); // { lat, lon }
   const [shapeRadius, setShapeRadius] = useState(0);
   const [shapeForm, setShapeForm] = useState(null);
+
+  // Rectangle draw: first corner, then the live/chosen opposite corner.
+  const [rectCorner, setRectCorner] = useState(null); // { lat, lon }
+  const [rectDrag, setRectDrag] = useState(null); // { lat, lon } | null
+
+  // Ellipse draw, staged like the geofence flow: click the centre, move+click
+  // to set the major semi-axis AND its heading (bearing centre→click), then
+  // move+click again for the minor semi-axis. The draft keeps the preview
+  // alive while the confirm form is open (form edits write back into it).
+  const [ellipseDraft, setEllipseDraft] = useState(null); // { lat, lon, major?, angle?, minor? }
+  const [ellipseDrag, setEllipseDrag] = useState(null); // live cursor { lat, lon }
 
   // ⬢-panel overlay diagnostic: live ground truth straight from the map —
   // does the fill layer exist, how many features does the source hold, how
@@ -402,6 +490,10 @@ export default function MapDrawTools({ map }) {
   shapePtsRef.current = shapePts;
   const shapeCenterRef = useRef(shapeCenter);
   shapeCenterRef.current = shapeCenter;
+  const rectCornerRef = useRef(rectCorner);
+  rectCornerRef.current = rectCorner;
+  const ellipseDraftRef = useRef(ellipseDraft);
+  ellipseDraftRef.current = ellipseDraft;
 
   // Keep the stored-fence overlay fresh.
   const loadFences = async () => {
@@ -631,8 +723,39 @@ export default function MapDrawTools({ map }) {
         });
       }
     }
+    if (rectCorner && rectDrag) {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [cornersToRing(rectCornersFrom(rectCorner, rectDrag))] },
+        properties: {},
+      });
+    }
+    if (ellipseDraft) {
+      const d = ellipseDraft;
+      const drag = ellipseDrag;
+      const dragDist = drag ? Math.max(5, Math.round(haversineM(d.lat, d.lon, drag.lat, drag.lon))) : 0;
+      let major = d.major;
+      let angle = d.angle || 0;
+      let minor = d.minor;
+      if (major == null && drag) {
+        // Stage 1: the cursor drags out the major axis (shown as a circle).
+        major = dragDist;
+        angle = bearingDeg(d.lat, d.lon, drag.lat, drag.lon);
+        minor = dragDist;
+      } else if (major != null && minor == null) {
+        // Stage 2: the cursor drags out the minor semi-axis.
+        minor = drag ? dragDist : Math.round(major / 2);
+      }
+      if (major > 0 && minor > 0) {
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [ellipseRing(d.lat, d.lon, major, minor, angle)] },
+          properties: {},
+        });
+      }
+    }
     src.setData(features.length ? { type: 'FeatureCollection', features } : emptyFc());
-  }, [map, fenceCenter, fenceRadius, shapeCenter, shapeRadius, shapePts, mode]);
+  }, [map, fenceCenter, fenceRadius, shapeCenter, shapeRadius, shapePts, mode, rectCorner, rectDrag, ellipseDraft, ellipseDrag]);
 
   // --- map interaction -------------------------------------------------------
   useEffect(() => {
@@ -675,6 +798,42 @@ export default function MapDrawTools({ map }) {
           setShapeForm({ kind: 'circle', lat: c.lat, lon: c.lon, radius: r, name: '', color: SHAPE_COLORS[0][0] });
           setMode(null);
         }
+        return;
+      }
+      if (m === 'rectangle') {
+        if (!rectCornerRef.current) {
+          // First click fixes one corner; move to size, click the opposite one.
+          setRectCorner({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+          setRectDrag(null);
+        } else {
+          const a = rectCornerRef.current;
+          const b = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+          setRectDrag(b); // keeps the preview up while the form is open
+          setShapeForm({ kind: 'rectangle', points: rectCornersFrom(a, b), name: '', color: SHAPE_COLORS[0][0] });
+          setMode(null);
+        }
+        return;
+      }
+      if (m === 'ellipse') {
+        const d = ellipseDraftRef.current;
+        const p = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+        if (!d) {
+          setEllipseDraft({ lat: p.lat, lon: p.lon });
+        } else if (d.major == null) {
+          // Second click: major semi-axis length + the axis heading.
+          const major = Math.max(5, Math.round(haversineM(d.lat, d.lon, p.lat, p.lon)));
+          setEllipseDraft({ ...d, major, angle: Math.round(bearingDeg(d.lat, d.lon, p.lat, p.lon)) });
+        } else {
+          // Third click: minor semi-axis; open the confirm form.
+          const minor = Math.max(5, Math.round(haversineM(d.lat, d.lon, p.lat, p.lon)));
+          setEllipseDraft({ ...d, minor });
+          setShapeForm({
+            kind: 'ellipse', lat: d.lat, lon: d.lon,
+            major: d.major, minor, angle: d.angle || 0,
+            name: '', color: SHAPE_COLORS[0][0],
+          });
+          setMode(null);
+        }
       }
     };
 
@@ -686,6 +845,12 @@ export default function MapDrawTools({ map }) {
       if (modeRef.current === 'circle' && shapeCenterRef.current) {
         const c = shapeCenterRef.current;
         setShapeRadius(Math.round(haversineM(c.lat, c.lon, e.lngLat.lat, e.lngLat.lng)));
+      }
+      if (modeRef.current === 'rectangle' && rectCornerRef.current) {
+        setRectDrag({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+      }
+      if (modeRef.current === 'ellipse' && ellipseDraftRef.current) {
+        setEllipseDrag({ lat: e.lngLat.lat, lon: e.lngLat.lng });
       }
     };
 
@@ -743,6 +908,10 @@ export default function MapDrawTools({ map }) {
         setShapeRadius(0);
         setFenceCenter(null);
         setFenceRadius(0);
+        setRectCorner(null);
+        setRectDrag(null);
+        setEllipseDraft(null);
+        setEllipseDrag(null);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -767,6 +936,10 @@ export default function MapDrawTools({ map }) {
     setShapeCenter(null);
     setShapeRadius(0);
     setShapeForm(null);
+    setRectCorner(null);
+    setRectDrag(null);
+    setEllipseDraft(null);
+    setEllipseDrag(null);
     setFeedback(null);
   };
 
@@ -924,13 +1097,18 @@ export default function MapDrawTools({ map }) {
     if (!shapeForm) return;
     setBusy(true);
     setFeedback(null);
+    const defaultNames = { circle: 'Circle', line: 'Route', rectangle: 'Rectangle', ellipse: 'Ellipse' };
     const res = await createShape({
       kind: shapeForm.kind,
-      name: shapeForm.name.trim() || (shapeForm.kind === 'circle' ? 'Circle' : shapeForm.kind === 'line' ? 'Route' : 'Area'),
+      name: shapeForm.name.trim() || defaultNames[shapeForm.kind] || 'Area',
       points: shapeForm.points,
       lat: shapeForm.lat,
       lon: shapeForm.lon,
       radiusMeters: shapeForm.radius,
+      // Ellipse semi-axes (m) + major-axis heading (deg clockwise from north).
+      majorMeters: shapeForm.major,
+      minorMeters: shapeForm.minor,
+      angleDegrees: shapeForm.angle,
       strokeColor: shapeForm.color,
       fillColor: shapeForm.color,
     });
@@ -948,6 +1126,10 @@ export default function MapDrawTools({ map }) {
     setShapePts([]);
     setShapeCenter(null);
     setShapeRadius(0);
+    setRectCorner(null);
+    setRectDrag(null);
+    setEllipseDraft(null);
+    setEllipseDrag(null);
   };
 
   const hint =
@@ -961,7 +1143,15 @@ export default function MapDrawTools({ map }) {
             ? `Click the route points (${shapePts.length} so far) · double-click or Enter to finish · Esc cancels`
             : mode === 'circle'
               ? (shapeCenter ? 'Move and click again to set the radius' : 'Click the map to set the circle centre')
-              : null;
+              : mode === 'rectangle'
+                ? (rectCorner ? 'Move and click the opposite corner' : 'Click the map to set the first corner')
+                : mode === 'ellipse'
+                  ? (!ellipseDraft
+                    ? 'Click the map to set the ellipse centre'
+                    : ellipseDraft.major == null
+                      ? 'Move and click to set the major axis (length + heading)'
+                      : 'Move and click to set the minor axis')
+                  : null;
 
   return (
     <>
@@ -1037,6 +1227,22 @@ export default function MapDrawTools({ map }) {
       >
         ◯
       </button>
+      <button
+        type="button"
+        className={`map-rail__tool ${mode === 'rectangle' ? 'map-rail__tool--active' : ''}`}
+        onClick={() => arm('rectangle')}
+        title="Draw rectangle (click a corner, move, click the opposite corner) — shared with all TAK clients"
+      >
+        ▭
+      </button>
+      <button
+        type="button"
+        className={`map-rail__tool ${mode === 'ellipse' ? 'map-rail__tool--active' : ''}`}
+        onClick={() => arm('ellipse')}
+        title="Draw ellipse (click centre, click to set the major axis + heading, click to set the minor axis) — shared with all TAK clients"
+      >
+        ⬭
+      </button>
 
       {hint && <div className="map-rail__hint">{hint}</div>}
       {feedback && (
@@ -1047,7 +1253,9 @@ export default function MapDrawTools({ map }) {
 
       {shapeForm && (
         <DrawPanel
-          title={shapeForm.kind === 'circle' ? 'New circle' : shapeForm.kind === 'line' ? 'New route' : 'New area'}
+          title={{
+            circle: 'New circle', line: 'New route', rectangle: 'New rectangle', ellipse: 'New ellipse',
+          }[shapeForm.kind] || 'New area'}
           onClose={cancelShape}
         >
           <form className="form" onSubmit={submitShape}>
@@ -1058,7 +1266,10 @@ export default function MapDrawTools({ map }) {
                 autoFocus
                 value={shapeForm.name}
                 onChange={(ev) => setShapeForm({ ...shapeForm, name: ev.target.value })}
-                placeholder={shapeForm.kind === 'circle' ? 'e.g. Exclusion zone' : shapeForm.kind === 'line' ? 'e.g. Patrol route' : 'e.g. AO Bravo'}
+                placeholder={{
+                  circle: 'e.g. Exclusion zone', line: 'e.g. Patrol route',
+                  rectangle: 'e.g. Search box', ellipse: 'e.g. Coverage area',
+                }[shapeForm.kind] || 'e.g. AO Bravo'}
               />
             </label>
             {shapeForm.kind === 'circle' && (

@@ -27,6 +27,7 @@ public sealed class TakTcpListenerService(
     FrostTak.Api.Security.IMissionRouting missionRouting,
     FrostTak.Api.Security.IChannelRouting channelRouting,
     FocusAreaState focusArea,
+    FrostTak.Api.Events.AuditLog audit,
     ILogger<TakTcpListenerService> logger)
     : BackgroundService
 {
@@ -69,8 +70,12 @@ public sealed class TakTcpListenerService(
 
     private async Task HandleConnectionAsync(TcpClient client, CancellationToken stoppingToken)
     {
-        var sourceId = $"tcp:{client.Client.RemoteEndPoint}:{Guid.NewGuid():N}";
+        var remote = client.Client.RemoteEndPoint?.ToString() ?? "(unknown)";
+        var sourceId = $"tcp:{remote}:{Guid.NewGuid():N}";
         logger.LogInformation("Client connected {Source}", sourceId);
+        // Plaintext carries no cert identity — audit by endpoint; an <auth>
+        // username (if any) is verified later inside the stream.
+        audit.Record("(tcp client)", "eud.connect", remote, $"plain CoT :{options.Tcp.Port}");
         try
         {
             using (client)
@@ -98,6 +103,7 @@ public sealed class TakTcpListenerService(
         finally
         {
             logger.LogInformation("Client disconnected {Source}", sourceId);
+            audit.Record("(tcp client)", "eud.disconnect", remote, $"plain CoT :{options.Tcp.Port}");
         }
     }
 }

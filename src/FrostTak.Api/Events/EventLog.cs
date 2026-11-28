@@ -22,6 +22,21 @@ public sealed class EventLog(FtTakOptions options, ISystemClock clock, IHubConte
     public IReadOnlyList<CotEventRecord> Recent(int limit = 200) =>
         _store.List().OrderByDescending(e => e.At).Take(Math.Clamp(limit, 1, Cap)).ToList();
 
+    /// <summary>Age-based cleanup for the scheduled purge job; returns the count removed.</summary>
+    public int PurgeOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            var doomed = _store.List().Count(e => e.At < cutoff);
+            if (doomed > 0)
+            {
+                _store.Remove(e => e.At < cutoff);
+            }
+
+            return doomed;
+        }
+    }
+
     public void Record(string kind, string severity, string title, string? detail = null,
         string? uid = null, double? lat = null, double? lon = null)
     {
@@ -68,6 +83,21 @@ public sealed class AuditLog(FtTakOptions options, ISystemClock clock, IHubConte
 
     public IReadOnlyList<AuditRecord> Recent(int limit = 200) =>
         _store.List().OrderByDescending(a => a.At).Take(Math.Clamp(limit, 1, Cap)).ToList();
+
+    /// <summary>Age-based cleanup for the scheduled purge job; returns the count removed.</summary>
+    public int PurgeOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            var doomed = _store.List().Count(a => a.At < cutoff);
+            if (doomed > 0)
+            {
+                _store.Remove(a => a.At < cutoff);
+            }
+
+            return doomed;
+        }
+    }
 
     public void Record(string actor, string action, string target, string? detail = null)
     {

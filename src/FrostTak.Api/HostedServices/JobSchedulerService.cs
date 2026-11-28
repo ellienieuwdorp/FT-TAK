@@ -64,6 +64,35 @@ public sealed class PurgeStaleEudsJobRunner(
     }
 }
 
+/// <summary>Trims audit + server-event log records older than ParamDays (file-backed rings).</summary>
+public sealed class PurgeAuditLogJobRunner(
+    FrostTak.Api.Events.AuditLog audit, FrostTak.Api.Events.EventLog events, ISystemClock clock) : IScheduledJobRunner
+{
+    public string Kind => "purge_audit_log";
+
+    public Task<string> RunAsync(ScheduledJob job, CancellationToken ct)
+    {
+        var days = Math.Max(1, job.ParamDays ?? 30);
+        var cutoff = clock.UtcNow.AddDays(-days);
+        var audits = audit.PurgeOlderThan(cutoff);
+        var evts = events.PurgeOlderThan(cutoff);
+        return Task.FromResult($"deleted {audits} audit + {evts} event record(s) older than {days}d");
+    }
+}
+
+/// <summary>Drops admin-Logs ring-buffer lines older than ParamDays (the ring also self-caps by count).</summary>
+public sealed class PurgeServerLogsJobRunner(InMemoryLogSink sink, ISystemClock clock) : IScheduledJobRunner
+{
+    public string Kind => "purge_server_logs";
+
+    public Task<string> RunAsync(ScheduledJob job, CancellationToken ct)
+    {
+        var days = Math.Max(1, job.ParamDays ?? 7);
+        var dropped = sink.PurgeOlderThan(clock.UtcNow.AddDays(-days));
+        return Task.FromResult($"dropped {dropped} buffered log line(s) older than {days}d");
+    }
+}
+
 /// <summary>
 /// Bridges a plugin's job runner into the scheduler under its host-derived
 /// kind (<c>plugin:{pluginId}:{jobId}</c>).

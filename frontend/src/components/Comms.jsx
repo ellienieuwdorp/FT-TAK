@@ -46,7 +46,41 @@ function useVerticalResize(storageKey, initialHeight) {
   return [height, onGrab];
 }
 
-function ChatMessage({ c }) {
+// Coordinates inside chat text ("52.3779, 11.8214" or "lat 52.37, lon 11.82"
+// — the shapes the Claude assistant and geocode answers use) become fly-to
+// buttons. Decimal pairs only, range-validated, so versions/ids don't match.
+const COORD_RE = /(?:lat\s+)?(-?\d{1,2}\.\d{2,7})°?\s*,\s*(?:lon\s+)?(-?\d{1,3}\.\d{2,7})°?/gi;
+
+function textWithCoordActions(text, onGoTo) {
+  if (!onGoTo || typeof text !== 'string') return text;
+  COORD_RE.lastIndex = 0;
+  const parts = [];
+  let last = 0;
+  let m;
+  while ((m = COORD_RE.exec(text)) !== null) {
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    parts.push(text.slice(last, m.index));
+    parts.push(
+      <button
+        key={m.index}
+        type="button"
+        className="chat-msg__coord"
+        title="Go to on map"
+        onClick={() => onGoTo({ lat, lon })}
+      >
+        ◎ {text.slice(m.index, COORD_RE.lastIndex)}
+      </button>
+    );
+    last = COORD_RE.lastIndex;
+  }
+  if (parts.length === 0) return text;
+  parts.push(text.slice(last));
+  return parts;
+}
+
+function ChatMessage({ c, onGoTo }) {
   const who = c.senderCallsign || c.senderUid || 'UNKNOWN';
   return (
     <div className="chat-msg">
@@ -59,7 +93,7 @@ function ChatMessage({ c }) {
           )}
           <span className="chat-msg__time">{relativeTime(c.sentAt)}</span>
         </div>
-        <div className="chat-msg__text">{c.text}</div>
+        <div className="chat-msg__text">{textWithCoordActions(c.text, onGoTo)}</div>
       </div>
     </div>
   );
@@ -503,7 +537,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                 No GeoChat traffic yet. Messages from the net will appear here.
               </div>
             ) : (
-              messages.map((c, i) => <ChatMessage key={`${c.uid}-${i}`} c={c} />)
+              messages.map((c, i) => <ChatMessage key={`${c.uid}-${i}`} c={c} onGoTo={onGoTo} />)
             )}
           </>
         )}

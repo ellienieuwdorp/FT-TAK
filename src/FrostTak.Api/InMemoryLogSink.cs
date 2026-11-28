@@ -43,6 +43,25 @@ public sealed class InMemoryLogSink
     }
 
     /// <summary>
+    /// Drops buffered entries older than <paramref name="cutoff"/> (entries are
+    /// appended in time order, so this pops from the front). Returns the count
+    /// removed — used by the scheduled log-cleanup job.
+    /// </summary>
+    public int PurgeOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            var before = _entries.Count;
+            while (_entries.Count > 0 && _entries.Peek().Timestamp < cutoff)
+            {
+                _entries.Dequeue();
+            }
+
+            return before - _entries.Count;
+        }
+    }
+
+    /// <summary>
     /// Entries with Seq &gt; <paramref name="after"/>, oldest-first, optionally
     /// filtered to a minimum level and a case-insensitive substring over
     /// category + message, capped at <paramref name="limit"/>.

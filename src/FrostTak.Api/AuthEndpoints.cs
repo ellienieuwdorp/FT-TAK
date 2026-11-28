@@ -17,7 +17,8 @@ public static class AuthEndpoints
         var api = app.MapGroup("/api");
 
         api.MapPost("/auth/login", async (
-            LoginRequest req, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock, CancellationToken ct) =>
+            LoginRequest req, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock,
+            Events.AuditLog audit, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password))
             {
@@ -31,8 +32,11 @@ public static class AuthEndpoints
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(req.Password, user.PasswordHash))
             {
+                audit.Record(req.Username.Trim(), "auth.login.failed", "web login", "invalid credentials");
                 return Results.Json(new { error = "invalid username or password" }, statusCode: 401);
             }
+
+            audit.Record(user.Username, "auth.login", "web login", $"role {user.Role}");
 
             var token = new AuthToken
             {
@@ -52,11 +56,16 @@ public static class AuthEndpoints
             });
         });
 
-        api.MapPost("/auth/logout", async (HttpContext ctx, IAdminStore<AuthToken> tokens, CancellationToken ct) =>
+        api.MapPost("/auth/logout", async (HttpContext ctx, IAdminStore<AuthToken> tokens, Events.AuditLog audit, CancellationToken ct) =>
         {
             var token = AuthMiddleware.ExtractBearer(ctx);
             if (token is not null)
             {
+                if (ctx.Items["username"] is string who && who.Length > 0)
+                {
+                    audit.Record(who, "auth.logout", "web login", null);
+                }
+
                 await tokens.DeleteAsync(token, ct);
             }
 
@@ -68,7 +77,7 @@ public static class AuthEndpoints
         // body: grant_type=password&username=&password=. Served on all listeners.
         app.MapPost("/oauth/token", async (
             HttpRequest request, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock,
-            CancellationToken ct) =>
+            Events.AuditLog audit, CancellationToken ct) =>
         {
             var form = await request.ReadFormAsync(ct);
             var username = form["username"].ToString();
@@ -79,8 +88,12 @@ public static class AuthEndpoints
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(password, user.PasswordHash))
             {
+                audit.Record(string.IsNullOrWhiteSpace(username) ? "(unknown)" : username,
+                    "auth.login.failed", "oauth token", "bad credentials");
                 return Results.Json(new { error = "invalid_grant", error_description = "Bad credentials" }, statusCode: 400);
             }
+
+            audit.Record(user.Username, "auth.login", "oauth token", $"role {user.Role}");
 
             var token = new AuthToken
             {

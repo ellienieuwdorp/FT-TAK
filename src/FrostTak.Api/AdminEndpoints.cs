@@ -186,7 +186,8 @@ public static class AdminEndpoints
         // Upload an actual file: hash (SHA-256), size and mime are derived
         // server-side and the blob is stored content-addressed in the data dir.
         api.MapPost("/datapackages/upload", async (
-            HttpRequest request, IAdminStore<DataPackage> store, FtTakOptions options, ISystemClock clock, CancellationToken ct) =>
+            HttpContext ctx, HttpRequest request, IAdminStore<DataPackage> store, FtTakOptions options,
+            ISystemClock clock, Events.AuditLog audit, CancellationToken ct) =>
         {
             if (!request.HasFormContentType)
             {
@@ -238,11 +239,14 @@ public static class AdminEndpoints
                 CreatedAt = clock.UtcNow,
             };
             await store.AddAsync(pkg, ct);
+            audit.Record(ctx.Items["username"] as string ?? "system", "package.upload", pkg.Name,
+                $"{pkg.SizeBytes:N0} bytes via admin upload");
             return Results.Created($"/api/datapackages/{pkg.Id}", pkg);
         }).DisableAntiforgery();
 
         api.MapGet("/datapackages/{id}/download", async (
-            string id, IAdminStore<DataPackage> store, FtTakOptions options, CancellationToken ct) =>
+            HttpContext ctx, string id, IAdminStore<DataPackage> store, FtTakOptions options,
+            Events.AuditLog audit, CancellationToken ct) =>
         {
             if (await store.GetAsync(id, ct) is not { Hash: { Length: > 0 } hash } pkg)
             {
@@ -255,6 +259,8 @@ public static class AdminEndpoints
                 return Results.NotFound(new { error = "blob missing" });
             }
 
+            audit.Record(ctx.Items["username"] as string ?? "system", "package.download", pkg.Name,
+                "via admin download");
             return Results.File(path, pkg.MimeType ?? "application/octet-stream", pkg.Name);
         });
 

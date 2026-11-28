@@ -43,8 +43,16 @@ public static class SyncContentEndpoints
         // Accepts either a multipart file (ATAK's package/mission upload) or a
         // raw request body (the Data Sync plugin / iTAK) — content is hashed
         // either way, so the stored blob and the <hash> the client sent agree.
+        // The uploader's identity: the mTLS client-cert CN on :8443, the bearer
+        // principal on the web port, else anonymous (plain enrollment-port hits).
+        static string CallerName(HttpContext ctx) =>
+            ctx.Connection.ClientCertificate?.GetNameInfo(
+                System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)
+            ?? ctx.Items["username"] as string
+            ?? "anonymous";
+
         async Task<(SyncContentEntry Entry, bool IsNew)> StoreAsync(
-            HttpRequest request, string? nameHint, ISystemClock clock, CancellationToken ct)
+            HttpRequest request, string? nameHint, string submitter, ISystemClock clock, CancellationToken ct)
         {
             string name;
             string mime;
@@ -123,7 +131,7 @@ public static class SyncContentEndpoints
                 hash, Guid.NewGuid().ToString(), name, mime, size,
                 request.Query["keywords"].Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k!).ToList(),
                 string.IsNullOrWhiteSpace(creatorUid) ? null : creatorUid,
-                "anonymous", clock.UtcNow);
+                submitter, clock.UtcNow);
             repo.Add(entry);
 
             // ATAK's "Send to Server" delivers map-source XML (bare, or inside a
@@ -149,7 +157,8 @@ public static class SyncContentEndpoints
 
         // /Marti/sync/upload — Data Sync plugin; responds with the JSON content
         // descriptor (OTS upload_content). name/filename carried as a query param.
-        app.MapPost("/Marti/sync/upload", async (HttpRequest request, ISystemClock clock, CancellationToken ct) =>
+        app.MapPost("/Marti/sync/upload", async (
+            HttpContext ctx, HttpRequest request, ISystemClock clock, Events.AuditLog audit, CancellationToken ct) =>
         {
             var nameHint = request.Query["name"].ToString();
             if (string.IsNullOrWhiteSpace(nameHint))
@@ -157,7 +166,9 @@ public static class SyncContentEndpoints
                 nameHint = request.Query["filename"].ToString();
             }
 
-            var (entry, _) = await StoreAsync(request, nameHint, clock, ct);
+            var submitter = CallerName(ctx);
+            var (entry, _) = await StoreAsync(request, nameHint, submitter, clock, ct);
+            audit.Record(submitter, "package.upload", entry.Name, $"{entry.Size:N0} bytes via sync/upload");
             return Results.Json(new
             {
                 UID = entry.Uid,
@@ -174,7 +185,8 @@ public static class SyncContentEndpoints
         // /Marti/sync/missionupload — ATAK's "upload to server" from the data
         // package / mission manager: a multipart file, answered with the plain
         // metadata URL (OTS data_package_share), which ATAK then confirms.
-        app.MapPost("/Marti/sync/missionupload", async (HttpRequest request, ISystemClock clock, CancellationToken ct) =>
+        app.MapPost("/Marti/sync/missionupload", async (
+            HttpContext ctx, HttpRequest request, ISystemClock clock, Events.AuditLog audit, CancellationToken ct) =>
         {
             if (!request.HasFormContentType || (await request.ReadFormAsync(ct)).Files.Count == 0)
             {
@@ -187,7 +199,9 @@ public static class SyncContentEndpoints
                 nameHint = request.Query["name"].ToString();
             }
 
-            var (entry, _) = await StoreAsync(request, nameHint, clock, ct);
+            var submitter = CallerName(ctx);
+            var (entry, _) = await StoreAsync(request, nameHint, submitter, clock, ct);
+            audit.Record(submitter, "package.upload", entry.Name, $"{entry.Size:N0} bytes via missionupload");
             var host = !string.IsNullOrWhiteSpace(options.BaseHostname) ? options.BaseHostname : request.Host.Host;
             return Results.Text($"https://{host}:{options.Enrollment.SecureApiPort}/Marti/api/sync/metadata/{entry.Hash}/tool");
         });
@@ -227,7 +241,7 @@ public static class SyncContentEndpoints
         app.MapMethods("/Marti/sync/content", ["GET", "HEAD"], async (
             HttpContext ctx, HttpRequest request, string? hash, string? clientUid,
             IAdminStore<DataPackage> packages, IAdminStore<GroupMember> members,
-            IDbContextFactory<TakDbContext> dbf, CancellationToken ct) =>
+            IDbContextFactory<TakDbContext> dbf, Events.AuditLog audit, CancellationToken ct) =>
         {
             var found = Resolve(hash, packages, await GroupsAsync(ctx, members, dbf, clientUid, ct));
             if (found is null)
@@ -237,9 +251,15 @@ public static class SyncContentEndpoints
                     : Results.Json(new { success = false, error = $"No content found with hash {hash}" }, statusCode: 404);
             }
 
-            return request.Method == "HEAD"
-                ? Results.Ok()
-                : Results.File(found.Value.Path, found.Value.Mime, found.Value.Name);
+            if (request.Method == "HEAD")
+            {
+                return Results.Ok();
+            }
+
+            var caller = CallerName(ctx);
+            audit.Record(caller == "anonymous" && !string.IsNullOrWhiteSpace(clientUid) ? clientUid! : caller,
+                "package.download", found.Value.Name, $"hash {hash![..Math.Min(12, hash.Length)]}…");
+            return Results.File(found.Value.Path, found.Value.Mime, found.Value.Name);
         });
 
         // Probe: 200 + the metadata URL when the hash exists (OTS format), 404 otherwise.

@@ -35,6 +35,7 @@ public sealed class TakTlsListenerService(
     FrostTak.Api.Security.IChannelRouting channelRouting,
     FrostTak.Api.Security.IEudOwnership ownership,
     FocusAreaState focusArea,
+    FrostTak.Api.Events.AuditLog audit,
     ILogger<TakTlsListenerService> logger)
     : BackgroundService
 {
@@ -80,8 +81,10 @@ public sealed class TakTlsListenerService(
 
     private async Task HandleConnectionAsync(TcpClient client, CancellationToken stoppingToken)
     {
-        var sourceId = $"tls:{client.Client.RemoteEndPoint}:{Guid.NewGuid():N}";
+        var remote = client.Client.RemoteEndPoint?.ToString() ?? "(unknown)";
+        var sourceId = $"tls:{remote}:{Guid.NewGuid():N}";
         SslStream? ssl = null;
+        string? connectedCn = null; // set once the handshake completes → audited
         try
         {
             using (client)
@@ -103,6 +106,8 @@ public sealed class TakTlsListenerService(
                 var clientCert = ssl.RemoteCertificate as X509Certificate2;
                 var cn = clientCert?.GetNameInfo(X509NameType.SimpleName, false);
                 logger.LogInformation("TLS client connected {Source} cn={Cn}", sourceId, cn ?? "(none)");
+                connectedCn = cn ?? "(no cert)";
+                audit.Record(connectedCn, "eud.connect", remote, $"mTLS CoT :{options.Tls.Port}");
 
                 // Per-connection cancellation so a revoke/delete can force-close this
                 // exact session; registered with the client-cert serial + CN.
@@ -141,6 +146,10 @@ public sealed class TakTlsListenerService(
             }
 
             logger.LogInformation("TLS client disconnected {Source}", sourceId);
+            if (connectedCn is not null)
+            {
+                audit.Record(connectedCn, "eud.disconnect", remote, $"mTLS CoT :{options.Tls.Port}");
+            }
         }
     }
 

@@ -32,7 +32,7 @@ public static class OtsAuthEndpoints
 
         api.MapPost("/login", async (
             HttpContext ctx, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock,
-            CancellationToken ct) =>
+            FrostTak.Api.Events.AuditLog audit, CancellationToken ct) =>
         {
             OtsLoginFields fields;
             try
@@ -79,8 +79,11 @@ public static class OtsAuthEndpoints
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(fields.Password, user.PasswordHash))
             {
+                audit.Record(username ?? email ?? "(unknown)", "auth.login.failed", "ots login", "invalid credentials");
                 return LoginFailure(GenericAuthFailed);
             }
+
+            audit.Record(user.Username, "auth.login", "ots login", $"role {user.Role}");
 
             var now = clock.UtcNow;
             var token = new AuthToken

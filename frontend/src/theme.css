@@ -2891,6 +2891,27 @@ body {
   word-break: break-word;
 }
 
+/* Inline fly-to chip for coordinates detected in chat text. */
+.chat-msg__coord {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 1px;
+  border: 1px solid var(--border-panel);
+  border-radius: 10px;
+  background: var(--surface-hover);
+  color: var(--accent, #00928f);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chat-msg__coord:hover {
+  border-color: var(--accent, #00928f);
+  background: var(--surface-float);
+}
+
 .comms__composer {
   flex: none;
   display: flex;
