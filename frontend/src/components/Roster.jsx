@@ -364,9 +364,10 @@ function shortActor(actor) {
 /** One mission in the MISSIONS tab: header row (expand, name, counts,
  *  show/hide eye, delete). When expanded, an ATAK-style detail view — Map
  *  Items / Photos / Files category sections + a newest-first change Log. */
-function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled }) {
+function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled, renderItem }) {
   const [editing, setEditing] = useState(null); // { description, tool } | null
   const [busy, setBusy] = useState(false);
+  const [itemQuery, setItemQuery] = useState(''); // Map Items search
   // The roster's right-click menu asks us to open the inline editor (the form
   // is this component's local state, so the request arrives as a prop pulse).
   useEffect(() => {
@@ -480,42 +481,80 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
         <div className="mission__detail">
           {detail?.description && <div className="mission__desc">{detail.description}</div>}
 
-          {/* Map Items */}
+          {/* Map Items — the same full marker rows as the MARKERS tab
+              (go-to, broadcast, send, edit, delete) plus a search box and a
+              remove-from-mission action. */}
           <div className="mission__cat-head">Map Items ({nMap})</div>
           {mapItems == null ? (
             <div className="mission__none">Loading items…</div>
           ) : mapItems.length === 0 ? (
             <div className="mission__none">No map items in this mission.</div>
           ) : (
-            mapItems.map((f) => (
-              <div
-                key={f.uid}
-                className="mission__item"
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  onItemMenu?.(f, e);
-                }}
-              >
-                <span className="member__avatar obj-chip">
-                  <ObjectChip c={f} />
-                </span>
-                <div className="member__main">
-                  <div className="member__name">{f.callsign || f.uid}</div>
-                  <div className="member__meta">
-                    <span className="obj-row__type">{f.type || '—'}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="obj-btn obj-btn--danger"
-                  title="Remove from mission"
-                  aria-label={`Remove ${f.callsign || f.uid} from ${m.name}`}
-                  onClick={() => onRemoveItem(f)}
-                >
-                  ✕
-                </button>
-              </div>
-            ))
+            (() => {
+              const q = itemQuery.trim().toLowerCase();
+              const shown = q
+                ? mapItems.filter((f) =>
+                    (f.callsign || '').toLowerCase().includes(q) ||
+                    (f.uid || '').toLowerCase().includes(q) ||
+                    (f.type || '').toLowerCase().includes(q))
+                : mapItems;
+              return (
+                <>
+                  {mapItems.length > 5 && (
+                    <input
+                      className="field__input"
+                      type="search"
+                      placeholder={`Search ${m.name} items…`}
+                      value={itemQuery}
+                      onChange={(e) => setItemQuery(e.target.value)}
+                      style={{ margin: '2px 0 6px' }}
+                    />
+                  )}
+                  {q && shown.length === 0 && (
+                    <div className="mission__none">No items match “{itemQuery}”.</div>
+                  )}
+                  {shown.map((f) =>
+                    renderItem ? (
+                      renderItem(f, {
+                        onMenu: (item, e) => onItemMenu?.(f, e),
+                        extraAction: {
+                          icon: '⊖',
+                          title: `Remove from ${m.name} (stays on the board)`,
+                          onClick: () => onRemoveItem(f),
+                        },
+                      })
+                    ) : (
+                      <div
+                        key={f.uid}
+                        className="mission__item"
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          onItemMenu?.(f, e);
+                        }}
+                      >
+                        <span className="member__avatar obj-chip">
+                          <ObjectChip c={f} />
+                        </span>
+                        <div className="member__main">
+                          <div className="member__name">{f.callsign || f.uid}</div>
+                          <div className="member__meta">
+                            <span className="obj-row__type">{f.type || '—'}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="obj-btn obj-btn--danger"
+                          title="Remove from mission"
+                          aria-label={`Remove ${f.callsign || f.uid} from ${m.name}`}
+                          onClick={() => onRemoveItem(f)}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                </>
+              );
+            })()
           )}
 
           {/* Photos */}
@@ -590,6 +629,7 @@ const MarkerRow = memo(function MarkerRow({
   feedback,
   onGoTo,
   onMenu,
+  extraAction, // optional { icon, title, onClick } — e.g. remove-from-mission
 }) {
   const color = affiliationColor(c.affiliation);
   const remove = () => {
@@ -716,6 +756,17 @@ const MarkerRow = memo(function MarkerRow({
               </button>
               {editOpen && <MarkerEditPop key={c.uid} c={c} onClose={onToggleEdit} />}
             </span>
+            {extraAction && (
+              <button
+                type="button"
+                className="obj-btn"
+                title={extraAction.title}
+                aria-label={extraAction.title}
+                onClick={extraAction.onClick}
+              >
+                {extraAction.icon}
+              </button>
+            )}
             {onDelete && (
               <button
                 type="button"
@@ -1154,7 +1205,10 @@ export default function Roster({
       return next;
     });
 
-  const renderMarkerRow = (c) => (
+  // opts lets other tabs reuse the full marker row with context-specific
+  // bits: the missions tab overrides the right-click menu and appends a
+  // remove-from-mission action while keeping search/edit/send/go-to intact.
+  const renderMarkerRow = (c, opts = {}) => (
     <MarkerRow
       key={c.uid}
       c={c}
@@ -1183,7 +1237,8 @@ export default function Roster({
       onAddToMission={doAddToMission}
       feedback={feedback && feedback.uid === c.uid ? feedback : null}
       onGoTo={onGoTo}
-      onMenu={(item, e) => openCtxMenu('marker', item, e)}
+      onMenu={opts.onMenu ?? ((item, e) => openCtxMenu('marker', item, e))}
+      extraAction={opts.extraAction}
     />
   );
 
@@ -1590,6 +1645,7 @@ export default function Roster({
                   onItemMenu={(f, e) => openCtxMenu('missionItem', { f, mission: m }, e)}
                   editRequest={missionEditFor === m.name}
                   onEditHandled={() => setMissionEditFor(null)}
+                  renderItem={renderMarkerRow}
                 />
               ))
             )}
