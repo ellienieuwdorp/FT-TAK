@@ -270,6 +270,17 @@ public static class MartiEndpoints
                     statusCode: 400);
             }
 
+            // Every rejection of a device toggle is logged loudly: a silently
+            // ignored PUT leaves the device UI claiming a channel is off while
+            // the server keeps routing it — invisible without these lines.
+            IResult Reject(int code, string error, string? detail = null)
+            {
+                app.Logger.LogWarning(
+                    "Marti groups/active REJECTED ({Code} {Error}) for {User} (clientUid={ClientUid}){Detail} — the device's channel toggle was NOT applied.",
+                    code, error, username, clientUid ?? "-", detail is null ? "" : $" entry={detail}");
+                return Results.Json(new { success = false, error }, statusCode: code);
+            }
+
             System.Text.Json.JsonDocument body;
             try
             {
@@ -277,13 +288,13 @@ public static class MartiEndpoints
             }
             catch (System.Text.Json.JsonException)
             {
-                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+                return Reject(400, "Invalid JSON body");
             }
 
             using var doc = body;
             if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
             {
-                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+                return Reject(400, "Invalid JSON body", doc.RootElement.ValueKind.ToString());
             }
 
             var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
@@ -294,27 +305,29 @@ public static class MartiEndpoints
             var entries = new List<(string Name, string Direction, bool Active)>();
             foreach (var el in doc.RootElement.EnumerateArray())
             {
+                var raw = el.GetRawText();
+                var snippet = raw.Length > 200 ? raw[..200] : raw;
+
                 var direction = el.ValueKind == System.Text.Json.JsonValueKind.Object &&
                                 el.TryGetProperty("direction", out var d) &&
                                 d.ValueKind == System.Text.Json.JsonValueKind.String
                     ? d.GetString() : null;
                 if (direction is not ("IN" or "OUT"))
                 {
-                    return Results.Json(new { success = false, error = "Direction must be IN or OUT" }, statusCode: 400);
+                    return Reject(400, "Direction must be IN or OUT", snippet);
                 }
 
                 if (!el.TryGetProperty("active", out var a) ||
                     a.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
                 {
-                    return Results.Json(
-                        new { success = false, error = "The active attribute must be true or false" }, statusCode: 400);
+                    return Reject(400, "The active attribute must be true or false", snippet);
                 }
 
                 var name = el.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String
                     ? n.GetString() : null;
                 if (string.IsNullOrEmpty(name))
                 {
-                    return Results.Json(new { success = false, error = "Group name is required" }, statusCode: 400);
+                    return Reject(400, "Group name is required", snippet);
                 }
 
                 // Membership gate: a direction's side must hold the channel, or
@@ -323,8 +336,7 @@ public static class MartiEndpoints
                 var side = direction == "IN" ? publish : receive;
                 if (!side.ContainsKey(name) && !(name == AnonChannel && side.Count == 0))
                 {
-                    return Results.Json(
-                        new { success = false, error = $"{username} is not in the {name} group" }, statusCode: 403);
+                    return Reject(403, $"{username} is not in the {name} group", snippet);
                 }
 
                 entries.Add((name, direction, a.GetBoolean()));
@@ -375,6 +387,16 @@ public static class MartiEndpoints
                     statusCode: 400);
             }
 
+            // Loud rejections, same rationale as groups/active: a dropped
+            // toggle must be visible in the logs, never a silent 400.
+            IResult Reject(int code, string error, string? detail = null)
+            {
+                app.Logger.LogWarning(
+                    "Marti groups/activebits REJECTED ({Code} {Error}) for {User} (clientUid={ClientUid}){Detail} — the device's channel toggle was NOT applied.",
+                    code, error, username, clientUid ?? "-", detail is null ? "" : $" body={detail}");
+                return Results.Json(new { success = false, error }, statusCode: code);
+            }
+
             System.Text.Json.JsonDocument body;
             try
             {
@@ -382,13 +404,13 @@ public static class MartiEndpoints
             }
             catch (System.Text.Json.JsonException)
             {
-                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+                return Reject(400, "Invalid JSON body");
             }
 
             using var doc = body;
             if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
             {
-                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+                return Reject(400, "Invalid JSON body", doc.RootElement.ValueKind.ToString());
             }
 
             var bits = new HashSet<int>();
@@ -404,9 +426,9 @@ public static class MartiEndpoints
                 }
                 else
                 {
-                    return Results.Json(
-                        new { success = false, error = "activebits body must be an array of bit positions" },
-                        statusCode: 400);
+                    var raw = doc.RootElement.GetRawText();
+                    return Reject(400, "activebits body must be an array of bit positions",
+                        raw.Length > 200 ? raw[..200] : raw);
                 }
             }
 
