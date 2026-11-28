@@ -18,6 +18,9 @@ import {
   exportMapSources,
   downloadMapSourceXml,
   deleteMapSource,
+  getImageOverlays,
+  updateImageOverlay,
+  deleteImageOverlay,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -37,14 +40,44 @@ export default function MapSources() {
   const [upFeedback, setUpFeedback] = useState(null);
   const upRef = useRef(null);
 
+  // Imported image overlays (KMZ GroundOverlays) — the same server-shared
+  // records the operator map drapes; enabled/opacity edits here show up on
+  // every operator's map immediately.
+  const [overlays, setOverlays] = useState(null);
+  const ovlTimers = useRef(new Map()); // overlay id -> opacity save debounce
+
   const load = async () => {
     const s = await getMapSources();
     if (s) setSources(s);
   };
 
+  const loadOverlays = async () => {
+    const o = await getImageOverlays();
+    if (Array.isArray(o)) setOverlays(o);
+  };
+
   useEffect(() => {
     load();
+    loadOverlays();
   }, []);
+
+  const toggleOverlay = async (o) => {
+    setOverlays((prev) => prev.map((x) => (x.id === o.id ? { ...x, enabled: !o.enabled } : x)));
+    await updateImageOverlay(o.id, { enabled: !o.enabled });
+  };
+
+  const setOverlayOpacity = (o, pct) => {
+    setOverlays((prev) => prev.map((x) => (x.id === o.id ? { ...x, opacityPct: pct } : x)));
+    clearTimeout(ovlTimers.current.get(o.id));
+    ovlTimers.current.set(o.id, setTimeout(() => updateImageOverlay(o.id, { opacityPct: pct }), 300));
+  };
+
+  const removeOverlay = async (o) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`)) return;
+    await deleteImageOverlay(o.id);
+    loadOverlays();
+  };
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -188,6 +221,79 @@ export default function MapSources() {
         }
       >
         <DataTable columns={columns} rows={sources} rowKey={(s) => s.id} empty="No map sources." />
+      </Panel>
+
+      <Panel title={`Image Overlays · ${overlays?.length ?? 0}`}>
+        <p className="panel__note">
+          Georeferenced images imported from KMZ GroundOverlays (Import page → “Map overlay”).
+          Visibility and opacity are shared server-side — every operator&apos;s map reflects
+          changes immediately. Operators manage the same list from the roster&apos;s OVERLAYS tab.
+        </p>
+        <DataTable
+          columns={[
+            { key: 'name', header: 'Name', render: (o) => <span className="data-table__mono">{o.name}</span> },
+            {
+              key: 'origin',
+              header: 'From',
+              render: (o) => (o.origin ? <span className="chip chip--off">{o.origin}</span> : '—'),
+            },
+            {
+              key: 'bounds',
+              header: 'Bounds N/S/E/W',
+              render: (o) => (
+                <span className="data-table__mono">
+                  {Number(o.north).toFixed(4)} / {Number(o.south).toFixed(4)} / {Number(o.east).toFixed(4)} / {Number(o.west).toFixed(4)}
+                </span>
+              ),
+            },
+            {
+              key: 'enabled',
+              header: 'Visible',
+              render: (o) => (
+                <button
+                  type="button"
+                  className={`chip ${o.enabled ? 'chip--brand' : 'chip--off'}`}
+                  style={{ cursor: 'pointer' }}
+                  title="Toggle map visibility (all operators)"
+                  onClick={() => toggleOverlay(o)}
+                >
+                  {o.enabled ? 'visible' : 'hidden'}
+                </button>
+              ),
+            },
+            {
+              key: 'opacity',
+              header: 'Opacity',
+              render: (o) => (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={o.opacityPct ?? 70}
+                    onChange={(e) => setOverlayOpacity(o, Number(e.target.value))}
+                    aria-label={`Opacity of overlay ${o.name}`}
+                  />
+                  <span className="data-table__mono">{o.opacityPct ?? 70}%</span>
+                </span>
+              ),
+            },
+            {
+              key: 'actions',
+              header: '',
+              render: (o) => (
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => removeOverlay(o)}>
+                    Delete
+                  </button>
+                </div>
+              ),
+            },
+          ]}
+          rows={overlays}
+          rowKey={(o) => o.id}
+          empty="No image overlays imported."
+        />
       </Panel>
     </>
   );

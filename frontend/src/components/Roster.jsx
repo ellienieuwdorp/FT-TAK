@@ -28,6 +28,9 @@ import {
   deleteDataPackage,
   downloadDataPackage,
   getDataPackageMapItems,
+  getImageOverlays,
+  updateImageOverlay,
+  deleteImageOverlay,
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
@@ -370,7 +373,7 @@ function shortActor(actor) {
 /** One mission in the MISSIONS tab: header row (expand, name, counts,
  *  show/hide eye, delete). When expanded, an ATAK-style detail view — Map
  *  Items / Photos / Files category sections + a newest-first change Log. */
-function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled, renderItem }) {
+function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled, renderItem, overlays, renderOverlay }) {
   const [editing, setEditing] = useState(null); // { description, tool } | null
   const [busy, setBusy] = useState(false);
   const [itemQuery, setItemQuery] = useState(''); // Map Items search
@@ -561,6 +564,16 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
                 </>
               );
             })()
+          )}
+
+          {/* Image overlays that came with this mission's package import —
+              the same rows as the roster's OVERLAYS tab (eye / opacity /
+              go-to / delete), so the overlay is manageable where it came from. */}
+          {(overlays?.length ?? 0) > 0 && renderOverlay && (
+            <>
+              <div className="mission__cat-head">Overlays ({overlays.length})</div>
+              {overlays.map((o) => renderOverlay(o))}
+            </>
           )}
 
           {/* Photos */}
@@ -895,6 +908,72 @@ export default function Roster({
     await deleteDataPackage(p.id);
     reloadPackages();
   };
+
+  // OVERLAYS tab: imported KMZ GroundOverlay images. Enabled/opacity/name are
+  // SERVER-side (shared by every operator). Each mutation announces itself on
+  // 'fttak:overlays-changed'; the map (TakMap) repaints the raster from the
+  // same event, and hears mutations made in its own Layers panel, so the two
+  // surfaces can never drift.
+  const [imgOverlays, setImgOverlays] = useState(null);
+  const [ovlEdit, setOvlEdit] = useState(null); // { id, name } | null (inline rename)
+  const ovlSaveTimers = useRef(new Map()); // overlay id -> slider save debounce
+  useEffect(() => {
+    getImageOverlays().then((l) => Array.isArray(l) && setImgOverlays(l));
+    const onChanged = (ev) => {
+      const { id, patch, removed } = ev.detail || {};
+      if (!id) return;
+      setImgOverlays((prev) => {
+        if (!Array.isArray(prev)) return prev;
+        if (removed) return prev.filter((o) => o.id !== id);
+        if (!patch) return prev;
+        return prev.map((o) => (o.id === id
+          ? {
+              ...o,
+              ...(patch.name != null ? { name: patch.name } : {}),
+              ...(patch.enabled != null ? { enabled: patch.enabled } : {}),
+              ...(patch.opacityPct != null ? { opacityPct: patch.opacityPct } : {}),
+            }
+          : o));
+      });
+    };
+    window.addEventListener('fttak:overlays-changed', onChanged);
+    return () => window.removeEventListener('fttak:overlays-changed', onChanged);
+  }, []);
+  const ovlAnnounce = (detail) =>
+    window.dispatchEvent(new CustomEvent('fttak:overlays-changed', { detail }));
+  const toggleOvl = (o) => {
+    updateImageOverlay(o.id, { enabled: !o.enabled });
+    ovlAnnounce({ id: o.id, patch: { enabled: !o.enabled } });
+  };
+  const setOvlOpacity = (o, pct) => {
+    ovlAnnounce({ id: o.id, patch: { opacityPct: pct } }); // live repaint now…
+    const timers = ovlSaveTimers.current;
+    clearTimeout(timers.get(o.id));
+    timers.set(o.id, setTimeout(() => updateImageOverlay(o.id, { opacityPct: pct }), 300)); // …debounced save
+  };
+  const saveOvlEdit = async (e) => {
+    e.preventDefault();
+    const name = ovlEdit?.name?.trim();
+    if (!name) return;
+    const res = await updateImageOverlay(ovlEdit.id, { name });
+    if (res.ok) {
+      ovlAnnounce({ id: ovlEdit.id, patch: { name } });
+      setOvlEdit(null);
+    }
+  };
+  const removeOvl = async (o) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`)) return;
+    await deleteImageOverlay(o.id);
+    ovlAnnounce({ id: o.id, removed: true });
+  };
+  const ovlGoTo = (o) => onGoTo?.({ bounds: [[o.west, o.south], [o.east, o.north]] });
+  // Overlays whose origin matches a mission name (the importer names the
+  // mission after the package by default) — listed inside that mission's
+  // detail so the overlay shows up where it came from.
+  const normOrigin = (s) => String(s || '').toLowerCase().replace(/\.(zip|kmz|kml|dpk)$/, '').trim();
+  const ovlForMission = (m) =>
+    (imgOverlays ?? []).filter((o) => o.origin && normOrigin(o.origin) === normOrigin(m.name));
   const [openTypes, setOpenTypes] = useState(() => new Set()); // expanded type groups (collapsed by default)
   const [geofences, setGeofences] = useState([]); // FENCES tab (self-fetched)
   const [cevEditFor, setCevEditFor] = useState(null); // CASEVAC tab: uid with the edit form open
@@ -1105,11 +1184,132 @@ export default function Roster({
       )}
     </div>
   );
+  // One image-overlay row — shared by the OVERLAYS tab and the Overlays
+  // section of an expanded mission. The eye and the always-visible opacity
+  // slider write the SHARED server state (every operator sees the result);
+  // the slider repaints the raster live and debounces its save.
+  const renderOvlRow = (o) => (
+    <div key={o.id}>
+      <div
+        className="member obj-row"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openCtxMenu('overlay', o, e);
+        }}
+      >
+        <span className="member__avatar obj-chip">
+          <span className="obj-chip__swatch" style={{ background: o.enabled ? '#38bdf8' : '#64748b' }} />
+        </span>
+        <div className="member__main">
+          <div className="member__name">{o.name}</div>
+          <div className="member__meta">
+            <span className="obj-row__type">image overlay</span>
+            {o.origin && (
+              <>
+                <span className="member__sep">•</span>
+                <span>from {o.origin}</span>
+              </>
+            )}
+            {!o.enabled && (
+              <>
+                <span className="member__sep">•</span>
+                <span>HIDDEN FROM MAP</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="obj-actions">
+          <button
+            type="button"
+            className="obj-btn"
+            title="Go to on map"
+            aria-label={`Go to overlay ${o.name} on the map`}
+            onClick={() => ovlGoTo(o)}
+          >
+            ⌖
+          </button>
+          <button
+            type="button"
+            className={`obj-btn ${o.enabled ? 'obj-btn--active' : ''}`}
+            title={o.enabled ? 'Shown on map — click to hide (all operators)' : 'Hidden from map — click to show (all operators)'}
+            aria-label={`${o.enabled ? 'Hide' : 'Show'} overlay ${o.name} on the map`}
+            onClick={() => toggleOvl(o)}
+          >
+            {o.enabled ? '◉' : '◌'}
+          </button>
+          <button
+            type="button"
+            className={`obj-btn ${ovlEdit?.id === o.id ? 'obj-btn--active' : ''}`}
+            title="Rename overlay"
+            aria-label={`Rename overlay ${o.name}`}
+            onClick={() => setOvlEdit((cur) => (cur?.id === o.id ? null : { id: o.id, name: o.name || '' }))}
+          >
+            ✎
+          </button>
+          <button
+            type="button"
+            className="obj-btn obj-btn--danger"
+            title="Delete overlay (removes the image for everyone)"
+            aria-label={`Delete overlay ${o.name}`}
+            onClick={() => removeOvl(o)}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 8px 46px' }}>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={o.opacityPct ?? 70}
+          onChange={(e) => setOvlOpacity(o, Number(e.target.value))}
+          style={{ flex: 1 }}
+          aria-label={`Opacity of overlay ${o.name}`}
+        />
+        <span className="num" style={{ width: 36, textAlign: 'right', fontSize: 11, opacity: 0.8 }}>
+          {o.opacityPct ?? 70}%
+        </span>
+      </div>
+      {ovlEdit?.id === o.id && (
+        <form onSubmit={saveOvlEdit} style={{ display: 'flex', gap: 6, padding: '0 10px 10px' }}>
+          <input
+            className="field__input"
+            value={ovlEdit.name}
+            onChange={(e) => setOvlEdit({ ...ovlEdit, name: e.target.value })}
+            maxLength={64}
+            style={{ flex: 1 }}
+            aria-label="New overlay name"
+          />
+          <button type="submit" className="btn btn--sm" disabled={!ovlEdit.name.trim()}>Save</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setOvlEdit(null)}>Cancel</button>
+        </form>
+      )}
+    </div>
+  );
+
   const missionList = missions ?? [];
   const missionNames = missionList.map((m) => m.name);
   const memberList = members ?? [];
   const markerList = markers ?? [];
   const channelList = channels ?? [];
+  // Feed-style channels (_AIS_, _<import batch>_…) seen on live frames but not
+  // in the server channel list — appended to the filter so a plugin feed or an
+  // imported batch (e.g. a data package's grid shapes) can be hidden from the
+  // map as one unit.
+  const feedChannels = useMemo(() => {
+    const known = new Set(channelList.map((c) => c.name));
+    const out = new Set();
+    for (const f of markerList) {
+      for (const n of f.channels || []) {
+        if (n && n !== '__ANON__' && n.length > 2 && n.startsWith('_') && n.endsWith('_') && !known.has(n)) {
+          out.add(n);
+        }
+      }
+    }
+    return [...out].sort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markers, channels]);
   // Live (≤5 min) vs standby (5min-24h, ATAK backgrounded) — counts show
   // online only; standby rows render greyed in their own section. Both are
   // team-sorted; the online list also gets per-team section headers.
@@ -1148,6 +1348,7 @@ export default function Roster({
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
     { id: 'geofences', label: 'Fences', count: geofences.length },
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
+    { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
     ...(activeAlerts.length > 0
@@ -1593,10 +1794,24 @@ export default function Roster({
               )))
             )}
           </>
+        ) : tab === 'overlays' ? (
+          <>
+            <div className="roster__section-head">Imported Overlays · Shared</div>
+            {imgOverlays == null ? (
+              <div className="roster__empty">Loading overlays…</div>
+            ) : imgOverlays.length === 0 ? (
+              <div className="roster__empty">
+                No image overlays. Import a KMZ (or a data package containing
+                one) with georeferenced imagery via Admin → Import.
+              </div>
+            ) : (
+              imgOverlays.map((o) => renderOvlRow(o))
+            )}
+          </>
         ) : tab === 'channels' ? (
           <>
             <div className="roster__section-head">Channels · Map Visibility</div>
-            <ChannelFilter channels={channelList} />
+            <ChannelFilter channels={channelList} extra={feedChannels} />
           </>
         ) : tab === 'tools' ? (
           <RosterTools onShowPackages={() => setTab('packages')} />
@@ -1763,6 +1978,8 @@ export default function Roster({
                   editRequest={missionEditFor === m.name}
                   onEditHandled={() => setMissionEditFor(null)}
                   renderItem={renderMarkerRow}
+                  overlays={ovlForMission(m)}
+                  renderOverlay={renderOvlRow}
                 />
               ))
             )}
@@ -1782,6 +1999,7 @@ export default function Roster({
             : kind === 'casevac' ? `MEDEVAC · ${item.title || item.callsign || item.uid}`
             : kind === 'mission' ? `MISSION · ${item.name}`
             : kind === 'missionItem' ? (item.f.callsign || item.f.uid)
+            : kind === 'overlay' ? `OVERLAY · ${item.name}`
             : item.callsign || item.uid;
           return (
             <div
@@ -1869,6 +2087,30 @@ export default function Roster({
                     type="button"
                     className="member-menu__item member-menu__item--danger"
                     onClick={act(() => removeGeofence(item))}
+                  >
+                    ✕ Delete
+                  </button>
+                </>
+              )}
+              {kind === 'overlay' && (
+                <>
+                  <button type="button" className="member-menu__item" onClick={act(() => ovlGoTo(item))}>
+                    ◎ Go to on map
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => toggleOvl(item))}>
+                    {item.enabled ? '◌ Hide on map' : '◉ Show on map'}
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item"
+                    onClick={act(() => setOvlEdit({ id: item.id, name: item.name || '' }))}
+                  >
+                    ✎ Rename
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item member-menu__item--danger"
+                    onClick={act(() => removeOvl(item))}
                   >
                     ✕ Delete
                   </button>

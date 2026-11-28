@@ -591,8 +591,13 @@ export default function App() {
       for (const f of markers) {
         if (!f?.uid || hidden.has(f.uid)) continue;
         const learned = uidChannels.get(f.uid);
-        if (learned && learned.length > 0) {
-          if (learned.every((c) => hiddenSet.has(c))) hidden.add(f.uid);
+        // __ANON__ is the default broadcast lane, not an assignment — a frame
+        // tagged __ANON__ + a feed/import channel (e.g. _DE26_) hides when that
+        // named channel is hidden. Pure-__ANON__ frames keep the old rule.
+        const named = learned?.filter((c) => c !== '__ANON__');
+        const eff = named?.length > 0 ? named : learned;
+        if (eff && eff.length > 0) {
+          if (eff.every((c) => hiddenSet.has(c))) hidden.add(f.uid);
         } else if (unassignedHidden) {
           hidden.add(f.uid);
         }

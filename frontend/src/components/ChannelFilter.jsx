@@ -16,10 +16,14 @@ import {
   setHiddenChannels,
 } from '../channelfilter.js';
 
-export default function ChannelFilter({ channels }) {
+export default function ChannelFilter({ channels, extra }) {
   const hidden = useHiddenChannels();
   const names = (channels ?? []).map((c) => c.name);
-  const entries = [...names, UNASSIGNED];
+  // `extra` = feed-style channels (_AIS_, import batches…) learned from live
+  // frames rather than the server list — same rows, underscores stripped for
+  // display (the raw name is what the hide set and uid→channels map carry).
+  const extras = (extra ?? []).filter((n) => !names.includes(n));
+  const entries = [...names, ...extras, UNASSIGNED];
   const [menu, setMenu] = useState(null); // { value, label, x, y } | null
 
   useEffect(() => {
@@ -90,6 +94,9 @@ export default function ChannelFilter({ channels }) {
     <>
       {names.map((n) => (
         <Row key={n} value={n} label={n} />
+      ))}
+      {extras.map((n) => (
+        <Row key={n} value={n} label={n.replace(/_/g, '') || n} />
       ))}
       <Row value={UNASSIGNED} label="Unassigned / Default" />
       {menu && createPortal(

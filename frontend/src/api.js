@@ -201,7 +201,8 @@ export function setZoneNotify(id, on) {
 
 // ---- image overlays (imported KMZ GroundOverlays) --------------------------
 
-/** Imported image overlays: [{ id, name, north, south, east, west, rotationDeg, opacityPct, enabled }]. */
+/** Imported image overlays: [{ id, name, north, south, east, west, rotationDeg, opacityPct, enabled, origin }].
+ *  origin = the package/KMZ the overlay was imported out of (null when unknown). */
 export function getImageOverlays() {
   return getJson('/overlays');
 }

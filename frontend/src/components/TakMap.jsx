@@ -1217,6 +1217,57 @@ export default function TakMap({
     window.addEventListener('fttak:package-overlay', onPkg);
     return () => window.removeEventListener('fttak:package-overlay', onPkg);
   }, []);
+
+  // Imported image overlays are managed from several surfaces (the roster's
+  // OVERLAYS tab, mission rows, the Layers panel here) — every mutation
+  // announces itself on window so the raster repaints immediately no matter
+  // where the change was made. detail: { id, patch:{enabled?,opacityPct?,name?} }
+  // or { id, removed:true }. Handlers are idempotent, so a surface hearing its
+  // own announcement back is harmless.
+  useEffect(() => {
+    const onOvl = (ev) => {
+      const { id, patch, removed } = ev.detail || {};
+      if (!id) return;
+      const m = mapRef.current;
+      if (removed) {
+        try {
+          if (m?.getLayer(`ovl-img-${id}`)) m.removeLayer(`ovl-img-${id}`);
+          if (m?.getSource(`src-img-${id}`)) m.removeSource(`src-img-${id}`);
+        } catch { /* already gone */ }
+        setImageOverlays((prev) => prev.filter((x) => x.id !== id));
+        setOverlays((prev) => {
+          if (!(`img-${id}` in prev)) return prev;
+          const next = { ...prev };
+          delete next[`img-${id}`];
+          return next;
+        });
+        return;
+      }
+      if (!patch) return;
+      setImageOverlays((prev) => prev.map((x) => (x.id === id
+        ? {
+            ...x,
+            ...(patch.name != null ? { name: patch.name } : {}),
+            ...(patch.enabled != null ? { enabled: patch.enabled } : {}),
+            ...(patch.opacityPct != null ? { opacityPct: patch.opacityPct } : {}),
+          }
+        : x)));
+      setOverlays((prev) => {
+        const cur = prev[`img-${id}`];
+        if (!cur) return prev;
+        const next = { ...cur };
+        if (patch.enabled != null) next.on = !!patch.enabled;
+        if (patch.opacityPct != null) next.opacity = patch.opacityPct;
+        try {
+          m?.setLayoutProperty(`ovl-img-${id}`, 'visibility', next.on ? 'visible' : 'none');
+          m?.setPaintProperty(`ovl-img-${id}`, 'raster-opacity', next.opacity / 100);
+        } catch { /* layer missing — state still tracks intent */ }
+        return { ...prev, [`img-${id}`]: next };
+      });
+    };
+    window.addEventListener('fttak:overlays-changed', onOvl);
+    return () => window.removeEventListener('fttak:overlays-changed', onOvl);
+  }, []);
   const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
@@ -2518,9 +2569,13 @@ export default function TakMap({
         /* storage disabled */
       }
       // Imported image overlays share state server-side (every operator sees
-      // the same enabled/opacity), so mirror the patch to the API.
+      // the same enabled/opacity), so mirror the patch to the API and tell the
+      // other surfaces (roster OVERLAYS tab) about it.
       if (id.startsWith('img-')) {
         updateImageOverlay(id.slice(4), { enabled: next[id].on, opacityPct: next[id].opacity });
+        window.dispatchEvent(new CustomEvent('fttak:overlays-changed', {
+          detail: { id: id.slice(4), patch: { enabled: next[id].on, opacityPct: next[id].opacity } },
+        }));
       }
       return next;
     });
@@ -2536,6 +2591,7 @@ export default function TakMap({
       if (m?.getSource(`src-img-${o.id}`)) m.removeSource(`src-img-${o.id}`);
     } catch { /* already gone */ }
     setImageOverlays((prev) => prev.filter((x) => x.id !== o.id));
+    window.dispatchEvent(new CustomEvent('fttak:overlays-changed', { detail: { id: o.id, removed: true } }));
   };
 
   // Live EUD positions are never bulk-deletable (same rule as the pin menu).
