@@ -2808,6 +2808,32 @@ export default function TakMap({
           <button type="button" className="map-menu__item" onClick={menuAddHere}>
             Add marker here
           </button>
+          {/* Create-at-location: handled by MapDrawTools via a window event so
+              the menu needs no coupling to its form state. */}
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('fttak:create-at', {
+                detail: { kind: 'casevac', lat: menu.lat, lon: menu.lon },
+              }));
+              setMenu(null);
+            }}
+          >
+            Place CasEvac here
+          </button>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('fttak:create-at', {
+                detail: { kind: 'geofence', lat: menu.lat, lon: menu.lon },
+              }));
+              setMenu(null);
+            }}
+          >
+            Draw geofence here
+          </button>
           <button type="button" className="map-menu__item" onClick={menuCopyCoords}>
             Copy coordinates
           </button>
