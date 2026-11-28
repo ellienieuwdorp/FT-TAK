@@ -151,44 +151,255 @@ public static class MartiEndpoints
             Results.File(ca.TruststorePfx(), "application/x-pkcs12", "truststore-root.p12"));
 
         // Probed by ATAK before group/package operations; a 404 aborts the whole
-        // API session on the client ("socket is closed"). false = channels off.
+        // API session on the client ("socket is closed"). true = the server
+        // hosts channels: ATAK shows the channel list and PUTs selections back.
         app.MapGet("/Marti/api/groups/groupCacheEnabled", () =>
-            Results.Json(new { version = "3", type = "java.lang.Boolean", nodeId = NodeId, data = false }));
+            Results.Json(new { version = "3", type = "java.lang.Boolean", nodeId = NodeId, data = true }));
 
-        // Channels the client can subscribe to (each group appears IN + OUT).
+        // The caller's channels — RBAC-scoped like OTS's group_marti_api: one
+        // row per direction the caller actually holds ("IN" = publish, "OUT" =
+        // receive), active reflecting the device's own mute toggles. Channels
+        // the caller is not a member of are absent entirely — admins included;
+        // an admin DEVICE only sees the channels its user is subscribed to.
+        // A direction with no assigned channels falls back to __ANON__, exactly
+        // mirroring what ChannelRoutingService routes for this identity.
         app.MapGet("/Marti/api/groups/all", async (
-            IAdminStore<Domain.Access.Group> groups, ISystemClock clock, CancellationToken ct) =>
+            HttpContext ctx, string? clientUid,
+            IAdminStore<Domain.Access.Group> groups,
+            IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            IDbContextFactory<TakDbContext> factory,
+            ISystemClock clock, CancellationToken ct) =>
         {
-            var all = (await groups.ListAsync(ct)).ToList();
-            if (all.Count == 0)
+            var username = await Security.CallerGroups.ResolveUsernameAsync(ctx, factory, clientUid, ct);
+            var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
+
+            // Per-direction __ANON__ fallback (same rule as the routing table:
+            // no ASSIGNED channels for a direction → that direction broadcasts).
+            if (publish.Count == 0)
             {
-                all.Add(new Domain.Access.Group { Name = "__ANON__", Description = "" });
+                publish[AnonChannel] = new ChannelGrant(true, null);
             }
 
-            var created = clock.UtcNow.ToString("yyyy-MM-dd");
-            var data = new List<object>();
-            var bitpos = 2;
-            foreach (var g in all)
+            if (receive.Count == 0)
             {
-                foreach (var direction in new[] { "IN", "OUT" })
+                receive[AnonChannel] = new ChannelGrant(true, null);
+            }
+
+            var byName = new Dictionary<string, Domain.Access.Group>(StringComparer.OrdinalIgnoreCase);
+            foreach (var g in await groups.ListAsync(ct))
+            {
+                byName.TryAdd(g.Name, g);
+            }
+
+            // One stable bitpos per channel (shared by its IN and OUT rows):
+            // the stored OTS bitpos when present, else __ANON__'s fixed 2, else
+            // fabricated from 3 up.
+            var names = publish.Keys.Union(receive.Keys, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+            var bits = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var nextBit = 3;
+            foreach (var n in names)
+            {
+                bits[n] = byName.TryGetValue(n, out var g) && g.Bitpos > 0
+                    ? g.Bitpos
+                    : n == AnonChannel ? 2 : nextBit++;
+            }
+
+            var data = new List<object>();
+            foreach (var n in names)
+            {
+                byName.TryGetValue(n, out var g);
+                var created = (g?.CreatedAt ?? clock.UtcNow).ToString("yyyy-MM-dd");
+                if (publish.TryGetValue(n, out var p))
                 {
                     data.Add(new
                     {
-                        name = g.Name,
-                        direction,
-                        created,
-                        type = "SYSTEM",
-                        bitpos,
-                        active = true,
-                        description = g.Description ?? "",
+                        name = n, direction = "IN", created, type = "SYSTEM",
+                        bitpos = bits[n], active = p.Active, description = g?.Description ?? "",
                     });
                 }
 
-                bitpos++;
+                if (receive.TryGetValue(n, out var r))
+                {
+                    data.Add(new
+                    {
+                        name = n, direction = "OUT", created, type = "SYSTEM",
+                        bitpos = bits[n], active = r.Active, description = g?.Description ?? "",
+                    });
+                }
             }
 
             return Results.Json(new { version = "3", type = "com.bbn.marti.remote.groups.Group", nodeId = NodeId, data });
         });
+
+        // ATAK's channel selection: the device PUTs the group rows with their
+        // active flags after the user toggles channels. Persisted as per-user
+        // mute flags on the UserChannel subscription (OTS stores GroupUser
+        // .enabled the same way) and pushed into live routing, so deselecting
+        // a channel stops its traffic immediately. Identity for this MUTATION
+        // is the mTLS cert CN or VERIFIED Basic credentials only — the
+        // spoofable clientUid→owner binding is good enough for read scoping
+        // but must not let one device mute another user's channels.
+        app.MapPut("/Marti/api/groups/active", async (
+            HttpContext ctx, string? clientUid,
+            IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            FrostTak.Application.Ports.IAuthVerifier authVerifier,
+            Security.IChannelRouting routing, CancellationToken ct) =>
+        {
+            var username = ctx.Connection.ClientCertificate?
+                .GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false);
+            if (string.IsNullOrEmpty(username))
+            {
+                if (Security.CallerGroups.BasicCredentials(ctx) is { } creds &&
+                    await authVerifier.VerifyAsync(creds.Username, creds.Password, ct))
+                {
+                    username = creds.Username;
+                }
+            }
+
+            if (string.IsNullOrEmpty(username))
+            {
+                return Results.Json(
+                    new { success = false, error = "Groups are only supported on SSL connections" },
+                    statusCode: 400);
+            }
+
+            System.Text.Json.JsonDocument body;
+            try
+            {
+                body = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+            }
+
+            using var doc = body;
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return Results.Json(new { success = false, error = "Invalid JSON body" }, statusCode: 400);
+            }
+
+            var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
+
+            // Validate every entry BEFORE applying any (OTS rolls the whole
+            // request back on a bad entry; our stores commit row-by-row, so
+            // up-front validation is what keeps the all-or-nothing contract).
+            var entries = new List<(string Name, string Direction, bool Active)>();
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                var direction = el.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                                el.TryGetProperty("direction", out var d) &&
+                                d.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? d.GetString() : null;
+                if (direction is not ("IN" or "OUT"))
+                {
+                    return Results.Json(new { success = false, error = "Direction must be IN or OUT" }, statusCode: 400);
+                }
+
+                if (!el.TryGetProperty("active", out var a) ||
+                    a.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+                {
+                    return Results.Json(
+                        new { success = false, error = "The active attribute must be true or false" }, statusCode: 400);
+                }
+
+                var name = el.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? n.GetString() : null;
+                if (string.IsNullOrEmpty(name))
+                {
+                    return Results.Json(new { success = false, error = "Group name is required" }, statusCode: 400);
+                }
+
+                // Membership gate: a direction's side must hold the channel, or
+                // be the __ANON__ fallback of an empty side (that row was listed
+                // by groups/all, so the device may toggle it).
+                var side = direction == "IN" ? publish : receive;
+                if (!side.ContainsKey(name) && !(name == AnonChannel && side.Count == 0))
+                {
+                    return Results.Json(
+                        new { success = false, error = $"{username} is not in the {name} group" }, statusCode: 403);
+                }
+
+                entries.Add((name, direction, a.GetBoolean()));
+            }
+
+            var changed = false;
+            foreach (var (name, direction, active) in entries)
+            {
+                var side = direction == "IN" ? publish : receive;
+                var row = side.TryGetValue(name, out var grant) ? grant.Row : null;
+
+                if (row is null && name == AnonChannel)
+                {
+                    // Muting the __ANON__ fallback needs a row to carry the
+                    // flag. Granting the direction explicitly is routing-
+                    // equivalent to the fallback it replaces.
+                    row = (await subs.ListAsync(ct)).FirstOrDefault(s =>
+                        string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                        s.Channel == AnonChannel);
+                    if (row is null)
+                    {
+                        row = new Domain.Access.UserChannel
+                        {
+                            Id = Guid.NewGuid().ToString("N"),
+                            Username = username,
+                            Channel = AnonChannel,
+                            CanIn = direction == "OUT",
+                            CanOut = direction == "IN",
+                            MutedIn = direction == "OUT" && !active,
+                            MutedOut = direction == "IN" && !active,
+                        };
+                        await subs.AddAsync(row, ct);
+                        changed = true;
+                        continue;
+                    }
+                }
+
+                if (row is null)
+                {
+                    // Group-inherited membership only — there is no per-user row
+                    // to carry a mute, and muting the shared GroupChannel would
+                    // silence every member. Acknowledged but not persisted.
+                    continue;
+                }
+
+                if (direction == "IN")
+                {
+                    changed |= row.CanOut != true || row.MutedOut != !active;
+                    row.CanOut = true;
+                    row.MutedOut = !active;
+                }
+                else
+                {
+                    changed |= row.CanIn != true || row.MutedIn != !active;
+                    row.CanIn = true;
+                    row.MutedIn = !active;
+                }
+
+                await subs.UpdateAsync(row, ct);
+            }
+
+            if (changed)
+            {
+                await routing.RefreshAsync(ct);
+            }
+
+            return Results.Content("");
+        });
+
+        // Bit-vector variant of the selection PUT — acknowledged but unused
+        // (ATAK follows up with /groups/active carrying the full rows; OTS
+        // stubs this the same way).
+        app.MapPut("/Marti/api/groups/activebits", (string? clientUid) => Results.Content(""));
+
+        // Post-selection probe some clients make; OTS-parity static shape.
+        app.MapGet("/Marti/api/groups/update/{username}", (string username) =>
+            Results.Json(new { version = "", type = "", data = true, messages = new[] { "" }, nodeId = NodeId }));
 
         // Data Sync missions for the given tool (default "public").
         app.MapGet("/Marti/api/missions", async (
@@ -801,6 +1012,82 @@ public static class MartiEndpoints
     }
 
     private const string NodeId = "FrostTak-01";
+
+    private const string AnonChannel = Security.ChannelRoutingService.Anon;
+
+    /// <summary>
+    /// One direction of a caller's channel membership: whether it is currently
+    /// active (not muted by the device) and the per-user subscription row that
+    /// carries the mute flag — null when the grant is inherited from a group
+    /// (Access Control GroupChannel), which has no per-user row.
+    /// </summary>
+    private sealed record ChannelGrant(bool Active, Domain.Access.UserChannel? Row);
+
+    /// <summary>
+    /// The channels <paramref name="username"/> may publish into / receive from,
+    /// ASSIGNED memberships including muted ones (routing's effective sets come
+    /// from ChannelRoutingService; this is the device-facing list where a muted
+    /// channel still appears, just inactive). Direct UserChannel subscriptions
+    /// first, then group-inherited grants — a group grant re-activates a channel
+    /// the user muted directly, matching how RefreshAsync routes it.
+    /// </summary>
+    private static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive)>
+        LoadChannelGrantsAsync(
+            string? username,
+            IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            CancellationToken ct)
+    {
+        var publish = new Dictionary<string, ChannelGrant>(StringComparer.OrdinalIgnoreCase);
+        var receive = new Dictionary<string, ChannelGrant>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(username))
+        {
+            return (publish, receive);
+        }
+
+        foreach (var sub in (await subs.ListAsync(ct))
+                     .Where(s => string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase)
+                                 && !string.IsNullOrWhiteSpace(s.Channel)))
+        {
+            if (sub.CanOut)
+            {
+                publish[sub.Channel] = new ChannelGrant(!sub.MutedOut, sub);
+            }
+
+            if (sub.CanIn)
+            {
+                receive[sub.Channel] = new ChannelGrant(!sub.MutedIn, sub);
+            }
+        }
+
+        var myGroups = (await groupMembers.ListAsync(ct))
+            .Where(m => string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.GroupName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (myGroups.Count > 0)
+        {
+            foreach (var gc in (await groupChannels.ListAsync(ct))
+                         .Where(gc => !string.IsNullOrWhiteSpace(gc.Channel) && myGroups.Contains(gc.GroupName)))
+            {
+                if (gc.CanOut)
+                {
+                    publish[gc.Channel] = publish.TryGetValue(gc.Channel, out var p)
+                        ? p with { Active = true }
+                        : new ChannelGrant(true, null);
+                }
+
+                if (gc.CanIn)
+                {
+                    receive[gc.Channel] = receive.TryGetValue(gc.Channel, out var r)
+                        ? r with { Active = true }
+                        : new ChannelGrant(true, null);
+                }
+            }
+        }
+
+        return (publish, receive);
+    }
 
     // The three Marti mission role constants (type + permission set).
     private static readonly object SubscriberRole =
