@@ -31,6 +31,7 @@ import {
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
+import RosterTools from './RosterTools.jsx';
 import { casevacUrgency } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { feedGlyph } from '../feedIcons.js';
@@ -1148,6 +1149,7 @@ export default function Roster({
     { id: 'geofences', label: 'Fences', count: geofences.length },
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
+    { id: 'tools', label: 'Tools' },
     ...(activeAlerts.length > 0
       ? [{ id: 'alerts', label: 'Alerts', count: activeAlerts.length, alert: true }]
       : []),
@@ -1367,9 +1369,11 @@ export default function Roster({
             onClick={() => setTab(t.id)}
           >
             {t.label}
-            <span className={`count ${t.alert ? 'count--alert' : ''}`}>
-              {t.count > 9999 ? `${Math.round(t.count / 1000)}k` : t.count > 999 ? `${(t.count / 1000).toFixed(1)}k` : t.count}
-            </span>
+            {t.count != null && (
+              <span className={`count ${t.alert ? 'count--alert' : ''}`}>
+                {t.count > 9999 ? `${Math.round(t.count / 1000)}k` : t.count > 999 ? `${(t.count / 1000).toFixed(1)}k` : t.count}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -1594,6 +1598,8 @@ export default function Roster({
             <div className="roster__section-head">Channels · Map Visibility</div>
             <ChannelFilter channels={channelList} />
           </>
+        ) : tab === 'tools' ? (
+          <RosterTools onShowPackages={() => setTab('packages')} />
         ) : tab === 'casevac' ? (
           <>
             <div className="roster__section-head roster__section-head--alert">

@@ -46,7 +46,8 @@ function haversineM(aLat, aLon, bLat, bLon) {
 // Parse the plugin's `areas` textarea the way FocusAreaPlugin does:
 //   circle: lat, lon, radiusKm   ·   bbox: south, west, north, east
 // (bare 4-number lines count as bbox; '#' lines and blanks are skipped).
-function parseAreas(text) {
+// Exported for the roster's Tools tab, which shows the same status.
+export function parseAreas(text) {
   const areas = [];
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim();
@@ -231,6 +232,21 @@ export default function FocusAreaTool({ map }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // The roster's Tools tab arms the draw remotely (same window-event pattern
+  // as 'fttak:create-at' in MapDrawTools).
+  useEffect(() => {
+    const arm = () => {
+      setPanelOpen(false);
+      setFeedback(null);
+      setCenter(null);
+      setRadius(0);
+      setForm(null);
+      setDrawing(true);
+    };
+    window.addEventListener('fttak:focus-draw', arm);
+    return () => window.removeEventListener('fttak:focus-draw', arm);
   }, []);
 
   // Crosshair cursor while armed.

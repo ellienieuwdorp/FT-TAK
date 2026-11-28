@@ -158,6 +158,26 @@ export default function ElevationTool({ map }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // The roster's Tools tab arms the draw remotely (same window-event pattern
+  // as 'fttak:create-at' in MapDrawTools). Admin-gated like the rail button —
+  // the endpoint rejects non-admins anyway.
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    const arm = () => {
+      setPanelOpen(false);
+      setFeedback(null);
+      setBox(null);
+      setCorner(null);
+      setCursor(null);
+      setDrawing(true);
+      getTeams().then((t) => {
+        if (Array.isArray(t)) setTeams(t);
+      });
+    };
+    window.addEventListener('fttak:elevation-draw', arm);
+    return () => window.removeEventListener('fttak:elevation-draw', arm);
+  }, [isAdmin]);
+
   // Crosshair cursor while armed.
   useEffect(() => {
     if (!map || !drawing) return undefined;
