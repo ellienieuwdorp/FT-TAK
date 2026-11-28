@@ -106,14 +106,33 @@ if (options.Enrollment.Enabled || webHttps)
     builder.WebHost.ConfigureKestrel(kestrel =>
     {
         kestrel.ListenAnyIP(options.HttpPort);
+
+        // Advertise the FT-TAK CA as an acceptable client-cert issuer in the
+        // TLS CertificateRequest. Android only offers a client certificate
+        // whose issuer matches the server's advertised CA list — with the
+        // default EMPTY list, ATAK's HTTP client aborted the :8443 handshake
+        // without ever sending a request (channel-selector toggles silently
+        // vanished), while the raw CoT socket (ATAK's own key manager, always
+        // offers the cert) kept working. sendTrustInHandshake is unsupported
+        // on macOS; dev runs there keep the empty list (prod container=Linux).
+        System.Net.Security.SslCertificateTrust? clientCaTrust = null;
+        if (!OperatingSystem.IsMacOS())
+        {
+            clientCaTrust = System.Net.Security.SslCertificateTrust.CreateForX509Collection(
+                new System.Security.Cryptography.X509Certificates.X509Certificate2Collection(certAuthority.CaCertificate),
+                sendTrustInHandshake: true);
+        }
+
         // Serve the full chain (leaf + CA): strict TAK clients report a bare
         // leaf as a trust-store validation failure. Each HTTPS listener picks
         // its own cert source: "public" (the LE/uploaded cert when loaded,
         // falling back to the CA) or "selfsigned" (always the FT-TAK CA).
         void Https(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions lo, bool usePublic, bool allowClientCert = false) => lo.UseHttps(h =>
         {
-            h.ServerCertificate = (usePublic ? publicCert.Certificate : null) ?? certAuthority.ServerCertificate;
-            h.ServerCertificateChain = (usePublic ? publicCert.Chain : null) ?? certAuthority.ServerChain;
+            var leaf = (usePublic ? publicCert.Certificate : null) ?? certAuthority.ServerCertificate;
+            var chain = (usePublic ? publicCert.Chain : null) ?? certAuthority.ServerChain;
+            h.ServerCertificate = leaf;
+            h.ServerCertificateChain = chain;
             if (allowClientCert)
             {
                 // REQUEST (never require) a client certificate: enrolling
@@ -123,6 +142,11 @@ if (options.Enrollment.Enabled || webHttps)
                 // endpoints can resolve the caller instead of no-op'ing.
                 h.ClientCertificateMode = Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.AllowCertificate;
                 h.ClientCertificateValidation = (_, _, _) => true; // our CA's certs; revocation enforced in middleware
+                if (clientCaTrust is not null)
+                {
+                    h.OnAuthenticate = (_, ssl) => ssl.ServerCertificateContext =
+                        System.Net.Security.SslStreamCertificateContext.Create(leaf, chain, offline: true, trust: clientCaTrust);
+                }
             }
         });
 
@@ -141,6 +165,12 @@ if (options.Enrollment.Enabled || webHttps)
             h.ServerCertificateChain = certAuthority.ServerChain;
             h.ClientCertificateMode = Microsoft.AspNetCore.Server.Kestrel.Https.ClientCertificateMode.AllowCertificate;
             h.ClientCertificateValidation = (_, _, _) => true; // accept our CA's certs; revocation enforced in middleware
+            if (clientCaTrust is not null)
+            {
+                h.OnAuthenticate = (_, ssl) => ssl.ServerCertificateContext =
+                    System.Net.Security.SslStreamCertificateContext.Create(
+                        certAuthority.ServerCertificate, certAuthority.ServerChain, offline: true, trust: clientCaTrust);
+            }
         });
 
         if (options.Enrollment.Enabled)
