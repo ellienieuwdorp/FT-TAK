@@ -481,6 +481,26 @@ const TRACK_SOURCE = 'tak-tracks';
 // because the GL layer filter below bakes the value in at layer creation.
 const LOD_ZOOM = 8;
 
+// Global DOM-marker budget. The zoom LOD and the km viewport cull bound
+// nothing at mid zoom: 4k+ AIS vessels above LOD_ZOOM are each a glyph DOM
+// marker repositioned every frame and the main thread crawls. Past this cap
+// the reconcile enters "overflow mode": every feed track drops to the GPU dot
+// layer regardless of zoom, and if plain DOM pins still exceed the budget only
+// critical ones (CasEvac/alert) plus those nearest the viewport centre render.
+// Hardcoded rather than a Map-Settings slider: the value is a renderer-cost
+// ceiling, not an operator preference — a slider would just be a footgun.
+const MAX_DOM_PINS = 400;
+
+// The dot layer's static filter: below LOD_ZOOM everything is a dot; above it
+// only icon==='dot' frames render (glyph frames are DOM pins). Kept as a const
+// because overflow mode clears the filter (setFilter null) to push glyph
+// tracks onto the GPU at any zoom, then restores this exact expression.
+const DOT_LAYER_FILTER = [
+  'any',
+  ['<', ['zoom'], LOD_ZOOM],
+  ['==', ['coalesce', ['get', 'icon'], 'dot'], 'dot'],
+];
+
 /** True for air/sea atoms — the feed-driven, high-cardinality CoT. */
 function isTrackFrame(f) {
   return /^a-.-[AS]/.test(String(f?.type ?? ''));
@@ -527,7 +547,7 @@ function ensureTrackLayers(map) {
     // Below LOD_ZOOM everything renders as a dot — glyph tracks are routed into
     // this source at low zoom (see the reconcile's lowLod split) because DOM
     // glyphs at that scale are unreadable and expensive.
-    filter: ['any', ['<', ['zoom'], LOD_ZOOM], ['==', ['coalesce', ['get', 'icon'], 'dot'], 'dot']],
+    filter: DOT_LAYER_FILTER,
     paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 2.5, 10, 5, 14, 7],
       'circle-color': ['get', 'color'],
@@ -1024,6 +1044,13 @@ export default function TakMap({
   // DOM pins suppressed by the low-zoom LOD budget — drives the "Zoom in to
   // load N more markers" chip. 0 whenever zoom >= LOD_ZOOM or under budget.
   const [lodSuppressed, setLodSuppressed] = useState(0);
+  // Overflow mode (global DOM budget hit AND pins dropped) — drives the
+  // "Showing nearest {kept} of {total} markers" chip. Null when under budget
+  // or when demoting feed tracks to the GPU freed enough room (nothing hidden).
+  const [overflowInfo, setOverflowInfo] = useState(null); // { kept, total } | null
+  // Whether the dot layer's filter is currently cleared for overflow mode —
+  // avoids a redundant setFilter per reconcile tick.
+  const dotFilterClearedRef = useRef(false);
   const [draft, setDraft] = useState(null); // { id, lat, lon, x, y }
   const addModeRef = useRef(false);
   addModeRef.current = addMode;
@@ -1697,7 +1724,10 @@ export default function TakMap({
     // layer; the rest stay DOM point pins (EUDs, operator markers — few and
     // interactive). Routing the high-cardinality feeds off the DOM is what lets
     // the map stay smooth under a thousand-track load.
-    const shapeFrames = frames.filter(isShapeFrame);
+    // Server-published geofence CoT shapes (uid "geofence-*", broadcast so ATAK
+    // draws the rings) are skipped here — MapDrawTools already renders fences
+    // from /api/geofences, and drawing both would double-render every fence.
+    const shapeFrames = frames.filter((f) => isShapeFrame(f) && !String(f.uid || '').startsWith('geofence-'));
     // Sea tracks ride the GPU track layer (AIS is high-cardinality). AIR tracks,
     // and any track the feed tagged with a glyph icon (vessel/aircraft), stay
     // DOM pins so they can carry the altitude stem / glyph — the default 'dot'
@@ -1713,7 +1743,7 @@ export default function TakMap({
     try { zoom = map.getZoom(); } catch { /* map torn down mid-style-swap */ }
     const lowLod = Number.isFinite(zoom) && zoom < LOD_ZOOM;
     const domTrack = (f) => !lowLod && (isAirType(f.type) || glyphIcon(f));
-    const trackFrames = frames.filter((f) => !isShapeFrame(f) && isTrackFrame(f) && !domTrack(f));
+    let trackFrames = frames.filter((f) => !isShapeFrame(f) && isTrackFrame(f) && !domTrack(f));
     let pointFrames = frames.filter((f) => !isShapeFrame(f) && (!isTrackFrame(f) || domTrack(f)));
     // Render-distance cull: DOM pins outside the current view plus the
     // operator's Render distance margin (km beyond each edge, default 20) are
@@ -1748,6 +1778,51 @@ export default function TakMap({
       pointFrames = critical;
     }
     setLodSuppressed(suppressed);
+    // GLOBAL DOM budget (overflow mode): neither the zoom LOD nor the km cull
+    // caps totals at mid zoom — 4k AIS glyph markers in view is 4k DOM nodes.
+    // Over MAX_DOM_PINS, first demote every feed track (glyph vessels/aircraft
+    // included) to the GPU dot layer regardless of zoom; if plain pins still
+    // exceed the budget, keep critical ones (CasEvac/alert) and fill the rest
+    // with the pins nearest the viewport centre, counting the dropped for the
+    // overflow chip. Squared-degree distance is fine: it only ranks nearness.
+    let overflow = false;
+    let overflowDropped = 0;
+    if (pointFrames.length > MAX_DOM_PINS) {
+      overflow = true;
+      if (pointFrames.some(isTrackFrame)) {
+        trackFrames = trackFrames.concat(pointFrames.filter(isTrackFrame));
+        pointFrames = pointFrames.filter((f) => !isTrackFrame(f));
+      }
+      if (pointFrames.length > MAX_DOM_PINS) {
+        const critical = [];
+        const rest = [];
+        for (const f of pointFrames) {
+          const crit =
+            isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid));
+          (crit ? critical : rest).push(f);
+        }
+        let cLat = 0, cLon = 0;
+        try {
+          const c = map.getCenter();
+          cLat = Number(c.lat);
+          cLon = Number(c.lng);
+        } catch { /* centre unavailable mid-style-swap — rank from 0,0 */ }
+        const d2 = (f) => {
+          const a = Number(f.lat) - cLat;
+          const b = Number(f.lon) - cLon;
+          return a * a + b * b;
+        };
+        rest.sort((x, y) => d2(x) - d2(y));
+        const room = Math.max(0, MAX_DOM_PINS - critical.length);
+        overflowDropped = Math.max(0, rest.length - room);
+        pointFrames = critical.concat(rest.slice(0, room));
+      }
+    }
+    setOverflowInfo(
+      overflowDropped > 0
+        ? { kept: pointFrames.length, total: pointFrames.length + overflowDropped }
+        : null
+    );
     // Fill opacity priority: per-shape override > settings default > 20%.
     const fillPctFor = (uid) => {
       const o = Number(shapeOverrides[uid]);
@@ -1768,8 +1843,9 @@ export default function TakMap({
     }
 
     // Dense track feeds → GPU layer. setData on a GeoJSON source is cheap even
-    // for thousands of points; no per-track DOM churn.
-    const trackData = toTrackData(trackFrames, lowLod);
+    // for thousands of points; no per-track DOM churn. Glyph frames are included
+    // when they're meant to render as dots: low zoom, or overflow demotion.
+    const trackData = toTrackData(trackFrames, lowLod || overflow);
     const trackJson = JSON.stringify(trackData);
     if (trackJson !== trackJsonRef.current) {
       trackJsonRef.current = trackJson;
@@ -1778,6 +1854,17 @@ export default function TakMap({
         ensureTrackLayers(map);
         map.getSource(TRACK_SOURCE).setData(trackData);
       }
+    }
+    // The dot layer's static filter hides icon!=dot frames above LOD_ZOOM, so
+    // overflow-demoted glyph tracks would vanish: clear the filter while
+    // overflow lasts and restore the baked expression when it ends. The ref
+    // skips redundant setFilter calls on every reconcile tick.
+    if (loadedRef.current && dotFilterClearedRef.current !== overflow) {
+      try {
+        ensureTrackLayers(map);
+        map.setFilter('tak-tracks-dot', overflow ? null : DOT_LAYER_FILTER);
+        dotFilterClearedRef.current = overflow;
+      } catch { /* layer unavailable mid-style-swap — retry next reconcile */ }
     }
 
     const casevacByUid = new Map((casevacs ?? []).map((r) => [r.uid, r]));
@@ -2369,11 +2456,15 @@ export default function TakMap({
 
       {addMode && !draft && <div className="map-rail__hint">Click the map to place a marker</div>}
 
-      {/* LOD feedback: pins suppressed by the low-zoom budget. Offset below the
-          selection/add hints (same styling) so the chips never overlap. */}
-      {lodSuppressed > 0 && (
+      {/* Budget feedback: one chip, never two. Overflow (global DOM budget,
+          nearest-to-centre kept) wins over the low-zoom LOD text when both
+          apply. Offset below the selection/add hints (same styling) so the
+          chips never overlap. */}
+      {(overflowInfo || lodSuppressed > 0) && (
         <div className="map-rail__hint" style={{ top: 92 }}>
-          Zoom in to load {lodSuppressed} more markers
+          {overflowInfo
+            ? `Showing nearest ${overflowInfo.kept} of ${overflowInfo.total} markers — zoom in for detail`
+            : `Zoom in to load ${lodSuppressed} more markers`}
         </div>
       )}
 
