@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import MyDeviceChannels from './MyDeviceChannels.jsx';
 import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit, getMyChannels, setMyChannel } from '../api.js';
 import { initial, relativeTime } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
@@ -348,6 +349,15 @@ function ChannelsTab() {
             sessions) — your devices keep their own tuning in ATAK&apos;s channel list.
             {data.anonFallback &&
               ' A direction with no channel grants rides the default broadcast lane (__ANON__).'}
+          </div>
+
+          {/* Per-DEVICE dispatch: tune the actual EUDs you own in/out of
+              channels (vs the web-only mute above). */}
+          <div className="mydev__head-row">My Devices · dispatch to EUD</div>
+          <MyDeviceChannels />
+          <div style={{ padding: '4px 10px 8px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
+            These toggles command the physical device in/out of a channel (what it
+            actually receives/sends), not just this browser.
           </div>
         </>
       )}

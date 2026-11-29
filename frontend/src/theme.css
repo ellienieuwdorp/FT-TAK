@@ -4963,6 +4963,28 @@ body {
   color: var(--accent, #28c3b8);
 }
 .bldg-all:hover { text-decoration: underline; }
+
+/* My Devices — per-device channel dispatch in the CHANNELS panel. */
+.mydev__head-row {
+  padding: 8px 10px 4px; font-family: var(--font-label, 'Lato', sans-serif);
+  font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--ink-secondary, #c7d6d2);
+  border-top: 1px solid var(--border-panel, #26303a); margin-top: 4px;
+}
+.mydev { display: flex; flex-direction: column; }
+.mydev__dev { border-bottom: 1px solid var(--line, #15302c); }
+.mydev__head {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px;
+  background: none; border: 0; cursor: pointer; color: var(--ink-primary, #e9f3f1); text-align: left;
+}
+.mydev__head:hover { background: rgba(255, 255, 255, 0.03); }
+.mydev__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-muted, #8faba6); flex: none; }
+.mydev__dot--on { background: #37d39b; box-shadow: 0 0 6px rgba(55, 211, 155, 0.6); }
+.mydev__name { font-family: var(--font-mono, monospace); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mydev__meta { margin-left: auto; font-size: 10px; color: var(--ink-muted, #8faba6); letter-spacing: .5px; }
+.mydev__caret { color: var(--ink-muted, #8faba6); font-size: 11px; }
+.mydev__chans { padding: 2px 10px 8px 26px; display: flex; flex-direction: column; gap: 3px; }
+.mydev__row { display: flex; align-items: center; gap: 6px; }
+.mydev__ch { font-family: var(--font-mono, monospace); font-size: 12px; color: var(--ink-secondary, #c7d6d2); }
 .bldg-pkg {
   display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 5px;
   font-size: 12.5px; color: var(--ink-secondary, #c7d6d2); cursor: pointer;
