@@ -105,6 +105,18 @@ export default function MediaMtx() {
             </span>
           </label>
 
+          <label className="toggle-row" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <input
+              type="checkbox"
+              checked={settings?.record ?? false}
+              onChange={(e) => save({ record: e.target.checked })}
+            />
+            <span>
+              <b>Record all streams</b>
+              <span className="page-head__sub"> — every live stream is recorded on the server. Files appear in the Video tool's Recordings tab and the <a href="/admin/recordings">Video Recordings</a> page (play / download / delete there).</span>
+            </span>
+          </label>
+
           <label className="field" style={{ maxWidth: 320 }}>
             <span className="field__label">Broadcast channel</span>
             <select

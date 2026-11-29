@@ -14,7 +14,7 @@ namespace FrostTak.Api;
 /// <c>Enabled</c> gates the whole gateway sync; <c>AutoPublish</c> broadcasts a
 /// newly-live stream's feed to <c>Channel</c> so every client gets it.
 /// </summary>
-public sealed record MediaMtxSettings(bool Enabled = true, bool AutoPublish = false, string? Channel = null)
+public sealed record MediaMtxSettings(bool Enabled = true, bool AutoPublish = false, string? Channel = null, bool Record = false)
 {
     private static string PathOf(FtTakOptions o) => Path.Combine(o.DataDir, "mediamtx-settings.json");
 
@@ -46,6 +46,23 @@ public sealed class MediaMtxClient
 {
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(4) };
     private readonly string _base = Environment.GetEnvironmentVariable("MEDIAMTX_API") ?? "http://mediamtx:9997";
+
+    /// <summary>Toggle recording for all paths (control API patch of pathDefaults.record).
+    /// Segments land in the recordings dir the Recordings tab already lists.</summary>
+    public async Task<bool> SetRecordAsync(bool on, CancellationToken ct)
+    {
+        try
+        {
+            using var body = new StringContent($"{{\"record\": {(on ? "true" : "false")}}}",
+                System.Text.Encoding.UTF8, "application/json");
+            var resp = await _http.PatchAsync($"{_base}/v3/config/pathdefaults/patch", body, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public async Task<IReadOnlyList<MediaMtxPath>> PathsAsync(CancellationToken ct)
     {

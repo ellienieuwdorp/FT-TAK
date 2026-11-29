@@ -45,7 +45,8 @@ public static class MediaMtxEndpoints
         api.MapGet("/settings", (HttpContext ctx, FtTakOptions opts) =>
             IsAdmin(ctx) ? Results.Ok(MediaMtxSettings.Read(opts)) : Results.StatusCode(403));
 
-        api.MapPut("/settings", (HttpContext ctx, MediaMtxSettings body, FtTakOptions opts, AuditLog audit) =>
+        api.MapPut("/settings", async (HttpContext ctx, MediaMtxSettings body, FtTakOptions opts,
+            MediaMtxClient client, AuditLog audit, CancellationToken ct) =>
         {
             if (!IsAdmin(ctx))
             {
@@ -53,10 +54,12 @@ public static class MediaMtxEndpoints
             }
 
             body.Write(opts);
+            // Recording is a gateway config toggle — push it live via the control API.
+            var recordApplied = await client.SetRecordAsync(body.Record, ct);
             audit.Record(ctx.Items["username"] as string ?? "admin", "mediamtx.settings", "mediamtx",
-                $"enabled={body.Enabled} autoPublish={body.AutoPublish} channel={body.Channel ?? "-"}",
+                $"enabled={body.Enabled} autoPublish={body.AutoPublish} channel={body.Channel ?? "-"} record={body.Record}",
                 Security.ClientIp.From(ctx), "web");
-            return Results.Ok(body);
+            return Results.Ok(new { settings = body, recordApplied });
         });
 
         // Authorize a publish or read. MediaMTX treats 2xx as allow, anything

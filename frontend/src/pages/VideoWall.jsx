@@ -39,10 +39,19 @@ export default function VideoWall() {
 
   const save = (k, v, setter) => { setter(v); lsSet(k, v); };
 
-  // Which feeds the wall renders.
-  const shown = autoAdd
-    ? feeds.filter((f) => !hidden.includes(f.id))
-    : feeds.filter((f) => selected.includes(f.id));
+  // Is a feed shown on the wall? auto-add on → everything except hidden;
+  // off → only the ticked selection.
+  const isShown = (f) => (autoAdd ? !hidden.includes(f.id) : selected.includes(f.id));
+  const shown = feeds.filter(isShown);
+
+  // One toggle for both modes, so un-hiding a feed is a single tick.
+  const setShown = (f, on) => {
+    if (autoAdd) {
+      save('fttak.wall.hidden', on ? hidden.filter((id) => id !== f.id) : [...hidden, f.id], setHidden);
+    } else {
+      save('fttak.wall.selected', on ? [...selected, f.id] : selected.filter((id) => id !== f.id), setSelected);
+    }
+  };
 
   const onContext = (e, feed) => {
     e.preventDefault();
@@ -80,26 +89,20 @@ export default function VideoWall() {
           <label className="wall__set-row">
             <input type="checkbox" checked={autoAdd}
               onChange={(e) => save('fttak.wall.autoAdd', e.target.checked, setAutoAdd)} />
-            <span><b>Auto-add new feeds</b> — show every live feed. Off: only the feeds you tick below.</span>
+            <span><b>Auto-add new feeds</b> — show every live feed automatically. Off: only the feeds you tick below.</span>
           </label>
-          {autoAdd && hidden.length > 0 && (
-            <button type="button" className="wall__layout" onClick={() => save('fttak.wall.hidden', [], setHidden)}>
-              Unhide {hidden.length} hidden
-            </button>
-          )}
-          {!autoAdd && (
+          <div className="wall__set-row" style={{ flexDirection: 'column', gap: 8 }}>
+            <span className="wall__count">Shown on wall {autoAdd ? '(untick to hide)' : '(tick to show)'}:</span>
             <div className="wall__picker">
               {feeds.length === 0 && <span className="wall__count">No browser-playable feeds.</span>}
               {feeds.map((f) => (
                 <label key={f.id} className="wall__pick">
-                  <input type="checkbox" checked={selected.includes(f.id)}
-                    onChange={(e) => save('fttak.wall.selected',
-                      e.target.checked ? [...selected, f.id] : selected.filter((id) => id !== f.id), setSelected)} />
+                  <input type="checkbox" checked={isShown(f)} onChange={(e) => setShown(f, e.target.checked)} />
                   {f.alias}
                 </label>
               ))}
             </div>
-          )}
+          </div>
         </div>
       )}
 
