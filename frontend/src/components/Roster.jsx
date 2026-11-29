@@ -2109,7 +2109,8 @@ export default function Roster({
                 window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
               };
               return (
-                <div key={g.id} className="member obj-row">
+                <div key={g.id} className="member obj-row"
+                  onContextMenu={(e) => { e.preventDefault(); openCtxMenu('gateway', g, e); }}>
                   <span className="member__avatar" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                     <span style={{ width: 11, height: 11, borderRadius: '50%', background: color,
                       boxShadow: g.health === 'online' ? `0 0 6px ${color}` : 'none' }} />
@@ -2335,6 +2336,7 @@ export default function Roster({
             : kind === 'mission' ? `MISSION · ${item.name}`
             : kind === 'missionItem' ? (item.f.callsign || item.f.uid)
             : kind === 'overlay' ? `OVERLAY · ${item.name}`
+            : kind === 'gateway' ? `GATEWAY · ${item.name}`
             : item.callsign || item.uid;
           return (
             <div
@@ -2455,6 +2457,35 @@ export default function Roster({
                   >
                     ✕ Delete
                   </button>
+                </>
+              )}
+              {kind === 'gateway' && (
+                <>
+                  {Number.isFinite(item.config?.lat) && Number.isFinite(item.config?.lon) && (
+                    <button type="button" className="member-menu__item"
+                      onClick={act(() => onGoTo?.({ lat: item.config.lat, lon: item.config.lon }))}>
+                      ◎ Go to on map
+                    </button>
+                  )}
+                  <button type="button" className="member-menu__item" onClick={act(async () => {
+                    const c = map?.getCenter?.();
+                    if (!c) return;
+                    await updateGateway(item.id, { config: { ...(item.config || {}), lat: c.lat, lon: c.lng } });
+                    window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+                  })}>
+                    📍 Set location to map centre
+                  </button>
+                  {Number.isFinite(item.config?.lat) && Number.isFinite(item.config?.lon) && (
+                    <button type="button" className="member-menu__item" onClick={act(async () => {
+                      await updateGateway(item.id, { config: { ...(item.config || {}), lat: null, lon: null } });
+                      window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+                    })}>
+                      ◌ Remove from map
+                    </button>
+                  )}
+                  <a className="member-menu__item" href="/admin/gateways" onClick={close}>
+                    ⚙ Configure in admin
+                  </a>
                 </>
               )}
               {kind === 'mission' && (
