@@ -37,6 +37,7 @@ import {
   restoreMissionItems,
   getVideos,
   getGateways,
+  updateGateway,
   deleteVideo,
   sendVideo,
 } from '../api.js';
@@ -1525,7 +1526,7 @@ export default function Roster({
     { id: 'markers', label: 'Markers', count: markerList.length },
     { id: 'missions', label: 'Missions', count: missionList.length },
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
-    { id: 'geofences', label: 'Fences', count: geofences.length },
+    { id: 'geofences', label: 'Geofences', count: geofences.length },
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
@@ -2099,6 +2100,14 @@ export default function Roster({
               const color = g.health === 'online' ? 'var(--status-ok, #35c3b0)'
                 : g.health === 'degraded' ? 'var(--status-warning, #e0a030)'
                   : 'var(--status-fault, #ef4444)';
+              const located = Number.isFinite(g.config?.lat) && Number.isFinite(g.config?.lon);
+              const setHere = async () => {
+                const c = map?.getCenter?.();
+                if (!c) return;
+                // Admin-only server-side; preserve the rest of the config.
+                await updateGateway(g.id, { config: { ...(g.config || {}), lat: c.lat, lon: c.lng } });
+                window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+              };
               return (
                 <div key={g.id} className="member obj-row">
                   <span className="member__avatar" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -2115,6 +2124,15 @@ export default function Roster({
                       <span className="member__sep">•</span>
                       <span>{g.lastHeartbeat ? `seen ${relativeTime(g.lastHeartbeat)}` : 'never seen'}</span>
                     </div>
+                  </div>
+                  <div className="obj-actions">
+                    {located && (
+                      <button type="button" className="obj-btn" title="Go to on map"
+                        onClick={() => onGoTo?.({ lat: g.config.lat, lon: g.config.lon })}>⌖</button>
+                    )}
+                    <button type="button" className="obj-btn"
+                      title={located ? 'Move this gateway marker to the current map centre' : 'Place this gateway on the map at the current map centre (admin)'}
+                      onClick={setHere}>📍</button>
                   </div>
                 </div>
               );

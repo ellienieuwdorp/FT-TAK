@@ -62,7 +62,8 @@ public sealed class Gateway
             "{\"connection\":\"usb\",\"devicePath\":\"\",\"tcpHost\":\"\",\"tcpPort\":4403,"
             + "\"channel\":null,\"callsignPrefix\":\"MESH-\",\"cotType\":\"a-f-G-U-C\","
             + "\"groupName\":\"Cyan\",\"groupRole\":\"Team Member\",\"staleSeconds\":300,"
-            + "\"heartbeatSeconds\":30,\"configPollSeconds\":60,\"forwardText\":true}",
+            + "\"heartbeatSeconds\":30,\"configPollSeconds\":60,\"forwardText\":true,"
+            + "\"lat\":null,\"lon\":null}",
         _ => "{}",
     };
 }

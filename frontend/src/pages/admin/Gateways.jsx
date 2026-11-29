@@ -39,6 +39,8 @@ const MESH_DEFAULT = {
   heartbeatSeconds: 30,
   configPollSeconds: 60,
   forwardText: true,
+  lat: '',
+  lon: '',
 };
 
 function copy(text) {
@@ -121,6 +123,11 @@ export default function Gateways() {
         heartbeatSeconds: Number(cfg.heartbeatSeconds) || 30,
         configPollSeconds: Number(cfg.configPollSeconds) || 60,
         channel: cfg.channel?.trim() || null,
+        // Location = where this gateway sits; the server publishes it as a map
+        // marker on the _gateways_ channel (green online / grey offline). Blank
+        // = not on the map.
+        lat: cfg.lat === '' || cfg.lat == null ? null : Number(cfg.lat),
+        lon: cfg.lon === '' || cfg.lon == null ? null : Number(cfg.lon),
       },
     };
     const res = await updateGateway(editingId, body);
@@ -250,6 +257,8 @@ export default function Gateways() {
             <Field label="CoT stale (seconds)" value={cfg.staleSeconds} onChange={setC('staleSeconds')} placeholder="300" />
             <Field label="Heartbeat (seconds)" value={cfg.heartbeatSeconds} onChange={setC('heartbeatSeconds')} placeholder="30" />
             <Field label="Config poll (seconds)" value={cfg.configPollSeconds} onChange={setC('configPollSeconds')} placeholder="60" />
+            <Field label="Location latitude (blank = off the map)" value={cfg.lat} onChange={setC('lat')} placeholder="52.37" />
+            <Field label="Location longitude" value={cfg.lon} onChange={setC('lon')} placeholder="4.89" />
             <CheckField label="Forward Meshtastic text as GeoChat" checked={cfg.forwardText} onChange={setC('forwardText')} />
             <div className="form-actions">
               <button className="btn" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save Config'}</button>
