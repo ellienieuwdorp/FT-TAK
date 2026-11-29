@@ -3235,6 +3235,19 @@ export default function TakMap({
       /* storage disabled */
     }
     setActiveBase(id);
+    // With terrain on, the base map is draped into a render texture that
+    // MapLibre caches — just toggling layer visibility leaves the old imagery
+    // on the terrain. Re-apply the terrain to force a re-drape, then repaint.
+    const m = mapRef.current;
+    if (m) {
+      try {
+        if (m.getTerrain()) {
+          m.setTerrain(null);
+          m.setTerrain({ source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION });
+        }
+      } catch { /* style mid-swap */ }
+      m.triggerRepaint();
+    }
   };
 
   // 3D terrain is a global VIEW MODE (imagery draped over real elevation), not
@@ -3541,11 +3554,11 @@ export default function TakMap({
 
           <div className="layers-grp">
             <div className="layers-grp__label">Terrain</div>
-            <div className={`layer-src ${terrainOn ? 'layer-src--on' : ''}`}>
+            <div className={`layer-src ${viewMode !== '2d' ? 'layer-src--on' : ''}`}>
               <input
                 type="checkbox"
-                checked={terrainOn}
-                onChange={() => setTerrain3d(!terrainOn)}
+                checked={viewMode !== '2d'}
+                onChange={() => setMapModeRef.current?.(viewMode === '2d' ? '3d' : '2d')}
                 aria-label="Toggle 3D terrain"
               />
               <span className="layer-src__name" title="Drape the base map over real elevation">
