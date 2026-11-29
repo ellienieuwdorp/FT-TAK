@@ -18,6 +18,19 @@ const muteKey = (u, d, c) => `${u}\n${d}\n${c}`;
 const ANON = '__ANON__';
 const WEB_UID = 'web';
 
+// One stable order + label shared by EVERY row (This Browser + each physical
+// device): real channels A→Z (case-insensitive), the __ANON__ default lane
+// always last and shown as _ANON_. The web-session row and device rows derive
+// their channels from different sources (GET /channels/mine vs effectiveFor()),
+// so without a shared comparator they listed the same channels in different
+// orders.
+const chLabel = (c) => (c === ANON ? '_ANON_' : c);
+const chOrder = (a, b) => {
+  if (a === ANON) return b === ANON ? 0 : 1;
+  if (b === ANON) return -1;
+  return a.localeCompare(b, undefined, { sensitivity: 'base' });
+};
+
 export default function MyDeviceChannels() {
   const [me, setMe] = useState(null);
   const [euds, setEuds] = useState([]);
@@ -130,7 +143,7 @@ export default function MyDeviceChannels() {
       {web && (
         <div className="mydev__dev">
           {(() => {
-            const rows = web.channels ?? [];
+            const rows = [...(web.channels ?? [])].sort((a, b) => chOrder(a.channel, b.channel));
             const isOpen = open[WEB_UID];
             const tunedCount = rows.filter((c) => (c.canIn && !c.mutedIn) || (c.canOut && !c.mutedOut)).length;
             return (
@@ -148,7 +161,7 @@ export default function MyDeviceChannels() {
                       const tunedOut = c.canOut && !c.mutedOut;
                       return (
                         <div key={c.channel} className="mydev__row">
-                          <span className="mydev__ch">{c.channel === ANON ? 'Broadcast' : c.channel}</span>
+                          <span className="mydev__ch">{chLabel(c.channel)}</span>
                           <span style={{ flex: 1 }} />
                           <button
                             type="button"
@@ -199,14 +212,14 @@ export default function MyDeviceChannels() {
             </button>
             {isOpen && (
               <div className="mydev__chans">
-                {[...eff.entries()].map(([ch, grant]) => {
+                {[...eff.entries()].sort(([a], [b]) => chOrder(a, b)).map(([ch, grant]) => {
                   const mk = muteKey(d.username, d.uid, ch);
                   const mute = mutes.get(mk) ?? { mutedIn: false, mutedOut: false };
                   const tunedIn = grant.canIn && !mute.mutedIn;
                   const tunedOut = grant.canOut && !mute.mutedOut;
                   return (
                     <div key={ch} className="mydev__row">
-                      <span className="mydev__ch">{ch === ANON ? 'Broadcast' : ch}</span>
+                      <span className="mydev__ch">{chLabel(ch)}</span>
                       <span style={{ flex: 1 }} />
                       <button
                         type="button"
