@@ -190,10 +190,13 @@ function PlayerWindow({ feed, index, railOpen, onClose }) {
   const sizeRef = useRef(size);
   sizeRef.current = size;
 
-  // One pointer-drag helper: calls onMove(dx, dy) until mouseup.
-  const startDrag = (onMove) => (e) => {
+  // Pointer drag: onMove gets the TOTAL delta from mousedown, applied to a
+  // value captured ONCE at mousedown by the caller. (Reading live state inside
+  // onMove compounds the delta every frame and flings the window off-screen.)
+  const beginDrag = (e, onMove) => {
     if (e.target.closest('button')) return; // let the close button through
     e.preventDefault();
+    e.stopPropagation();
     const sx = e.clientX;
     const sy = e.clientY;
     const move = (ev) => onMove(ev.clientX - sx, ev.clientY - sy);
@@ -205,20 +208,20 @@ function PlayerWindow({ feed, index, railOpen, onClose }) {
     window.addEventListener('mouseup', up);
   };
 
-  const onDrag = startDrag((dx, dy) => {
-    const { x, y } = posRef.current;
-    setPos({
-      x: Math.min(Math.max(x + dx, 0), window.innerWidth - 80),
-      y: Math.min(Math.max(y + dy, 48), window.innerHeight - 48),
-    });
-  });
+  const onDrag = (e) => {
+    const start = posRef.current; // captured once — not read per move
+    beginDrag(e, (dx, dy) => setPos({
+      x: Math.min(Math.max(start.x + dx, 0), window.innerWidth - 80),
+      y: Math.min(Math.max(start.y + dy, 48), window.innerHeight - 48),
+    }));
+  };
   const onResize = (e) => {
-    e.stopPropagation();
-    const { w, h } = sizeRef.current;
-    startDrag((dx, dy) => setSize({
-      w: Math.min(Math.max(w + dx, 240), window.innerWidth - posRef.current.x - 8),
-      h: Math.min(Math.max(h + dy, 150), window.innerHeight - posRef.current.y - 48),
-    }))(e);
+    const s0 = sizeRef.current;
+    const p0 = posRef.current;
+    beginDrag(e, (dx, dy) => setSize({
+      w: Math.min(Math.max(s0.w + dx, 240), window.innerWidth - p0.x - 8),
+      h: Math.min(Math.max(s0.h + dy, 150), window.innerHeight - p0.y - 48),
+    }));
   };
 
   return (
