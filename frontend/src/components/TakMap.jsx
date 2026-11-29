@@ -175,9 +175,16 @@ function applyBuildings(map, names) {
     const onReady = () => {
       if (!map.isStyleLoaded()) return;
       map.off('styledata', onReady);
+      map.off('idle', onReady);
       applyBuildings(map, names);
     };
-    map.on('styledata', onReady);
+    map.on('styledata', onReady);   // fast path: style parsed (plain refresh)
+    // Switching INTO 3D turns terrain on (setTerrain), which leaves
+    // isStyleLoaded() transiently false while DEM tiles load — and that settle
+    // fires 'idle'/'sourcedata', NOT 'styledata'. Without this listener the
+    // AUTO buildings apply deferred here on the mode switch would never fire,
+    // so 3D buildings only ever appeared on a manual (post-settle) select.
+    map.on('idle', onReady);
     return;
   }
   const want = Array.isArray(names) ? names : [];

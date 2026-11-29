@@ -2400,10 +2400,16 @@ export default function Roster({
                   <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionHidden?.(item.name))}>
                     {hiddenMissions?.includes(item.name) ? '◉ Show on map' : '◌ Hide on map'}
                   </button>
-                  <button type="button" className="member-menu__item" onClick={act(() => {
-                    // Re-add: make sure it's visible, then re-sync its content so
-                    // the mission's markers/overlays are re-pulled onto the map.
+                  <button type="button" className="member-menu__item" onClick={act(async () => {
+                    // Re-add = actually re-PUBLISH the mission's items onto the
+                    // map: POST /missions/{name}/restore (empty uids = all items)
+                    // re-ingests each item's live-or-snapshotted CoT with a fresh
+                    // timestamp. Un-hiding + a metadata refresh alone never put
+                    // deleted/aged-out markers back — only re-ingestion does, so
+                    // the old handler (hidden-toggle + onMissionsChanged) looked
+                    // like a no-op for any mission whose markers weren't still live.
                     if (hiddenMissions?.includes(item.name)) onToggleMissionHidden?.(item.name);
+                    await restoreMissionItems(item.name, []);
                     onMissionsChanged?.();
                   })}>
                     ⟳ Re-add to map
