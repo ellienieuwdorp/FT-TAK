@@ -7,11 +7,15 @@
 // without internet.
 //   GET    /api/offlinemaps
 //   POST   /api/offlinemaps/estimate | /api/offlinemaps
-//   POST   /api/offlinemaps/{id}/cancel | /{id}/package
+//   POST   /api/offlinemaps/{id}/cancel | /{id}/package | /{id}/mission
 //   GET    /api/offlinemaps/{id}/file
 //   DELETE /api/offlinemaps/{id}
+// The create form and per-row actions can also publish a data package and/or
+// attach it to a mission on the fly; "Make ATAK map" in Map Studio deep-links
+// here with a build's bounds prefilled.
 
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
@@ -22,14 +26,17 @@ import {
   cancelOfflineMap,
   deleteOfflineMap,
   packageOfflineMap,
+  attachOfflineMapToMission,
   downloadOfflineMap,
   uploadOfflineMap,
+  getMissions,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
 const EMPTY_FORM = {
   name: '', source: 'osm', minZoom: '10', maxZoom: '14',
   minLat: '', minLon: '', maxLat: '', maxLon: '',
+  publishPackage: false, mission: '',
 };
 
 const mb = (bytes) => (bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : '—');
@@ -37,13 +44,18 @@ const mb = (bytes) => (bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : '�
 export default function OfflineMaps() {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState(null);
+  const [missions, setMissions] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [estimate, setEstimate] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [upBusy, setUpBusy] = useState(false);
+  const [attachFor, setAttachFor] = useState(null); // job id whose mission picker is open
+  const [attachSel, setAttachSel] = useState('');
   const pollRef = useRef(null);
   const upRef = useRef(null);
+  const prefilled = useRef(false);
+  const location = useLocation();
 
   const load = async () => {
     const r = await getOfflineMaps();
@@ -54,7 +66,25 @@ export default function OfflineMaps() {
 
   useEffect(() => {
     load();
+    getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
   }, []);
+
+  // "Make ATAK map" in Map Studio navigates here with the build's bbox so the
+  // operator only has to pick a raster source + zoom, then Download Area.
+  useEffect(() => {
+    const p = location.state?.prefill;
+    if (!p || prefilled.current) return;
+    prefilled.current = true;
+    setForm((f) => ({
+      ...f,
+      name: p.name ?? f.name,
+      minLat: p.minLat != null ? String(p.minLat) : f.minLat,
+      minLon: p.minLon != null ? String(p.minLon) : f.minLon,
+      maxLat: p.maxLat != null ? String(p.maxLat) : f.maxLat,
+      maxLon: p.maxLon != null ? String(p.maxLon) : f.maxLon,
+    }));
+    setFeedback({ ok: true, msg: `Area from Map Studio${p.name ? ` "${p.name}"` : ''} — pick a map source and zoom, then Download Area.` });
+  }, [location.state]);
 
   // Poll while anything is queued/running so progress bars move.
   useEffect(() => {
@@ -78,6 +108,8 @@ export default function OfflineMaps() {
     minLon: Number(form.minLon),
     maxLat: Number(form.maxLat),
     maxLon: Number(form.maxLon),
+    publishPackage: !!form.publishPackage,
+    mission: form.mission || undefined,
   });
 
   const bboxFilled = [form.minLat, form.minLon, form.maxLat, form.maxLon]
@@ -97,9 +129,11 @@ export default function OfflineMaps() {
     const res = await createOfflineMap(body());
     setBusy(false);
     if (res.ok) {
+      const dest = form.mission ? ` → mission ${form.mission} when done`
+        : form.publishPackage ? ' → data package when done' : '';
       setForm(EMPTY_FORM);
       setEstimate(null);
-      setFeedback({ ok: true, msg: `Queued ${res.body.name} (${res.body.tilesTotal.toLocaleString()} tiles).` });
+      setFeedback({ ok: true, msg: `Queued ${res.body.name} (${res.body.tilesTotal.toLocaleString()} tiles)${dest}.` });
       load();
     } else {
       setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
@@ -127,6 +161,19 @@ export default function OfflineMaps() {
     setFeedback(res.ok
       ? { ok: true, msg: `Published as data package ${res.body.package.name} — devices get it via package sync.` }
       : { ok: false, msg: res.body?.error || 'Packaging failed.' });
+    load();
+  };
+
+  // Publish (if needed) + attach to a mission — devices subscribed to it pull
+  // the map over sync. Mirrors the admin "attach package to mission" flow.
+  const attachMission = async (j, mission) => {
+    if (!mission) return;
+    const res = await attachOfflineMapToMission(j.id, mission);
+    setAttachFor(null);
+    setAttachSel('');
+    setFeedback(res.ok
+      ? { ok: true, msg: `Added ${j.name} to mission ${res.body.mission} — subscribed devices pull it over sync.` }
+      : { ok: false, msg: res.body?.error || 'Attach failed.' });
     load();
   };
 
@@ -182,6 +229,35 @@ export default function OfflineMaps() {
               {j.packageId ? 'Re-publish package' : 'Publish as data package'}
             </button>
           )}
+          {j.status === 'done' && (attachFor === j.id ? (
+            <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+              <select
+                className="field__input"
+                style={{ height: 30, padding: '0 6px', maxWidth: 170 }}
+                value={attachSel}
+                onChange={(e) => setAttachSel(e.target.value)}
+              >
+                <option value="">Select mission…</option>
+                {missions.map((m) => <option key={m.id || m.name} value={m.name}>{m.name}</option>)}
+              </select>
+              <button type="button" className="btn btn--sm" disabled={!attachSel} onClick={() => attachMission(j, attachSel)}>
+                Add
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setAttachFor(null); setAttachSel(''); }}>
+                ✕
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              disabled={missions.length === 0}
+              title={missions.length === 0 ? 'No missions yet' : 'Publish (if needed) and add to a mission'}
+              onClick={() => { setAttachFor(j.id); setAttachSel(''); }}
+            >
+              Add to mission
+            </button>
+          ))}
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(j)}>
             Delete
           </button>
@@ -218,6 +294,30 @@ export default function OfflineMaps() {
           <Field label="West longitude" value={form.minLon} onChange={set('minLon')} placeholder="-1.52" />
           <Field label="North latitude" value={form.maxLat} onChange={set('maxLat')} placeholder="50.96" />
           <Field label="East longitude" value={form.maxLon} onChange={set('maxLon')} placeholder="-1.30" />
+          <div className="field">
+            <span className="field__label">When finished (ATAK delivery)</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', paddingTop: 4 }}>
+              <input
+                type="checkbox"
+                checked={form.publishPackage}
+                onChange={(e) => set('publishPackage')(e.target.checked)}
+              />
+              Publish as a data package when the download completes
+            </label>
+          </div>
+          <SelectField
+            label="Add to mission (optional)"
+            value={form.mission}
+            onChange={set('mission')}
+            options={[{ value: '', label: '— none (download only) —' },
+              ...missions.map((m) => ({ value: m.name, label: m.name }))]}
+          />
+          {form.mission && (
+            <p className="panel__note" style={{ marginTop: -4 }}>
+              A data package is published and attached to <b>{form.mission}</b> automatically — subscribed
+              devices pull it over sync.
+            </p>
+          )}
           <div className="form-actions">
             <button
               type="button"

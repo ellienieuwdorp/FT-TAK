@@ -34,7 +34,9 @@ admin menu item.
 - Marti API surface: Missions / Data Sync (create, subscriptions, changes journal,
   hash-addressed content sync), contacts, video (`/Marti/vcm`), device profiles
 - Channels (TAK in/out groups): per-user and per-group assignment, device channel
-  selection honored (deselect-all = silence), `<dest>`-addressed DM routing
+  selection honored (deselect-all = silence), `<dest>`-addressed DM routing;
+  My Devices self-tuning of every EUD you own + admin Dispatch of any device's
+  per-channel in/out
 - Geofencing (circle/polygon, enter/exit COT events, alert CoT to chosen groups),
   live CoT event + audit feeds, data retention sweeps, scheduled jobs
 - CQRS Clean Architecture (`Domain → Application → Infrastructure → Api`),
@@ -43,10 +45,13 @@ admin menu item.
 **Browser TAK client**
 
 - MapLibre operator map: live affiliation-coloured tracks, GPU track layer that
-  stays smooth under thousand-track ADS-B/AIS feeds, satellite/street/dark
-  basemaps, 3D tilt, timeline playback
+  stays smooth under thousand-track ADS-B/AIS feeds, satellite/street/topo/dark
+  basemaps, 2D/3D/3D+ view modes (terrain-draped imagery, extruded 3D buildings,
+  instanced three.js air & sea models), timeline playback
 - Maps & tools: ATAK map-source import (WMS/WMTS + XML variants), server-side
   tile-cache proxy for basemaps/overlays, offline MBTiles area downloads,
+  Map Studio (draw a bbox or pick a region → background Planetiler build →
+  offline MBTiles + 3D-buildings vector packages, all ATAK-packageable),
   DE26-style data-package export of maps
 - Importing: drag-and-drop data packages and folders (recursive package walk,
   manifest decode, per-file actions, bulk import into missions)
@@ -74,6 +79,9 @@ admin menu item.
   (login/session semantics, user add/delete/activate, certificates, EUDs,
   groups, Meshtastic QR) so self-service registration, approval emails and
   QR one-time-token device enrollment all run against FT-TAK
+- CoT Gateways: remote edge daemons (e.g. a Meshtastic bridge) enroll with a
+  dedicated `ftk_` API key, report health over heartbeats, and poll
+  remotely-managed config — admin + roster UI
 - MediaMTX for video streams, Meshtastic bridge over MQTT, ATAK update server
   for APK distribution
 

@@ -122,6 +122,10 @@ public static class MapStudioEndpoints
                     // [west, south, east, north] from MBTiles metadata — lets the
                     // operator map auto-select the package(s) covering the view.
                     bounds = ReadBounds(f.FullName),
+                    // One tile that actually exists (XYZ): building-only packages
+                    // have NO low-zoom tiles, so the UI "tiles" probe must not
+                    // hardcode 0/0/0 (that 404s for anything bigger than a city).
+                    sample = ReadSampleTile(f.FullName),
                 })
                 .ToList();
             return Results.Ok(files);
@@ -221,6 +225,30 @@ public static class MapStudioEndpoints
             }
         }
         catch { /* missing/locked/old mbtiles — bounds unknown */ }
+        return null;
+    }
+
+    // One tile that exists in the package, as XYZ {z,x,y}. Prefers the HIGHEST
+    // zoom (where building-only packages actually carry data); converts the
+    // stored TMS row to XYZ. Null for an empty/locked package.
+    private static object? ReadSampleTile(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT zoom_level, tile_column, tile_row FROM tiles ORDER BY zoom_level DESC LIMIT 1";
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                var z = r.GetInt32(0);
+                var x = r.GetInt32(1);
+                var tmsRow = r.GetInt32(2);
+                return new { z, x, y = (1 << z) - 1 - tmsRow };
+            }
+        }
+        catch { /* empty/locked/old mbtiles — no sample */ }
         return null;
     }
 
