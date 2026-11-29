@@ -22,7 +22,14 @@ public static class SystemEndpoints
         api.MapGet("/system/restart-pending", (HttpContext ctx, AcmeService acme) =>
             ctx.Items["AuthToken"] is not AuthToken { Role: "administrator" }
                 ? Results.Json(new { error = "administrator required" }, statusCode: 403)
-                : Results.Ok(new { pending = RestartPending || acme.RestartPending }));
+                : Results.Ok(new
+                {
+                    pending = RestartPending || acme.RestartPending,
+                    // The aspnet base image sets this; under a bare `dotnet run`
+                    // there is no supervisor, so "restart" would just stop us —
+                    // the UI warns before pulling that trigger.
+                    supervised = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true",
+                }));
 
         api.MapPost("/system/restart", (HttpContext ctx, AuditLog audit, IHostApplicationLifetime lifetime) =>
         {

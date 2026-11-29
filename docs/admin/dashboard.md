@@ -29,6 +29,12 @@ every 5 seconds.
   name matches the device callsign, with serial, expiry and a `revoked` badge.
 - **Check server health** — status chip, CoT TCP port and database provider
   from `GET /api/health`, alongside the fixed realtime hub path (`/hub/cot`).
+- **Restart the server** (`POST /api/system/restart`, audited as
+  `system.restart`). The server answers, exits cleanly, and the container's
+  `restart: unless-stopped` policy brings it straight back; the page polls
+  `/api/health` and reloads when it answers again. Under a bare `dotnet run`
+  there is no supervisor to do that, so the confirm dialog warns that this
+  would simply stop the server.
 - **Connect a TAK client** — the "TAK Client Connection" panel shows the host
   and the four listener ports (streaming TLS, cert enrollment, secure API,
   plaintext CoT) and offers one-click downloads: a ready-to-import connection

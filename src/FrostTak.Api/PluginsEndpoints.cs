@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FrostTak.Api.Events;
 using FrostTak.Api.Plugins;
 using FrostTak.Application.Admin;
 using FrostTak.Domain.Identity;
@@ -64,6 +65,33 @@ public static class PluginsEndpoints
             return await host.ToggleAsync(id, ct) is { } row
                 ? Results.Ok(new { id = row.Id, enabled = row.Enabled, removed = row.Removed })
                 : Results.NotFound();
+        });
+
+        api.MapPost("/plugins/{id}/restart", async (
+            string id, HttpContext ctx, PluginHost host, IAdminStore<AuthToken> tokens, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!await IsAdminAsync(ctx, tokens, ct))
+            {
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
+            }
+
+            var restarted = await host.RestartAsync(id, ct);
+            if (restarted is null)
+            {
+                return Results.NotFound();
+            }
+
+            var (row, running, lastError) = restarted.Value;
+            if (!row.Enabled || row.Removed)
+            {
+                return Results.Json(new { error = row.Removed ? "plugin is removed — re-add it instead" : "plugin is disabled — enable it instead" }, statusCode: 409);
+            }
+
+            audit.Record(ctx.Items["username"] as string ?? "system", "plugin.restart", id,
+                running ? null : $"start failed: {lastError}");
+            // Start failures land in LastError rather than throwing — surface
+            // them so the UI can show FAILED instead of claiming success.
+            return Results.Ok(new { id = row.Id, enabled = row.Enabled, removed = row.Removed, running, lastError });
         });
 
         api.MapDelete("/plugins/{id}", async (

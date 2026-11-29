@@ -22,6 +22,11 @@ remove or download a plugin; each row links to the plugin's own settings page.
   full server privileges, so only install bundles you trust.
 - **Enable/disable a plugin live.** Toggling starts or stops it in place — no
   server restart. A `FAILED` plugin shows **Retry** instead of **Disable**.
+- **Restart an enabled plugin** (`POST /api/plugins/{id}/restart`, audited as
+  `plugin.restart`). Stop + start in place: scheduled jobs, CoT ingest filters
+  and plugin endpoints are unwound and re-registered against a fresh context —
+  useful when a feed wedges without failing. The plugin's settings page has
+  the same button. Disabled plugins can't be restarted — enable them instead.
 - **Remove a plugin** (after a confirmation prompt). A removed built-in stops
   and moves to the *Removed built-ins* panel, where **Re-add** restores it; a
   removed uploaded plugin has its files deleted from disk.

@@ -1049,6 +1049,11 @@ export function togglePlugin(id) {
   return sendJson('POST', `/plugins/${encodeURIComponent(id)}/toggle`);
 }
 
+/** Stop + start an enabled plugin in place (jobs/filters re-register). */
+export function restartPlugin(id) {
+  return sendJson('POST', `/plugins/${encodeURIComponent(id)}/restart`);
+}
+
 /** Remove a plugin (built-in: deactivated + hidden; uploaded: deleted). */
 export function removePlugin(id) {
   return sendJson('DELETE', `/plugins/${encodeURIComponent(id)}`);

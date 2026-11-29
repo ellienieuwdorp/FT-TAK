@@ -388,6 +388,37 @@ public sealed class PluginHost(
     }
 
     /// <summary>
+    /// Stop and start an enabled plugin in place — the same sequence the
+    /// toggle pair runs, so scheduled jobs, ingest filters and endpoints are
+    /// unwound and re-registered against a fresh context. Null when unknown;
+    /// a disabled/removed row is returned untouched (the endpoint rejects it
+    /// rather than starting something the admin turned off).
+    /// </summary>
+    public async Task<(PluginDescriptor Row, bool Running, string? LastError)?> RestartAsync(string id, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (await store.GetAsync(id, ct) is not { } row || !_plugins.TryGetValue(id, out var entry))
+            {
+                return null;
+            }
+
+            if (row.Enabled && !row.Removed)
+            {
+                await StopEntryAsync(id, entry, ct);
+                await StartEntryAsync(id, entry, ct);
+            }
+
+            return (row, entry.Running, entry.LastError);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
     /// Remove a plugin. A built-in is stopped and marked removed (its code ships
     /// with the server, so it can be re-added later); an uploaded plugin is
     /// stopped, unloaded, and its files and registry row are deleted.

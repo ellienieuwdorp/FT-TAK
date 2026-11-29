@@ -14,6 +14,8 @@ import {
   getSystemStats,
   getDeviceStats,
   getCerts,
+  getRestartPending,
+  restartServer,
   downloadTruststore,
   downloadEnrollmentPackage,
 } from '../../api.js';
@@ -93,6 +95,52 @@ export default function Dashboard() {
   const healthy = (health?.status ?? '').toLowerCase() === 'ok';
   const host = window.location.hostname || 'localhost';
   const cpu = pct(sys?.cpuPercent);
+
+  const [restarting, setRestarting] = useState(false);
+  const [supervised, setSupervised] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const r = await getRestartPending();
+      // Only warn on an explicit false — older servers omit the flag.
+      if (alive && r) setSupervised(r.supervised !== false);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const doRestart = async () => {
+    const msg = supervised
+      ? 'Restart the server now? Clients reconnect automatically.'
+      : 'No process supervisor detected (bare `dotnet run`?). Restarting will STOP the server and it must be started again by hand. Continue?';
+    if (!window.confirm(msg)) return;
+    setRestarting(true);
+    const res = await restartServer();
+    if (!res?.ok) {
+      // A 403/network failure means the server never went down — without this
+      // check the first health poll "succeeds" and fakes a completed restart.
+      setRestarting(false);
+      window.alert(res?.body?.error || 'Restart request failed — are you still signed in?');
+      return;
+    }
+    // Give the process time to exit, then poll health until it answers again —
+    // more honest than a blind fixed-delay reload behind nginx.
+    const until = Date.now() + 120000;
+    const poll = async () => {
+      if (Date.now() > until) {
+        setRestarting(false);
+        return;
+      }
+      const h = await getHealth();
+      if (h) {
+        window.location.reload();
+        return;
+      }
+      setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 3000);
+  };
 
   // Cert mapping: index issued certs by common name (several devices may share
   // a username cert, so a CN can map to more than one). A device matches by
@@ -262,6 +310,14 @@ export default function Dashboard() {
         {!health && (
           <p className="note">Waiting on the server — /api/health is not responding yet.</p>
         )}
+        <div className="form-actions" style={{ marginTop: 12 }}>
+          <button type="button" className="btn btn--ghost" disabled={restarting} onClick={doRestart}>
+            {restarting ? 'Restarting…' : 'Restart server'}
+          </button>
+          {restarting && (
+            <span className="note">Waiting for /api/health to come back — the page reloads automatically.</span>
+          )}
+        </div>
       </Panel>
 
       <Panel title="TAK Client Connection">

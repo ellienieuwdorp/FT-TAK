@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import { Field, TextAreaField, CheckField, SelectField } from '../../components/Field.jsx';
-import { getPluginSettings, savePluginSettings, getPluginStatus, getPlugins } from '../../api.js';
+import { getPluginSettings, savePluginSettings, getPluginStatus, getPlugins, restartPlugin } from '../../api.js';
 
 export default function PluginDetail() {
   const { id } = useParams();
@@ -20,6 +20,22 @@ export default function PluginDetail() {
   const [status, setStatus] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+  const [restartMsg, setRestartMsg] = useState(null);
+
+  const restart = async () => {
+    setRestarting(true);
+    setRestartMsg(null);
+    const res = await restartPlugin(id);
+    // The response carries running/lastError; refresh the chip right away
+    // instead of waiting for the 5s poll.
+    const s = await getPluginStatus(id);
+    if (s) setStatus(s);
+    if (res && !res.ok) {
+      setRestartMsg(res.body?.error || `Restart failed (HTTP ${res.status || '—'}).`);
+    }
+    setRestarting(false);
+  };
 
   useEffect(() => {
     let live = true;
@@ -97,6 +113,14 @@ export default function PluginDetail() {
             <span className="chip__dot" />
             {status?.running ? 'RUNNING' : 'STOPPED'}
           </span>
+          {meta?.enabled && !meta?.removed && (
+            <div className="form-actions">
+              <button type="button" className="toggle-btn toggle-btn--off" disabled={restarting} onClick={restart}>
+                {restarting ? 'Restarting…' : 'Restart plugin'}
+              </button>
+              {restartMsg && <span className="form-feedback form-feedback--error">{restartMsg}</span>}
+            </div>
+          )}
           {status?.lastError && (
             <span className="form-feedback form-feedback--error">{status.lastError}</span>
           )}

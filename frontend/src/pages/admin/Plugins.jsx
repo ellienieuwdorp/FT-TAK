@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
-import { getPlugins, togglePlugin, removePlugin, installPlugin, uploadPlugin, downloadPlugin } from '../../api.js';
+import { getPlugins, togglePlugin, restartPlugin, removePlugin, installPlugin, uploadPlugin, downloadPlugin } from '../../api.js';
 
 export default function Plugins() {
   const [plugins, setPlugins] = useState(null);
@@ -121,6 +121,16 @@ export default function Plugins() {
           >
             {busyId === p.id ? '…' : p.enabled ? (p.running ? 'Disable' : p.lastError ? 'Retry' : 'Disable') : 'Enable'}
           </button>
+          {p.enabled && (
+            <button
+              type="button"
+              className="toggle-btn toggle-btn--off"
+              disabled={busyId === p.id}
+              onClick={() => run(p.id, () => restartPlugin(p.id))}
+            >
+              {busyId === p.id ? '…' : 'Restart'}
+            </button>
+          )}
           <button
             type="button"
             className="toggle-btn toggle-btn--off"
