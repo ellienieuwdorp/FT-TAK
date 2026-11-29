@@ -13,7 +13,8 @@ MAPDATA="${MAPDATA:-/mapdata}"
 JOBS="$MAPDATA/jobs"
 OUT="$MAPDATA/packages"
 WORK="$MAPDATA/work"
-mkdir -p "$JOBS" "$OUT" "$WORK"
+SRC="$MAPDATA/sources"   # Planetiler downloads (extracts, natural-earth, water) — cached across builds
+mkdir -p "$JOBS" "$OUT" "$WORK" "$SRC"
 
 echo "map-builder: watching $JOBS (Planetiler $(java -jar /planetiler.jar --version 2>/dev/null | head -1 || echo '?'))"
 
@@ -48,14 +49,14 @@ while true; do
         --minzoom="$minz" --maxzoom="$maxz" \
         ${bounds:+--bounds="$bounds"} \
         --output="$tmpout" \
-        --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
+        --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
       rc=$?
     elif [ -n "$bounds" ]; then
       java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area=planet --download --bounds="$bounds" \
         --minzoom="$minz" --maxzoom="$maxz" \
         --output="$tmpout" \
-        --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
+        --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
       rc=$?
     else
       echo "job $id has neither area nor bounds" > "$log"; rc=2
