@@ -46,11 +46,10 @@ public sealed class GatewayPresenceService(
     private static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan StaleWindow = TimeSpan.FromHours(24);
 
-    // Marker colours. The web map (TakMap.jsx) colours a marker dot straight
-    // from the <fticon color="…"/> CSS string (value="dot" forces a plain dot,
-    // bypassing the 2525 symbol/affiliation colour); ATAK colours the same
-    // marker from the standard <color argb="…"/> signed-int detail. We emit
-    // BOTH so the one marker renders green/grey on every surface.
+    // Marker colours. The web map (TakMap.jsx) draws the <fticon value="antenna"/>
+    // glyph tinted to the <fticon color="…"/> CSS string; ATAK colours the same
+    // marker from the standard <color argb="…"/> signed-int detail. We emit BOTH
+    // so the one antenna marker renders green/grey on every surface.
     private const string OnlineHex = "#2ECC71";
     private const string OfflineHex = "#9AA5B1";
     private const int OnlineArgb = unchecked((int)0xFF2ECC71); // -13710223
@@ -149,7 +148,7 @@ public sealed class GatewayPresenceService(
                $"<point lat=\"{N(lat)}\" lon=\"{N(lon)}\" hae=\"9999999\" ce=\"9999999\" le=\"9999999\"/>" +
                "<detail>" +
                $"<contact callsign=\"{X(callsign)}\"/>" +
-               $"<fticon value=\"dot\" color=\"{hex}\"/>" +
+               $"<fticon value=\"antenna\" color=\"{hex}\"/>" +
                $"<color argb=\"{argb}\"/>" +
                $"<remarks>{X(Remarks(g, now))}</remarks>" +
                "</detail></event>";

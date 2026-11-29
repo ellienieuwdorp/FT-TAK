@@ -1153,6 +1153,10 @@ const FEED_SVG = {
     '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
   video:
     '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>',
+  // CoT gateway presence marker — a broadcast antenna/tower, tinted to the pin
+  // colour (green online / grey offline) by the fticon color.
+  antenna:
+    '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 4a2 2 0 0 0-1 3.73L7 21h2l.9-3h4.2l.9 3h2L13 7.73A2 2 0 0 0 12 4zm-1.5 12L12 11l1.5 5h-3z"/><path d="M5.6 5.6 4.2 4.2a11 11 0 0 0 0 15.6l1.4-1.4a9 9 0 0 1 0-12.8zm12.8 0a9 9 0 0 1 0 12.8l1.4 1.4a11 11 0 0 0 0-15.6l-1.4 1.4z"/></svg>',
 };
 
 function buildMarkerEl(pin) {
