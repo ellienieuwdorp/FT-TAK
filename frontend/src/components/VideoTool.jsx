@@ -100,7 +100,7 @@ function toBody(f) {
   };
 }
 
-function feedUrl(f) {
+export function feedUrl(f) {
   const path = String(f.path ?? '').replace(/^\//, '');
   return `${f.protocol}://${f.address}:${f.port}/${path}`;
 }
@@ -129,9 +129,13 @@ export function isBrowserPlayable(f) {
  * Safari; hls.js (lazy-loaded) covers HLS in Chrome/Firefox. RTSP/RTMP cannot
  * play in a browser — callers show the "Plays in ATAK / VLC" note instead.
  */
-export function StreamPlayer({ url, protocol, height }) {
+export function StreamPlayer({ url, protocol, height, muted = true }) {
   const videoRef = useRef(null);
   const [err, setErr] = useState(null);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.muted = muted;
+  }, [muted]);
 
   useEffect(() => {
     const el = videoRef.current;
