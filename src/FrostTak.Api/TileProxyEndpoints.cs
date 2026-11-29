@@ -40,6 +40,11 @@ public static class TileProxyEndpoints
     {
         ["osm"] = ("https://tile.openstreetmap.org/{z}/{x}/{y}.png", "image/png", 19),
         ["esri"] = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", "image/jpeg", 19),
+        // Esri World Topographic Map (contours, shaded relief, place labels) —
+        // same provider and {z}/{y}/{x} scheme as the imagery basemap, global and
+        // key-free. A first-class topo source so an AO can be drawn as an offline
+        // TOPO map and packaged for ATAK exactly like the satellite imagery.
+        ["topo"] = ("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", "image/jpeg", 19),
         // Terrarium-encoded elevation for the web map's 3D terrain: AWS open
         // Terrain Tiles — key-free, public, global to z15. Cached and served
         // through the same proxy as the basemaps, so 3D works offline once a
@@ -113,6 +118,7 @@ public static class TileProxyEndpoints
     {
         yield return ("osm", "OpenStreetMap", 19);
         yield return ("esri", "Esri World Imagery", 19);
+        yield return ("topo", "Esri World Topo", 19);
         // The 3D-terrain DEM is downloadable too: a bbox download primes the
         // /api/tiles/terrarium cache the web map's terrain source reads from, so
         // 3D keeps working offline, and the area can be exported as a package.

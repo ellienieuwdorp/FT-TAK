@@ -107,6 +107,13 @@ const SOURCES = {
     maxzoom: 19,
     attribution: 'Esri, Maxar',
   },
+  topo: {
+    type: 'raster',
+    tiles: [tileProxyUrl('topo')],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: 'Esri, USGS, NOAA — topographic',
+  },
   [TERRAIN_SOURCE]: {
     type: 'raster-dem',
     tiles: [tileProxyUrl('terrarium')],
@@ -232,6 +239,7 @@ const BASEMAPS = [
   { id: 'street', label: 'Street', icon: '🗺', source: 'osm', paint: {} },
   { id: 'dark', label: 'Dark', icon: '🌙', source: 'osm', paint: { 'raster-brightness-max': 0.7, 'raster-saturation': -0.35 } },
   { id: 'satellite', label: 'Satellite', icon: '🛰', source: 'esri', paint: {} },
+  { id: 'topo', label: 'Topo', icon: '🏔', source: 'topo', paint: {} },
 ];
 const DEFAULT_BASE = 'street';
 
