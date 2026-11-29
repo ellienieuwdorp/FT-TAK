@@ -832,9 +832,9 @@ function trackDotRadius(factor) {
 // no sprite asset to ship.
 function registerLabelChipImage(map) {
   if (map.hasImage('tak-label-chip')) return;
-  const w = 32;
-  const h = 24;
-  const r = 6;
+  const w = 28;
+  const h = 18;
+  const r = 5;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -913,15 +913,22 @@ function ensureTrackLayers(map) {
       'text-allow-overlap': false,
       'text-optional': true,
       // Dark pill behind the text (flight-tracker style) — stretches to fit
-      // whatever the callsign+altitude string needs, corners stay crisp.
+      // whatever the callsign+altitude string needs, corners stay crisp. Tight
+      // padding matches the DOM .tak-marker__label pill (1px 5px).
       'icon-image': 'tak-label-chip',
       'icon-text-fit': 'both',
-      'icon-text-fit-padding': [5, 7, 5, 7],
+      'icon-text-fit-padding': [1, 5, 1, 5],
       'icon-allow-overlap': false,
       'icon-optional': true,
     },
     paint: {
-      'text-color': '#f3f6f8',
+      // White + a tight same-colour halo thickens the glyphs to read as BOLD,
+      // matching the DOM label's font-weight:700 (only the Regular glyph stack
+      // is self-hosted, so this is how we get weight without a bold fontstack).
+      'text-color': '#ffffff',
+      'text-halo-color': '#ffffff',
+      'text-halo-width': 1,
+      'text-halo-blur': 0,
     },
   });
 }
