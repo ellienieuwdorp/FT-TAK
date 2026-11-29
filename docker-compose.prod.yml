@@ -53,5 +53,26 @@ services:
       - api
     restart: unless-stopped
 
+  # Video gateway: RTSP/RTMP in, WebRTC/HLS out, FT-TAK-authed (see
+  # docker/mediamtx.yml + docs/MEDIAMTX-INTEGRATION.md). Additive — the api/web/
+  # db stack runs unchanged if this is absent. Recordings share the api's
+  # /data/videos/recordings volume so the existing Recordings tab lists them.
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    environment:
+      MTX_HOOK_SECRET: "${MEDIAMTX_HOOK_SECRET:-change-me}"
+    volumes:
+      - ./docker/mediamtx.yml:/mediamtx.yml:ro
+      - ./.data/videos/recordings:/recordings
+    ports:
+      - "8554:8554"             # RTSP (publish from ATAK / pull cameras)
+      - "1935:1935"             # RTMP publish
+      - "127.0.0.1:8888:8888"   # HLS   (nginx fronts this for the web player)
+      - "8889:8889"             # WebRTC/WHEP (browser preview)
+      - "8189:8189/udp"         # WebRTC ICE
+    depends_on:
+      - api
+    restart: unless-stopped
+
 volumes:
   fttak-pg:

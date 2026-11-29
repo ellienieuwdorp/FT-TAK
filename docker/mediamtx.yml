@@ -1,0 +1,58 @@
+# MediaMTX config for FT-TAK video — RTSP/RTMP/WebRTC/HLS gateway with FT-TAK
+# auth and publish auto-registration (OpenTAKServer-style).
+#
+# Auth: every publish/read is authorized by FT-TAK over HTTP — MediaMTX POSTs
+# the credentials + path + action to the api, which validates the FT-TAK user
+# (or a per-feed stream key) and returns 2xx to allow, 401 to deny. No MediaMTX
+# user list to keep in sync; FT-TAK accounts ARE the video accounts.
+#
+# Publish lifecycle: when a stream goes live MediaMTX calls runOnReady, which
+# pokes the api so the published path auto-appears as a b-i-v video feed on the
+# map; runOnNotReady tears it down. The web player reads the same path over
+# WebRTC (WHEP, sub-second) or HLS.
+
+logLevel: info
+logDestinations: [stdout]
+
+# --- auth: delegate every action to FT-TAK ---
+authMethod: http
+# api is the FT-TAK container on the compose network; this endpoint validates
+# {user,password,ip,action,path,protocol,id,query} and 200/401s.
+authHTTPAddress: http://api:8080/api/mediamtx/auth
+# Exclude the auth endpoint itself from auth loops; internal hooks use a shared
+# secret header instead (set via MTX_* env / the api's MediaMtx:HookSecret).
+
+# --- protocols ---
+rtsp: true
+rtspAddress: :8554
+rtmp: true
+rtmpAddress: :1935
+hls: true
+hlsAddress: :8888
+hlsVariant: lowLatency
+webrtc: true
+webrtcAddress: :8889
+# WHEP/WHIP need the ICE host advertised; set WEBRTC_ADDITIONAL_HOSTS to the
+# public hostname in compose (tak.mattronix.nl) so browsers can reach the media.
+webrtcAdditionalHosts: [tak.mattronix.nl]
+
+# --- recording: write where FT-TAK's Recordings tab already reads ---
+# {DataDir}/videos/recordings/<path>/<timestamp>.mp4 — the api lists these via
+# GET /api/videos/recordings. Recording is opt-in per path (the publish hook
+# flips record:true on paths an operator marked for recording).
+record: false
+recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+recordFormat: fmp4
+recordSegmentDuration: 1h
+recordDeleteAfter: 0s
+
+pathDefaults:
+  # On a read request for a path with no publisher, MediaMTX can pull from the
+  # feed's upstream RTSP (set per-path by the publish/register hook) so external
+  # cameras proxy on demand without a standing process.
+  runOnReady: curl -sf -H "X-MediaMTX-Hook: $MTX_HOOK_SECRET" -d "path=$MTX_PATH&action=ready&source=$MTX_SOURCE_TYPE" http://api:8080/api/mediamtx/notify
+  runOnReadyRestart: false
+  runOnNotReady: curl -sf -H "X-MediaMTX-Hook: $MTX_HOOK_SECRET" -d "path=$MTX_PATH&action=notReady" http://api:8080/api/mediamtx/notify
+
+paths:
+  all_others:
