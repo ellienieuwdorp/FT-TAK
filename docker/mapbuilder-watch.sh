@@ -4,8 +4,12 @@
 #   area   = a Geofabrik region name (e.g. "monaco", "netherlands") — Planetiler
 #            downloads the OSM extract; OR
 #   bounds = "minLon,minLat,maxLon,maxLat" used with the planet source (clipped).
-# Output:   packages/<name>.mbtiles  (vector tiles, OpenMapTiles schema → has
-#           building footprints + render_height for client-side 3D extrusion).
+# Output:   packages/<name>.mbtiles  (vector tiles — ONLY the OpenMapTiles
+#           `building` layer, via --only_layers=building: footprints +
+#           render_height for client-side 3D extrusion. These packages exist
+#           solely to drive the web map's 3D Buildings overlay, so dropping the
+#           other ~15 layers shrinks each tile ~10× and makes them load fast —
+#           especially on a cold page refresh.)
 # Status:   jobs/<id>.status  = {"state":"queued|running|done|failed","at":ISO,"detail":...}
 #           While a build runs the status is refreshed every few seconds with the
 #           working-set size + the last Planetiler log line, so the UI can show
@@ -84,6 +88,7 @@ while true; do
       run_with_heartbeat "$id" "$log" \
         java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area="$area" --download \
+        --only_layers=building \
         --minzoom="$minz" --maxzoom="$maxz" \
         ${bounds:+--bounds="$bounds"} \
         --output="$tmpout" \
@@ -93,6 +98,7 @@ while true; do
       run_with_heartbeat "$id" "$log" \
         java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area=planet --download --bounds="$bounds" \
+        --only_layers=building \
         --minzoom="$minz" --maxzoom="$maxz" \
         --output="$tmpout" \
         --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
