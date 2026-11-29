@@ -167,7 +167,12 @@ function applyTerrain(map, on) {
 function applyBuildings(map, names) {
   if (!map) return;
   if (!map.isStyleLoaded()) {
-    map.once('load', () => applyBuildings(map, names));
+    // NOT once('load'): on a refresh the load event has already fired by the
+    // time the restore (terrain re-apply leaves isStyleLoaded() transiently
+    // false) calls this, so once('load') would never run and buildings would
+    // silently never appear. 'idle' re-fires every time the map settles, so it
+    // reliably catches the next ready moment.
+    map.once('idle', () => applyBuildings(map, names));
     return;
   }
   const want = Array.isArray(names) ? names : [];
