@@ -922,12 +922,13 @@ function ensureTrackLayers(map) {
       'icon-optional': true,
     },
     paint: {
-      // White + a tight same-colour halo thickens the glyphs to read as BOLD,
-      // matching the DOM label's font-weight:700 (only the Regular glyph stack
-      // is self-hosted, so this is how we get weight without a bold fontstack).
+      // Crisp white on the dark chip, with a THIN DARK outline for edge
+      // legibility. (A same-colour white halo was tried for faux-bold but it
+      // bled white-on-white and made the text unreadable — real bold needs a
+      // Noto Sans Bold glyph stack, which isn't self-hosted yet.)
       'text-color': '#ffffff',
-      'text-halo-color': '#ffffff',
-      'text-halo-width': 1,
+      'text-halo-color': 'rgba(8, 10, 13, 0.9)',
+      'text-halo-width': 0.8,
       'text-halo-blur': 0,
     },
   });
