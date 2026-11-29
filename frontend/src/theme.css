@@ -3965,6 +3965,33 @@ body {
   font-size: 12px;
 }
 
+/* ---- Dispatch: recent channel-toggle activity feed ---- */
+.dispatch-feed__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-panel);
+  font-size: 12px;
+}
+
+.dispatch-feed__row:last-child { border-bottom: none; }
+
+.dispatch-feed__detail {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dispatch-feed__time {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
 /* ---------- Forms ---------- */
 
 .form {
@@ -4888,7 +4915,31 @@ body {
 .wall__dot { width: 7px; height: 7px; border-radius: 50%; background: #35c36b; box-shadow: 0 0 6px #35c36b; }
 .wall__empty { flex: 1; display: grid; place-items: center; color: var(--ink-muted, #8faba6); padding: 40px; text-align: center; }
 
-/* ---- Map Studio dual-sidebar ---- */
+/* ---- Map Studio operator-map tool (left + right sidebars) ---- */
+.studio-tool {
+  position: absolute; top: 12px; z-index: 22; width: 320px;
+  max-height: calc(100% - 28px); display: flex; flex-direction: column;
+  background: var(--surface-float, #11191f); border: 1px solid var(--border-panel, #26303a);
+  border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.studio-tool--left { left: 60px; }
+.studio-tool--right { right: 12px; }
+@media (max-width: 1100px) { .studio-tool--right { right: 58px; } }
+.studio-tool__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-bottom: 1px solid var(--line, #15302c);
+}
+.studio-tool__head strong { font-family: 'Lato', sans-serif; letter-spacing: .5px; }
+.studio-tool__body { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.studio-tool__seg { display: flex; gap: 6px; }
+.studio-tool__grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.studio-tool__label { font-family: 'Lato', sans-serif; font-size: 12px; letter-spacing: .5px; color: var(--ink-muted, #8faba6); text-transform: uppercase; }
+.studio-tool__row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line, #15302c); flex-wrap: wrap; }
+.studio-tool__row:last-child { border-bottom: 0; }
+.studio-tool__dim { font-size: 12px; color: var(--ink-muted, #8faba6); }
+.studio-tool__note { font-size: 12px; color: var(--ink-muted, #8faba6); line-height: 1.5; }
+
+/* ---- Map Studio dual-sidebar (admin page, kept) ---- */
 .studio { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 @media (max-width: 960px) { .studio { grid-template-columns: 1fr; } }
 .studio__col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

@@ -34,6 +34,7 @@ import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
 import ElevationTool from './ElevationTool.jsx';
 import VideoTool from './VideoTool.jsx';
+import MapStudioTool from './MapStudioTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -3423,6 +3424,7 @@ export default function TakMap({
           missionNames={missionNames}
           onMissionsChanged={onMissionsChanged}
         />
+        <MapStudioTool map={styleLoaded ? mapRef.current : null} />
         <div className="map-rail__sep" />
         <button
           type="button"
