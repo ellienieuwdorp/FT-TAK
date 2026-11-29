@@ -25,6 +25,14 @@ authMethod: http
 # api is the FT-TAK container on the compose network; this endpoint validates
 # {user,password,ip,action,path,protocol,id,query} and 200/401s.
 authHTTPAddress: http://api:8080/api/mediamtx/auth
+# The control API / metrics / pprof are internal-only (:9997, not published to
+# the host) — exclude them from the HTTP auth so FT-TAK's own control-API poll
+# (MediaMtxSyncService) and the manager page aren't blocked by the publish/read
+# credential check.
+authHTTPExclude:
+- action: api
+- action: metrics
+- action: pprof
 # Exclude the auth endpoint itself from auth loops; internal hooks use a shared
 # secret header instead (set via MTX_* env / the api's MediaMtx:HookSecret).
 
