@@ -28,6 +28,29 @@ const PROTOCOLS = [
   { value: 'https', label: 'HTTPS' },
 ];
 
+// Standard port per scheme, used when a pasted URL names none.
+const SCHEME_PORTS = { rtsp: 554, rtsps: 554, rtmp: 1935, rtmps: 1935, http: 80, https: 443 };
+
+/**
+ * Parse a pasted stream URL ("rtsp://host:1935/app/stream") into form fields,
+ * so the Address box accepts whole URLs. Returns null for anything that isn't
+ * a recognisable stream URL — plain hostnames keep typing through unchanged.
+ * .m3u8 URLs map to HLS whatever their http(s) scheme.
+ */
+function parseFeedUrl(raw) {
+  const m = /^\s*([a-z][a-z0-9+.-]*):\/\/([^/\s:?#]+)(?::(\d+))?(\/?\S*)\s*$/i.exec(raw ?? '');
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const path = (m[4] ?? '').replace(/^\//, '');
+  const protocol = /\.m3u8(\?|$)/i.test(path) ? 'hls'
+    : scheme.startsWith('rtsp') ? 'rtsp'
+      : scheme.startsWith('rtmp') ? 'rtmp'
+        : scheme === 'https' ? 'https'
+          : null;
+  if (!protocol) return null;
+  return { protocol, address: m[2], port: m[3] ? Number(m[3]) : SCHEME_PORTS[scheme] ?? 554, path };
+}
+
 const BLANK = {
   alias: '', protocol: 'rtsp', address: '', port: 8554, path: '',
   roverPort: '', rtspReliable: false, networkTimeout: 10000, bufferTime: -1,
@@ -591,13 +614,17 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
               </label>
             </div>
             <label className="field">
-              <span className="field__label">Address (host/IP)</span>
+              <span className="field__label">Address (host/IP — or paste a full URL)</span>
               <input
                 className="field__input"
                 required
                 value={editing.address}
-                onChange={(e) => setEditing({ ...editing, address: e.target.value })}
-                placeholder="cam.example.lan"
+                onChange={(e) => {
+                  // A pasted rtsp://host:port/path fans out across the form.
+                  const parsed = parseFeedUrl(e.target.value);
+                  setEditing(parsed ? { ...editing, ...parsed } : { ...editing, address: e.target.value });
+                }}
+                placeholder="cam.example.lan or rtsp://host:554/stream"
               />
             </label>
             <label className="field">
