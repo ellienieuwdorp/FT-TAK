@@ -1318,10 +1318,10 @@ function MarkerForm({ draft, onClose, onDone }) {
 // The Layers-panel "Download new area" flow: after the admin drags a box, this
 // dialog picks source/zooms, shows the server's tile estimate, and queues the
 // download (it lands in Admin → Offline Maps, and in the Layers panel when done).
-function AreaDownloadForm({ area, onClose }) {
+function AreaDownloadForm({ area, defaultSource, onClose }) {
   const [name, setName] = useState('');
   const [sources, setSources] = useState([]);
-  const [source, setSource] = useState('osm');
+  const [source, setSource] = useState(defaultSource || 'osm');
   const [minZoom, setMinZoom] = useState('10');
   const [maxZoom, setMaxZoom] = useState('14');
   const [estimate, setEstimate] = useState(null);
@@ -1737,6 +1737,7 @@ export default function TakMap({
   const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
+  const [areaSource, setAreaSource] = useState(null); // source preselected when the area tool was armed (e.g. 'terrarium' for terrain)
   const [activeBase, setActiveBase] = useState(savedBase()); // selected layer id
   const menuElRef = useRef(null);
   const openMenuRef = useRef(null); // map-level opener (map/shape targets)
@@ -3908,6 +3909,23 @@ export default function TakMap({
               Drapes any base map over real elevation. Pairs with satellite or topo.
               In 3D, aircraft and vessels render as 3D models; 3D+ models units and markers too.
             </div>
+            {isAdminUser && (
+              <button
+                type="button"
+                className="btn btn--sm"
+                style={{ width: '100%', marginTop: 8 }}
+                title="Download this area's elevation (DEM) tiles so 3D terrain works offline — and package it for ATAK"
+                onClick={() => {
+                  toggleLayers(false);
+                  setAddMode(false);
+                  setDraft(null);
+                  setAreaSource('terrarium'); // the DEM tile-proxy source id (TileProxyEndpoints alias)
+                  setSelectMode('area');
+                }}
+              >
+                ⤓ Save terrain offline — drag a box
+              </button>
+            )}
           </div>
 
           <div className="layers-grp">
@@ -4079,12 +4097,13 @@ export default function TakMap({
               {isAdminUser && (
                 <button
                   type="button"
-                  className="layers-panel__add"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                  className="btn btn--sm"
+                  style={{ width: '100%', marginTop: 6 }}
                   onClick={() => {
                     toggleLayers(false);
                     setAddMode(false);
                     setDraft(null);
+                    setAreaSource(null); // pick any source in the form (defaults to OSM)
                     setSelectMode('area');
                   }}
                 >
@@ -4099,7 +4118,7 @@ export default function TakMap({
       )}
 
 
-      {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
+      {areaDraft && <AreaDownloadForm area={areaDraft} defaultSource={areaSource} onClose={() => setAreaDraft(null)} />}
 
       {draft && (
         <MarkerForm key={draft.id} draft={draft} onClose={exitPlacement} onDone={exitPlacement} />
