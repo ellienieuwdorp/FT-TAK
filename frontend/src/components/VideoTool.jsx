@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   getVideos, createVideo, updateVideo, deleteVideo, sendVideo, addVideoToMission,
   getVideoRecordings, fetchRecordingBlob, deleteVideoRecording, downloadVideoRecording,
-  getChannels, getToken,
+  getChannels, getToken, getRecordingState, setFeedRecord,
 } from '../api.js';
 import { coord, dateTime } from '../format.js';
 
@@ -122,6 +122,15 @@ export function playbackUrl(f) {
 /** True when the feed can play in a browser (HLS/HTTPS or the gateway proxy). */
 export function isBrowserPlayable(f) {
   return BROWSER_PLAYABLE.has(f.protocol);
+}
+
+/** The MediaMTX gateway path name for a gateway feed (recordable), else null. */
+export function gatewayPath(f) {
+  if (f.protocol === 'hls' && Number(f.port) === 8888) {
+    return String(f.path ?? '').replace(/\/index\.m3u8$/i, '').replace(/^\//, '');
+  }
+  if (String(f.uid ?? '').startsWith('mtx-')) return f.uid.slice(4);
+  return null;
 }
 
 /**
@@ -340,6 +349,21 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
   const [editing, setEditing] = useState(null); // editor form state, null = closed
   const [placing, setPlacing] = useState(false); // armed: next map click sets position
   const [placeFeed, setPlaceFeed] = useState(null); // armed: next map click positions THIS feed directly
+  const [recState, setRecState] = useState({ all: false, paths: [] }); // gateway recording state
+  const loadRecState = async () => {
+    const r = await getRecordingState();
+    if (r) setRecState({ all: !!r.all, paths: Array.isArray(r.paths) ? r.paths : [] });
+  };
+  const isRecording = (f) => {
+    const p = gatewayPath(f);
+    return !!p && (recState.all || recState.paths.includes(p));
+  };
+  const toggleRecord = async (f) => {
+    const p = gatewayPath(f);
+    if (!p) return;
+    await setFeedRecord(p, !isRecording(f));
+    loadRecState();
+  };
   const [watchers, setWatchers] = useState([]); // feeds being played, each its own window
   const openWatch = (feed) => setWatchers((w) => (w.some((x) => x.id === feed.id) ? w : [...w, feed]));
   const toggleWatch = (feed) =>
@@ -376,9 +400,11 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
     if (!open) return undefined;
     loadFeeds();
     loadRecordings();
+    loadRecState();
     const t = setInterval(() => {
       loadFeeds();
       loadRecordings();
+      loadRecState();
     }, 10000);
     return () => clearInterval(t);
   }, [open]);
@@ -660,6 +686,18 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
                     >
                       {placeFeed?.id === f.id ? '◎…' : '◎'}
                     </button>
+                    {gatewayPath(f) && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        style={isRecording(f) ? { color: '#ff5a5a' } : undefined}
+                        onClick={() => toggleRecord(f)}
+                        title={recState.all ? 'Recording (all streams)' : isRecording(f) ? 'Stop recording' : 'Record this feed'}
+                        disabled={recState.all}
+                      >
+                        ⏺
+                      </button>
+                    )}
                     <button type="button" className="btn btn--ghost btn--sm" onClick={() => openEditor(f)} title="Edit">
                       ✎
                     </button>

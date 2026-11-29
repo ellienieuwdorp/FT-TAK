@@ -66,6 +66,70 @@ public sealed class MediaMtxClient
         }
     }
 
+    /// <summary>Record a single path on/off (add-or-patch its config; record
+    /// options inherit pathDefaults). Independent of the global record toggle.</summary>
+    public async Task<bool> SetPathRecordAsync(string path, bool on, CancellationToken ct)
+    {
+        var json = $"{{\"record\": {(on ? "true" : "false")}}}";
+        var url = $"{_base}/v3/config/paths";
+        var enc = Uri.EscapeDataString(path);
+        try
+        {
+            using var patch = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            var resp = await _http.PatchAsync($"{url}/patch/{enc}", patch, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                return true;
+            }
+
+            // Path has no explicit config yet (it matches all_others) — add one.
+            using var add = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            var resp2 = await _http.PostAsync($"{url}/add/{enc}", add, ct);
+            return resp2.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>(allRecording, explicitly-recording path names) from the gateway config.</summary>
+    public async Task<(bool All, HashSet<string> Paths)> RecordingStateAsync(CancellationToken ct)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var all = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(await _http.GetStringAsync($"{_base}/v3/config/paths/list", ct));
+            if (doc.RootElement.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var it in items.EnumerateArray())
+                {
+                    if (!it.TryGetProperty("record", out var r) || r.ValueKind != JsonValueKind.True)
+                    {
+                        continue;
+                    }
+
+                    var name = it.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                    if (name is "all" or "all_others")
+                    {
+                        all = true;
+                    }
+                    else if (name.Length > 0)
+                    {
+                        set.Add(name);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // gateway unreachable — report nothing recording
+        }
+
+        return (all, set);
+    }
+
     public async Task<IReadOnlyList<MediaMtxPath>> PathsAsync(CancellationToken ct)
     {
         try

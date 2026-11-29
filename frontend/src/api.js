@@ -1064,6 +1064,16 @@ export function saveMediaMtxSettings(body) {
   return sendJson('PUT', '/mediamtx/settings', body);
 }
 
+/** Recording state: { all, paths } — all-streams flag + per-path names. */
+export function getRecordingState() {
+  return getJson('/mediamtx/recording');
+}
+
+/** Start/stop recording one gateway path. */
+export function setFeedRecord(path, on) {
+  return sendJson('PUT', `/mediamtx/record/${encodeURIComponent(path)}`, { on });
+}
+
 /** Register a video stream; returns the created stream. */
 export function createVideo(body) {
   return sendJson('POST', '/videos', body);

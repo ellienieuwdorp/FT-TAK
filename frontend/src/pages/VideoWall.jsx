@@ -4,8 +4,8 @@
 // new live feeds don't barge in). All view state is per-browser (localStorage).
 
 import { useEffect, useRef, useState } from 'react';
-import { getVideos, getToken } from '../api.js';
-import { StreamPlayer, playbackUrl, feedUrl, isBrowserPlayable } from '../components/VideoTool.jsx';
+import { getVideos, getToken, getRecordingState, setFeedRecord } from '../api.js';
+import { StreamPlayer, playbackUrl, feedUrl, isBrowserPlayable, gatewayPath } from '../components/VideoTool.jsx';
 
 const LAYOUTS = [1, 2, 3, 4];
 const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -21,7 +21,12 @@ export default function VideoWall() {
   const [menu, setMenu] = useState(null); // { x, y, feed }
   const [muted, setMuted] = useState({}); // id -> bool
   const [nonce, setNonce] = useState({}); // id -> number (reload key)
+  const [recState, setRecState] = useState({ all: false, paths: [] });
   const cellRefs = useRef({});
+  const isRecording = (f) => {
+    const p = gatewayPath(f);
+    return !!p && (recState.all || recState.paths.includes(p));
+  };
 
   useEffect(() => {
     if (!getToken()) { window.location.href = '/'; return undefined; }
@@ -29,6 +34,8 @@ export default function VideoWall() {
     const load = async () => {
       const list = await getVideos();
       if (alive && Array.isArray(list)) setFeeds(list.filter(isBrowserPlayable));
+      const r = await getRecordingState();
+      if (alive && r) setRecState({ all: !!r.all, paths: Array.isArray(r.paths) ? r.paths : [] });
     };
     load();
     const t = setInterval(load, 5000);
@@ -67,6 +74,13 @@ export default function VideoWall() {
       else save('fttak.wall.selected', selected.filter((id) => id !== f.id), setSelected);
     },
     copy: (f) => navigator.clipboard?.writeText(feedUrl(f)),
+    record: async (f) => {
+      const p = gatewayPath(f);
+      if (!p) return;
+      await setFeedRecord(p, !isRecording(f));
+      const r = await getRecordingState();
+      if (r) setRecState({ all: !!r.all, paths: Array.isArray(r.paths) ? r.paths : [] });
+    },
   };
 
   return (
@@ -119,7 +133,7 @@ export default function VideoWall() {
               onContextMenu={(e) => onContext(e, f)}>
               <StreamPlayer key={`${f.id}:${nonce[f.id] ?? 0}`} url={playbackUrl(f)} protocol={f.protocol}
                 height="100%" muted={muted[f.id] ?? true} />
-              <div className="wall__label"><span className="wall__dot" /> {f.alias}</div>
+              <div className="wall__label"><span className="wall__dot" /> {f.alias}{isRecording(f) && <span style={{ color: '#ff5a5a', marginLeft: 6, fontWeight: 700 }}>● REC</span>}</div>
             </div>
           ))}
         </div>
@@ -132,6 +146,12 @@ export default function VideoWall() {
           <button type="button" onClick={() => { act.toggleMute(menu.feed); setMenu(null); }}>
             {(muted[menu.feed.id] ?? true) ? '🔊 Unmute' : '🔇 Mute'}
           </button>
+          {gatewayPath(menu.feed) && (
+            <button type="button" disabled={recState.all}
+              onClick={() => { act.record(menu.feed); setMenu(null); }}>
+              {recState.all ? '⏺ Recording (all)' : isRecording(menu.feed) ? '⏹ Stop recording' : '⏺ Record'}
+            </button>
+          )}
           <button type="button" onClick={() => { act.copy(menu.feed); setMenu(null); }}>⧉ Copy stream URL</button>
           <button type="button" onClick={() => { act.hide(menu.feed); setMenu(null); }}>✕ Hide from wall</button>
         </div>

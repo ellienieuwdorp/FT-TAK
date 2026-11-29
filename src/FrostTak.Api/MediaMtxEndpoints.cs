@@ -37,6 +37,32 @@ public static class MediaMtxEndpoints
         // bare 200 means "this FT-TAK session may watch". Any signed-in user.
         api.MapGet("/validate", () => Results.Ok());
 
+        // Per-feed recording — authed operators can record a single stream from
+        // the Video tool or the wall (independent of the admin "record all").
+        api.MapGet("/recording", async (HttpContext ctx, MediaMtxClient client, CancellationToken ct) =>
+        {
+            if (ctx.Items["username"] is not string)
+            {
+                return Results.StatusCode(401);
+            }
+
+            var (all, paths) = await client.RecordingStateAsync(ct);
+            return Results.Ok(new { all, paths });
+        });
+
+        api.MapPut("/record/{path}", async (string path, HttpContext ctx, MediaMtxRecordRequest body,
+            MediaMtxClient client, AuditLog audit, CancellationToken ct) =>
+        {
+            if (ctx.Items["username"] is not string user)
+            {
+                return Results.StatusCode(401);
+            }
+
+            var ok = await client.SetPathRecordAsync(path, body.On, ct);
+            audit.Record(user, "video.record", path, body.On ? "started" : "stopped", Security.ClientIp.From(ctx), "web");
+            return ok ? Results.Ok(new { path, recording = body.On }) : Results.StatusCode(502);
+        });
+
         // Live streams on the gateway (admin MediaMTX Manager).
         api.MapGet("/paths", async (HttpContext ctx, MediaMtxClient client, CancellationToken ct) =>
             IsAdmin(ctx) ? Results.Ok(await client.PathsAsync(ct)) : Results.StatusCode(403));
@@ -176,5 +202,8 @@ public static class MediaMtxEndpoints
 }
 
 /// <summary>MediaMTX <c>authMethod: http</c> request body (JSON).</summary>
+/// <summary>Per-feed record toggle body.</summary>
+public sealed record MediaMtxRecordRequest(bool On);
+
 public sealed record MediaMtxAuthRequest(
     string? User, string? Password, string? Ip, string? Action, string? Path, string? Protocol, string? Id, string? Query);
