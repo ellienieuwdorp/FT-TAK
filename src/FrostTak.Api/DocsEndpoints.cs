@@ -35,7 +35,7 @@ public static class DocsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             var docs = Catalog
@@ -51,7 +51,7 @@ public static class DocsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             var entry = Catalog.FirstOrDefault(d => d.Id == doc);
@@ -108,11 +108,11 @@ public static class DocsEndpoints
     {
         if (ctx.Items["AuthToken"] is AuthToken stashed)
         {
-            return stashed.Role == "administrator";
+            return string.Equals(stashed.Role, "administrator", StringComparison.OrdinalIgnoreCase);
         }
 
         var bearer = AuthMiddleware.ExtractBearer(ctx);
         var token = bearer is null ? null : await tokens.GetAsync(bearer, ct);
-        return token?.Role == "administrator";
+        return string.Equals(token?.Role, "administrator", StringComparison.OrdinalIgnoreCase);
     }
 }

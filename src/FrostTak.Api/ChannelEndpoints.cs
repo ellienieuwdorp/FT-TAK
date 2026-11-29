@@ -71,7 +71,7 @@ public static class ChannelEndpoints
 
         api.MapDelete("/channels/{name}", async (
             string name, IAdminStore<Group> groups, IAdminStore<UserChannel> subs,
-            IChannelRouting routing, CancellationToken ct) =>
+            IAdminStore<GroupChannel> groupChannels, IChannelRouting routing, CancellationToken ct) =>
         {
             if (string.Equals(name, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase))
             {
@@ -82,6 +82,14 @@ public static class ChannelEndpoints
             foreach (var s in (await subs.ListAsync(ct)).Where(s => string.Equals(s.Channel, name, StringComparison.OrdinalIgnoreCase)))
             {
                 await subs.DeleteAsync(s.Id, ct);
+            }
+
+            // Group (team) grants referencing the channel must go too — otherwise
+            // routing keeps delivering it to the group's members via a dangling
+            // GroupChannel row that outlives the deleted channel.
+            foreach (var gc in (await groupChannels.ListAsync(ct)).Where(g => string.Equals(g.Channel, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                await groupChannels.DeleteAsync(gc.Id, ct);
             }
 
             await routing.RefreshAsync(ct);

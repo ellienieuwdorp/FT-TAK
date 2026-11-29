@@ -234,12 +234,22 @@ public static class AuthMiddleware
                 var found = await tokens.GetAsync(token, CancellationToken.None);
                 if (found is not null && found.ExpiresAt > clock.UtcNow)
                 {
-                    // Make the caller available to endpoints that audit who acted.
-                    ctx.Items["AuthToken"] = found;
-                    ctx.Items["username"] = found.Username;
-                    if (!await EnforceAdminWriteAsync(ctx, found)) return;
-                    await next();
-                    return;
+                    // Re-check the account on every request, exactly as the OTS
+                    // branch does: a disabled user's live token is dead
+                    // immediately (not only when it expires), and a role change
+                    // applies to tokens already issued. Make the caller
+                    // available to endpoints that audit who acted.
+                    var users = ctx.RequestServices.GetRequiredService<IAdminStore<User>>();
+                    var user = await users.GetAsync(found.UserId, CancellationToken.None);
+                    if (user is { Enabled: true })
+                    {
+                        found.Role = user.Role;
+                        ctx.Items["AuthToken"] = found;
+                        ctx.Items["username"] = found.Username;
+                        if (!await EnforceAdminWriteAsync(ctx, found)) return;
+                        await next();
+                        return;
+                    }
                 }
             }
 

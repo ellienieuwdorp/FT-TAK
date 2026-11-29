@@ -24,6 +24,17 @@ public sealed class SecurityGateTests(OtsParityFixture fx)
         return c.SendAsync(req);
     }
 
+    private static Task<HttpResponseMessage> GetBearer(HttpClient c, string path, string? token)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, path);
+        if (token is not null)
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return c.SendAsync(req);
+    }
+
     // Create a viewer (as admin) and return a logged-in viewer token.
     private async Task<string> NewViewerTokenAsync(string username)
     {
@@ -81,5 +92,36 @@ public sealed class SecurityGateTests(OtsParityFixture fx)
         var resp = await PostBearer(fx.Client, "/api/users", fx.AdminToken,
             new { username = "sec_admin_made", password = "GoodPass1", role = "operator" });
         Assert.Contains(resp.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.OK });
+    }
+
+    [Fact] // bug — an admin-only GET must 403 for a non-admin, not 500
+    public async Task Admin_only_get_is_403_for_viewer_and_200_for_admin()
+    {
+        var viewer = await NewViewerTokenAsync("sec_viewer_dev");
+        var vr = await GetBearer(fx.Client, "/api/dev/info", viewer);
+        Assert.Equal(HttpStatusCode.Forbidden, vr.StatusCode); // was 500 (Results.Forbid with no scheme)
+
+        var ar = await GetBearer(fx.Client, "/api/dev/info", fx.AdminToken);
+        Assert.Equal(HttpStatusCode.OK, ar.StatusCode);
+    }
+
+    [Fact] // bug — a deactivated user's live token is rejected immediately
+    public async Task Deactivated_user_token_is_rejected_on_native_routes()
+    {
+        var token = await NewViewerTokenAsync("sec_disabled_user");
+
+        // Works while enabled (a native, any-authenticated-user read).
+        var ok = await GetBearer(fx.Client, "/api/cot/recent", token);
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+
+        // Deactivate the account (token is deliberately left in the store).
+        var deact = await fx.Client.PostAsync(
+            OtsHttp.WithToken("/api/user/deactivate", fx.AdminToken),
+            OtsHttp.JsonBody(new { username = "sec_disabled_user" }));
+        Assert.Equal(HttpStatusCode.OK, deact.StatusCode);
+
+        // The same token must now be dead, not valid until expiry.
+        var dead = await GetBearer(fx.Client, "/api/cot/recent", token);
+        Assert.Equal(HttpStatusCode.Unauthorized, dead.StatusCode);
     }
 }

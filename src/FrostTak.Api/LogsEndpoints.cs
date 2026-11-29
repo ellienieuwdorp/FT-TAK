@@ -31,7 +31,7 @@ public static class LogsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             LogLevel? minLevel = null;

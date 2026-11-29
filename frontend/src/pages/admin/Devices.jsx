@@ -26,7 +26,7 @@ export default function Devices() {
   };
 
   const reload = async () => {
-    const e = await getEuds();
+    const e = await getEuds(true); // include stale so OFFLINE devices still list
     if (e) setEuds(e);
     loadBindings();
   };
@@ -34,7 +34,7 @@ export default function Devices() {
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const e = await getEuds();
+      const e = await getEuds(true); // include stale so OFFLINE devices still list
       if (alive && e) setEuds(e);
     };
     load();

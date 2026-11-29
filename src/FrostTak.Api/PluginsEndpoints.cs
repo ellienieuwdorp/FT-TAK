@@ -29,7 +29,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             if (file.Length == 0 || file.Length > 64 * 1024 * 1024)
@@ -57,7 +57,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             // Project a DTO — the raw row carries SettingsJson (plaintext secrets).
@@ -71,7 +71,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             return await host.RemoveAsync(id, ct) ? Results.Ok(new { removed = id }) : Results.NotFound();
@@ -82,7 +82,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             return await host.GetBundleAsync(id, ct) is { } bundle
@@ -95,7 +95,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             return await host.InstallBuiltInAsync(id, ct) ? Results.Ok(new { installed = id }) : Results.NotFound();
@@ -126,7 +126,7 @@ public static class PluginsEndpoints
         {
             if (!await IsAdminAsync(ctx, tokens, ct))
             {
-                return Results.Forbid();
+                return Results.StatusCode(403); // not Forbid(): no auth scheme is registered, so Forbid() 500s
             }
 
             if (!host.TryGet(id, out var plugin, out _, out _))

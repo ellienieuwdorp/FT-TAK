@@ -96,6 +96,8 @@ public static class SystemStatsEndpoints
                     uid = e.Uid,
                     callsign = e.Callsign,
                     platform = e.Platform,
+                    device = e.Device,
+                    os = e.Os,
                     version = e.TakVersion,
                     team = e.TeamName,
                     lastSeen = e.LastSeen,
