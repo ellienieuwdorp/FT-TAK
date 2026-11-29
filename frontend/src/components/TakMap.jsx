@@ -25,7 +25,7 @@ import {
   getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
   getGeofences, updateGeofence, deleteGeofence,
   getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayUrl,
-  getVideos, deleteVideo,
+  getVideos, deleteVideo, getMapPackages,
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
 import MapSettings from './MapSettings.jsx';
@@ -71,6 +71,13 @@ const VIDEO_BLUE = '#38bdf8';
 // which is what OSM's tile usage policy asks for. transformRequest (below)
 // attaches the bearer token the proxy requires.
 const tileProxyUrl = (source) => `${window.location.origin}/api/tiles/${source}/{z}/{x}/{y}`;
+
+// Map Studio's generated vector packages (OpenMapTiles schema, Planetiler) —
+// building footprints + render_height/render_min_height for 3D extrusion.
+// One source/layer pair, re-pointed at whichever package is selected.
+const BUILDINGS_SOURCE = 'studio-buildings';
+const BUILDINGS_LAYER = 'studio-buildings-3d';
+const buildingsTileUrl = (pkg) => `${window.location.origin}/api/mapstudio/tiles/${pkg}/{z}/{x}/{y}.pbf`;
 
 // The DEM source that drives 3D terrain. Declared in the style so it is always
 // available for setTerrain, but it fetches NO tiles until terrain is switched
@@ -145,6 +152,48 @@ function applyTerrain(map, on) {
     }
   } catch (err) {
     console.warn('3D terrain toggle failed', err);
+  }
+}
+
+/**
+ * Enable or disable the Map Studio 3D buildings layer, pointed at one
+ * generated package. Safe to call before the style finishes loading (same
+ * "Style is not done loading" hazard as applyTerrain) and idempotent —
+ * switching packages just removes and re-adds pointed at the new one.
+ */
+function applyBuildings(map, on, pkg) {
+  if (!map) return;
+  if (!map.isStyleLoaded()) {
+    map.once('load', () => applyBuildings(map, on, pkg));
+    return;
+  }
+  try {
+    if (map.getLayer(BUILDINGS_LAYER)) map.removeLayer(BUILDINGS_LAYER);
+    if (map.getSource(BUILDINGS_SOURCE)) map.removeSource(BUILDINGS_SOURCE);
+    if (on && pkg) {
+      map.addSource(BUILDINGS_SOURCE, { type: 'vector', tiles: [buildingsTileUrl(pkg)], minzoom: 0, maxzoom: 14 });
+      // minzoom 14 matches Planetiler/OpenMapTiles' own merge strategy (buildings
+      // are generalised below it) — extruding earlier just draws city-block blobs.
+      const firstNonBase = map.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+      map.addLayer({
+        id: BUILDINGS_LAYER,
+        type: 'fill-extrusion',
+        source: BUILDINGS_SOURCE,
+        'source-layer': 'building',
+        minzoom: 14,
+        paint: {
+          'fill-extrusion-color': ['coalesce', ['get', 'colour'], '#9aa5b1'],
+          // Most OSM buildings carry no height tag — Planetiler falls back to a
+          // floor-count/default estimate, so most extrusions are a generic box,
+          // not a surveyed height. Still reads far better than a flat footprint.
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.85,
+        },
+      }, firstNonBase);
+    }
+  } catch (err) {
+    console.warn('3D buildings toggle failed', err);
   }
 }
 const BASEMAPS = [
@@ -749,9 +798,46 @@ function trackDotRadius(factor) {
   return ['interpolate', ['linear'], ['zoom'], 3, 2.5 * factor, 10, 5 * factor, 14, 7 * factor];
 }
 
+// Dark rounded "chip" behind a track label (flight-tracker style), 9-sliced
+// so icon-text-fit can stretch it to whatever width the callsign+altitude
+// text needs while keeping the corners crisp. Drawn once onto a canvas —
+// no sprite asset to ship.
+function registerLabelChipImage(map) {
+  if (map.hasImage('tak-label-chip')) return;
+  const w = 32;
+  const h = 24;
+  const r = 8;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'rgba(10, 13, 16, 0.92)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(r, 0.5);
+  ctx.lineTo(w - r, 0.5);
+  ctx.arcTo(w - 0.5, 0.5, w - 0.5, r, r);
+  ctx.lineTo(w - 0.5, h - r);
+  ctx.arcTo(w - 0.5, h - 0.5, w - r, h - 0.5, r);
+  ctx.lineTo(r, h - 0.5);
+  ctx.arcTo(0.5, h - 0.5, 0.5, h - r, r);
+  ctx.lineTo(0.5, r);
+  ctx.arcTo(0.5, 0.5, r, 0.5, r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  map.addImage('tak-label-chip', ctx.getImageData(0, 0, w, h), {
+    stretchX: [[r, w - r]],
+    stretchY: [[r, h - r]],
+    content: [r, r, w - r, h - r],
+  });
+}
+
 /** Create the track source + circle/label layers once per map (idempotent). */
 function ensureTrackLayers(map) {
   if (map.getSource(TRACK_SOURCE)) return;
+  registerLabelChipImage(map);
   map.addSource(TRACK_SOURCE, {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
@@ -794,11 +880,16 @@ function ensureTrackLayers(map) {
       'text-anchor': 'top',
       'text-allow-overlap': false,
       'text-optional': true,
+      // Dark pill behind the text (flight-tracker style) — stretches to fit
+      // whatever the callsign+altitude string needs, corners stay crisp.
+      'icon-image': 'tak-label-chip',
+      'icon-text-fit': 'both',
+      'icon-text-fit-padding': [5, 7, 5, 7],
+      'icon-allow-overlap': false,
+      'icon-optional': true,
     },
     paint: {
-      'text-color': '#cfd6dd',
-      'text-halo-color': '#0b0d10',
-      'text-halo-width': 1.2,
+      'text-color': '#f3f6f8',
     },
   });
 }
@@ -1349,6 +1440,7 @@ export default function TakMap({
   const [bulkState, setBulkState] = useState(null); // transient feedback line
 
   // Layers drawer: closed unless the user left it open — remembered per browser.
+  const [studioOpen, setStudioOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(() => localStorage.getItem('fttak.map.layersOpen') === '1');
   const toggleLayers = (next) => {
     setLayersOpen((prev) => {
@@ -1366,6 +1458,9 @@ export default function TakMap({
   const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
   const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
   const [terrainOn, setTerrainOn] = useState(() => savedView()?.terrain === true); // 3D terrain mode
+  const [studioPackages, setStudioPackages] = useState([]); // Map Studio generated vector packages
+  const [buildingsOn, setBuildingsOn] = useState(() => savedView()?.buildings === true);
+  const [buildingsPkg, setBuildingsPkg] = useState(() => savedView()?.buildingsPkg ?? null);
   // View mode ('2d' | '3d' | '3dplus'): a saved view wins, else the
   // defaultMapMode map setting. The ref mirrors state for the once-registered
   // map handlers (TerrainControl, moveend persist, load restore).
@@ -1919,6 +2014,25 @@ export default function TakMap({
         }
         setMapSources(custom.map((s) => ({ id: s.id, name: s.name, type: sourceKind(s.webUrl) })));
         setOverlays((prev) => ({ ...prev, ...state }));
+      });
+
+      // Map Studio's generated vector packages (building footprints, Planetiler) —
+      // list them for the Layers panel's picker, and if the operator had 3D
+      // Buildings on last session, re-point it at the saved package (falling
+      // back to the newest one if that package was since deleted).
+      getMapPackages().then((pkgs) => {
+        if (!Array.isArray(pkgs)) return;
+        setStudioPackages(pkgs);
+        if (buildingsOn) {
+          const names = pkgs.map((p) => p.name);
+          const target = names.includes(buildingsPkg) ? buildingsPkg : names[0];
+          if (target) {
+            setBuildingsPkg(target);
+            applyBuildings(mapRef.current, true, target);
+          } else {
+            setBuildingsOn(false);
+          }
+        }
       });
 
       // Offline maps stored on the server become toggleable layers too, served
@@ -3261,6 +3375,22 @@ export default function TakMap({
   // (The 'terrain'-event sync effect that backs this checkbox lives above the
   // failed early-return with the other hooks — see the hooks-order rule there.)
 
+  // Map Studio 3D buildings: an overlay (not a view mode like terrain), so it
+  // can combine with any 2D/3D/3D+ mode. pkg defaults to whatever's currently
+  // selected (or the newest package) when just flipping the checkbox on.
+  const setBuildings3d = (on, pkg) => {
+    const target = pkg ?? buildingsPkg ?? studioPackages[0]?.name ?? null;
+    setBuildingsOn(on && !!target);
+    if (target) setBuildingsPkg(target);
+    applyBuildings(mapRef.current, on && !!target, target);
+    try {
+      const v = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ ...v, buildings: on && !!target, buildingsPkg: target }));
+    } catch {
+      /* storage disabled */
+    }
+  };
+
   // Overlay rows (Layers panel): checkbox toggles visibility, slider sets
   // raster opacity; both persist and apply to the live layer immediately.
   const patchOverlay = (id, patch) => {
@@ -3424,7 +3554,15 @@ export default function TakMap({
           missionNames={missionNames}
           onMissionsChanged={onMissionsChanged}
         />
-        <MapStudioTool map={styleLoaded ? mapRef.current : null} />
+        <button
+          type="button"
+          className={`map-rail__tool ${studioOpen ? 'map-rail__tool--active' : ''}`}
+          onClick={() => setStudioOpen((o) => !o)}
+          title="Map Studio — generate &amp; package vector maps"
+          aria-label="Map Studio"
+        >
+          🗺
+        </button>
         <div className="map-rail__sep" />
         <button
           type="button"
@@ -3591,6 +3729,48 @@ export default function TakMap({
             </div>
           </div>
 
+          <div className="layers-grp">
+            <div className="layers-grp__label">3D Buildings</div>
+            {studioPackages.length === 0 ? (
+              <div className="layers-panel__hint">
+                No vector packages yet — build one in Map Studio (the 🗺 map-rail tool) first.
+              </div>
+            ) : (
+              <>
+                <div className={`layer-src ${buildingsOn ? 'layer-src--on' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={buildingsOn}
+                    onChange={() => setBuildings3d(!buildingsOn)}
+                    aria-label="Toggle 3D buildings"
+                  />
+                  <span className="layer-src__name" title="Extruded building footprints from a Map Studio package">
+                    3D Buildings
+                  </span>
+                  <span style={{ flex: 1 }} />
+                  <span className="layer-opt__tag">vector</span>
+                </div>
+                {studioPackages.length > 1 && (
+                  <select
+                    className="field__input"
+                    style={{ margin: '4px 0 2px', fontSize: 12 }}
+                    value={buildingsPkg ?? ''}
+                    onChange={(e) => setBuildings3d(buildingsOn, e.target.value)}
+                    aria-label="3D buildings package"
+                  >
+                    {studioPackages.map((p) => (
+                      <option key={p.name} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                )}
+                <div className="layers-panel__hint">
+                  Most buildings carry no surveyed height — Planetiler estimates one, so expect a
+                  uniform box outside well-mapped cities, not true relief.
+                </div>
+              </>
+            )}
+          </div>
+
           {mapSources.length > 0 && (
             <div className="layers-grp">
               <div className="layers-grp__label">Map sources · from server</div>
@@ -3715,6 +3895,12 @@ export default function TakMap({
           <a className="layers-panel__add" href="/admin/mapsources">＋ Add source · Admin → Map Sources</a>
         </div>
       )}
+
+      <MapStudioTool
+        open={studioOpen}
+        map={styleLoaded ? mapRef.current : null}
+        onClose={() => setStudioOpen(false)}
+      />
 
       {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
 
