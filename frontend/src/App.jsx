@@ -10,6 +10,7 @@ import TopBar from './components/TopBar.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import AdminLayout from './components/AdminLayout.jsx';
 import Operator from './pages/Operator.jsx';
+import VideoWall from './pages/VideoWall.jsx';
 import MobileChat from './pages/MobileChat.jsx';
 import SetupWizard from './pages/SetupWizard.jsx';
 import Login from './pages/Login.jsx';
@@ -704,6 +705,7 @@ export default function App() {
               <Route path="docs" element={<Docs />} />
               <Route path="settings" element={<Settings />} />
             </Route>
+            <Route path="/wall" element={<VideoWall />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </ErrorBoundary>

@@ -108,7 +108,7 @@ function feedUrl(f) {
 // What the browser player actually loads: "hls" is a registry label, not a URL
 // scheme — fetch the manifest over https (hls:// would fail in hls.js and
 // Safari alike). Copy-URL keeps the raw feedUrl.
-function playbackUrl(f) {
+export function playbackUrl(f) {
   const path = String(f.path ?? '').replace(/^\//, '');
   // Gateway (MediaMTX) HLS is served same-origin through the web container's
   // /hls/ proxy (gated by the FT-TAK session); its port 8888 is internal only.
@@ -119,12 +119,17 @@ function playbackUrl(f) {
   return `${scheme}://${f.address}:${f.port}/${path}`;
 }
 
+/** True when the feed can play in a browser (HLS/HTTPS or the gateway proxy). */
+export function isBrowserPlayable(f) {
+  return BROWSER_PLAYABLE.has(f.protocol);
+}
+
 /**
  * Live stream player. Native <video> plays https sources everywhere and HLS in
  * Safari; hls.js (lazy-loaded) covers HLS in Chrome/Firefox. RTSP/RTMP cannot
  * play in a browser — callers show the "Plays in ATAK / VLC" note instead.
  */
-function StreamPlayer({ url, protocol, height }) {
+export function StreamPlayer({ url, protocol, height }) {
   const videoRef = useRef(null);
   const [err, setErr] = useState(null);
 
@@ -577,6 +582,15 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
                 Recordings ({recordings.length})
               </button>
             </div>
+            <a
+              className="btn btn--ghost btn--sm"
+              href="/wall"
+              target="_blank"
+              rel="noopener"
+              title="Open the video wall in a new tab"
+            >
+              ⧉ Wall
+            </a>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
