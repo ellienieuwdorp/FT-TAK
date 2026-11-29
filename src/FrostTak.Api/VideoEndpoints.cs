@@ -373,7 +373,7 @@ public static class VideoEndpoints
             v.RoverPort, v.RtspReliable, v.NetworkTimeout, v.BufferTime, now);
     }
 
-    private static async Task PublishFeedCotAsync(
+    internal static async Task PublishFeedCotAsync(
         VideoStream v, ICommandHandler<IngestCotCommand, IngestResult> ingest, ISystemClock clock, CancellationToken ct) =>
         await ingest.HandleAsync(new IngestCotCommand(BuildFeedCot(v, clock.UtcNow), "web:video"), ct);
 
@@ -383,7 +383,11 @@ public static class VideoEndpoints
         string uid, ICommandHandler<IngestCotCommand, IngestResult> ingest,
         Application.Ports.ICotStore cotStore, ISystemClock clock, CancellationToken ct)
     {
-        await ingest.HandleAsync(new IngestCotCommand(CotFactory.BuildDelete(uid, clock.UtcNow), "web:video"), ct);
+        // Resolve callsign/type BEFORE the journal forgets the uid below — the
+        // EVENTS feed needs it and can't safely look it up afterward.
+        var deleted = await cotStore.GetLatestByUidAsync(uid, ct);
+        await ingest.HandleAsync(
+            new IngestCotCommand(CotFactory.BuildDelete(uid, clock.UtcNow, deleted?.Callsign, deleted?.Type), "web:video"), ct);
         await cotStore.DeleteByUidAsync(uid, ct);
     }
 

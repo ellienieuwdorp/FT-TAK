@@ -31,6 +31,7 @@ services:
       FtTak__Database__ConnectionString: "Host=postgres;Database=fttak;Username=fttak;Password=fttak"
       FtTak__Tcp__Port: "8087"
       FtTak__Tls__Port: "8089"
+      MEDIAMTX_HOOK_SECRET: "${MEDIAMTX_HOOK_SECRET:-change-me}"
     ports:
       - "127.0.0.1:8080:8080"   # HTTP API/SignalR (nginx: 443 web + 8446 enroll)
       - "127.0.0.1:8087:8087"   # plaintext CoT (localhost only)

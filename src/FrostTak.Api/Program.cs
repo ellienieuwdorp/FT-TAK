@@ -532,6 +532,7 @@ app.MapHistoryFilesEndpoints(options);
 app.MapTypedCotEndpoints();
 FrostTak.Api.Geofencing.GeofenceEndpoints.MapGeofenceEndpoints(app);
 app.MapVideoEndpoints(options);
+app.MapMediaMtxEndpoints(options);
 app.MapMapSourceEndpoints(options);
 app.MapTileProxyEndpoints(options);
 app.MapAdminEndpoints();
