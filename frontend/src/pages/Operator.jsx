@@ -42,6 +42,14 @@ export default function Operator({
 }) {
   // Phones/small tablets start with the roster collapsed — the map is the point.
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 820);
+  // The map-rail Map Studio button only switches the roster's tab (Roster.jsx)
+  // — if the roster itself is collapsed that tab switch is invisible, so also
+  // expand it here.
+  useEffect(() => {
+    const onOpenStudio = () => setCollapsed(false);
+    window.addEventListener('fttak:open-studio', onOpenStudio);
+    return () => window.removeEventListener('fttak:open-studio', onOpenStudio);
+  }, []);
   const mapHandle = useRef(null); // live maplibre map (for roster "Go to")
   const [mapObj, setMapObj] = useState(null); // reactive handle for tools that need the map (Map Studio draw)
   const [chatTarget, setChatTarget] = useState(null); // { uid, callsign, ts } → Comms preselect
