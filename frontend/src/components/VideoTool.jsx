@@ -148,7 +148,10 @@ function StreamPlayer({ url, protocol, height }) {
             return;
           }
           hls = new Hls(gated ? {
+            // Same-origin, but be explicit so MediaMTX's Secure/SameSite=None/
+            // Partitioned cookieCheck cookie round-trips on the manifest retry.
             xhrSetup: (xhr) => {
+              xhr.withCredentials = true;
               const t = getToken();
               if (t) xhr.setRequestHeader('Authorization', `Bearer ${t}`);
             },
