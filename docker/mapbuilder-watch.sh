@@ -34,18 +34,22 @@ while true; do
     mv "$job" "$job.processing" 2>/dev/null || true
 
     set +e
+    # Planetiler flags (verified against the pinned jar): --area downloads a
+    # Geofabrik extract; --bounds clips (needs a source area — planet when only
+    # a box is given); output path is --output (format inferred from .mbtiles).
     if [ -n "$area" ]; then
       java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area="$area" --download \
         --minzoom="$minz" --maxzoom="$maxz" \
-        --mbtiles="$OUT/$name.mbtiles.tmp" \
+        ${bounds:+--bounds="$bounds"} \
+        --output="$OUT/$name.mbtiles.tmp" \
         --tmpdir="$WORK/$id" --force > "$log" 2>&1
       rc=$?
     elif [ -n "$bounds" ]; then
       java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
-        --osm-path=planet --bounds="$bounds" --download \
+        --area=planet --download --bounds="$bounds" \
         --minzoom="$minz" --maxzoom="$maxz" \
-        --mbtiles="$OUT/$name.mbtiles.tmp" \
+        --output="$OUT/$name.mbtiles.tmp" \
         --tmpdir="$WORK/$id" --force > "$log" 2>&1
       rc=$?
     else
