@@ -1074,6 +1074,36 @@ export function setFeedRecord(path, on) {
   return sendJson('PUT', `/mediamtx/record/${encodeURIComponent(path)}`, { on });
 }
 
+// ---- Map Studio (built-in vector tile generation + serving) ----------------
+
+/** Unified tile sources (proxy aliases + generated packages). */
+export function getMapStudioSources() {
+  return getJson('/mapstudio/sources');
+}
+
+/** Vector-tile build jobs. */
+export function getMapBuilds() {
+  return getJson('/mapstudio/jobs');
+}
+
+/** Queue a build: { name, area? (Geofabrik region), bounds? "minLon,minLat,maxLon,maxLat", minZoom?, maxZoom? }. */
+export function createMapBuild(body) {
+  return sendJson('POST', '/mapstudio/jobs', body);
+}
+
+export function cancelMapBuild(id) {
+  return sendJson('DELETE', `/mapstudio/jobs/${encodeURIComponent(id)}`);
+}
+
+/** Generated vector packages. */
+export function getMapPackages() {
+  return getJson('/mapstudio/packages');
+}
+
+export function deleteMapPackage(name) {
+  return sendJson('DELETE', `/mapstudio/packages/${encodeURIComponent(name)}`);
+}
+
 /** Register a video stream; returns the created stream. */
 export function createVideo(body) {
   return sendJson('POST', '/videos', body);

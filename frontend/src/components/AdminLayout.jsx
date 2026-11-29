@@ -52,6 +52,7 @@ const NAV = [
   { to: '/admin/datapackages', icon: '▣', label: 'Data Packages' },
   { to: '/admin/import', icon: '⬇', label: 'Import' },
   { to: '/admin/mapsources', icon: '▦', label: 'Map Sources' },
+  { to: '/admin/mapstudio', icon: '🗺', label: 'Map Studio' },
   { to: '/admin/offlinemaps', icon: '▧', label: 'Offline Maps' },
   { to: '/admin/elevation', icon: '⛰', label: 'Elevation' },
   { to: '/admin/packages', icon: '⇣', label: 'Packages' },

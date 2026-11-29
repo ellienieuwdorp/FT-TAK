@@ -1,0 +1,190 @@
+// Map Studio — FT-TAK's built-in tile studio. Left sidebar: generate a vector
+// map (Geofabrik region or a bounds box) via the Planetiler sidecar. Right
+// sidebar: build jobs + generated packages + the unified tile sources. Output
+// vector MBTiles carry building heights for the map's 3D Buildings layer and
+// are servable at /api/mapstudio/tiles/<name>/{z}/{x}/{y}.pbf.
+
+import { useEffect, useState } from 'react';
+import Panel from '../../components/Panel.jsx';
+import { Field, SelectField } from '../../components/Field.jsx';
+import {
+  getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
+  getMapPackages, deleteMapPackage,
+} from '../../api.js';
+
+// A handful of common Geofabrik regions as presets; any valid Geofabrik path
+// (e.g. "europe/netherlands") also works typed into the field.
+const REGION_PRESETS = [
+  '', 'monaco', 'netherlands', 'belgium', 'great-britain', 'ireland-and-northern-ireland',
+  'france', 'germany', 'switzerland', 'us/california', 'us/new-york',
+];
+
+const fmtBytes = (n) => {
+  const v = Number(n) || 0;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(0)} KB`;
+  if (v < 1024 * 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)} MB`;
+  return `${(v / 1024 / 1024 / 1024).toFixed(2)} GB`;
+};
+
+const STATE_CHIP = { queued: 'chip--warn', running: 'chip--warn', done: 'chip--ok', failed: 'chip--off', unknown: 'chip--off' };
+
+export default function MapStudio() {
+  const [sources, setSources] = useState([]);
+  const [jobs, setJobs] = useState([]);
+  const [packages, setPackages] = useState([]);
+  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
+  const [feedback, setFeedback] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    const [s, j, p] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages()]);
+    if (Array.isArray(s)) setSources(s);
+    if (Array.isArray(j)) setJobs(j);
+    if (Array.isArray(p)) setPackages(p);
+  };
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 4000); // builds take a while — poll status live
+    return () => clearInterval(t);
+  }, []);
+
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v?.target ? v.target.value : v }));
+
+  const build = async () => {
+    setFeedback(null);
+    if (!form.name.trim()) { setFeedback({ ok: false, msg: 'Give the map a name.' }); return; }
+    const body = {
+      name: form.name.trim(),
+      minZoom: Number(form.minZoom) || 0,
+      maxZoom: Number(form.maxZoom) || 14,
+    };
+    if (form.mode === 'region') {
+      if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick or type a Geofabrik region.' }); return; }
+      body.area = form.area.trim();
+    } else {
+      if (!/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(form.bounds.trim())) {
+        setFeedback({ ok: false, msg: 'Bounds must be "minLon,minLat,maxLon,maxLat".' }); return;
+      }
+      body.bounds = form.bounds.trim();
+    }
+    setBusy(true);
+    const res = await createMapBuild(body);
+    setBusy(false);
+    if (res.ok) { setFeedback({ ok: true, msg: `Build "${res.body?.name}" queued.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
+  };
+
+  const removeBuild = async (id) => { await cancelMapBuild(id); load(); };
+  const removePackage = async (name) => {
+    // eslint-disable-next-line no-alert
+    if (window.confirm(`Delete package "${name}"?`)) { await deleteMapPackage(name); load(); }
+  };
+
+  return (
+    <>
+      <div className="page-head">
+        <h1 className="page-head__title">Map Studio</h1>
+        <div className="page-head__sub">Built-in tile server · generate &amp; package vector maps</div>
+      </div>
+
+      <div className="studio">
+        {/* LEFT: generate */}
+        <div className="studio__col">
+          <Panel title="Generate a vector map">
+            <div className="form">
+              <Field label="Map name" value={form.name} onChange={set('name')} placeholder="ao-north" />
+              <SelectField
+                label="Source"
+                value={form.mode}
+                onChange={set('mode')}
+                options={[{ value: 'region', label: 'Geofabrik region' }, { value: 'bounds', label: 'Bounds box' }]}
+              />
+              {form.mode === 'region' ? (
+                <label className="field">
+                  <span className="field__label">Region (Geofabrik)</span>
+                  <input className="field__input" list="mapstudio-regions" value={form.area}
+                    onChange={set('area')} placeholder="netherlands or europe/netherlands" />
+                  <datalist id="mapstudio-regions">
+                    {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
+                  </datalist>
+                </label>
+              ) : (
+                <Field label="Bounds (minLon,minLat,maxLon,maxLat)" value={form.bounds}
+                  onChange={set('bounds')} placeholder="4.7,52.3,5.0,52.45" />
+              )}
+              <div className="video-tool__grid2">
+                <Field label="Min zoom" type="number" value={form.minZoom} onChange={set('minZoom')} />
+                <Field label="Max zoom" type="number" value={form.maxZoom} onChange={set('maxZoom')} />
+              </div>
+              <div className="form-actions">
+                <button className="btn" type="button" disabled={busy} onClick={build}>
+                  {busy ? 'Queuing…' : 'Build map'}
+                </button>
+                {feedback && (
+                  <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>
+                    {feedback.msg}
+                  </span>
+                )}
+              </div>
+              <p className="note">
+                Builds run in the Map Builder sidecar (Planetiler). Output is vector tiles with
+                building heights — enable <b>3D Buildings</b> on the map once a package is ready.
+                Large regions take minutes and need disk + RAM.
+              </p>
+            </div>
+          </Panel>
+
+          <Panel title={`Tile sources · ${sources.length}`}>
+            <div className="form">
+              {sources.length === 0 && <span className="page-head__sub">No sources.</span>}
+              {sources.map((s) => (
+                <div key={s.id} className="studio__row">
+                  <span className="data-table__mono">{s.id}</span>
+                  <span className="page-head__sub">{s.label} · z{s.maxZoom}</span>
+                </div>
+              ))}
+              <p className="note">All map sources are cached and served through the built-in tile server.</p>
+            </div>
+          </Panel>
+        </div>
+
+        {/* RIGHT: jobs + packages */}
+        <div className="studio__col">
+          <Panel title={`Builds · ${jobs.length}`}>
+            <div className="form">
+              {jobs.length === 0 && <span className="page-head__sub">No builds yet.</span>}
+              {jobs.map((j) => (
+                <div key={j.id} className="studio__row">
+                  <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
+                    <span className="chip__dot" />{j.state.toUpperCase()}
+                  </span>
+                  <span className="data-table__mono">{j.name}</span>
+                  <span className="page-head__sub">{j.area || j.bounds || ''}{j.detail ? ` · ${j.detail}` : ''}</span>
+                  <span style={{ flex: 1 }} />
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removeBuild(j.id)}>✕</button>
+                </div>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel title={`Packages · ${packages.length}`}>
+            <div className="form">
+              {packages.length === 0 && <span className="page-head__sub">No vector packages built yet.</span>}
+              {packages.map((p) => (
+                <div key={p.name} className="studio__row">
+                  <span className="data-table__mono">{p.name}</span>
+                  <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
+                  <span style={{ flex: 1 }} />
+                  <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/0/0/0.pbf`} target="_blank" rel="noopener" title="Tile endpoint">tiles</a>
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removePackage(p.name)}>Delete</button>
+                </div>
+              ))}
+              <p className="note">Served at <code>/api/mapstudio/tiles/&lt;name&gt;/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.pbf</code> — a vector basemap &amp; 3D Buildings layer on the operator map.</p>
+            </div>
+          </Panel>
+        </div>
+      </div>
+    </>
+  );
+}

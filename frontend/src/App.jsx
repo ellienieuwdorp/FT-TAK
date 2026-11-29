@@ -39,6 +39,7 @@ import MapSources from './pages/admin/MapSources.jsx';
 import Security from './pages/admin/Security.jsx';
 import Plugins from './pages/admin/Plugins.jsx';
 import MediaMtx from './pages/admin/MediaMtx.jsx';
+import MapStudio from './pages/admin/MapStudio.jsx';
 import PluginDetail from './pages/admin/PluginDetail.jsx';
 import Settings from './pages/admin/Settings.jsx';
 import Schedules from './pages/admin/Schedules.jsx';
@@ -698,6 +699,7 @@ export default function App() {
               <Route path="security" element={<Security />} />
               <Route path="plugins" element={<Plugins />} />
               <Route path="mediamtx" element={<MediaMtx />} />
+              <Route path="mapstudio" element={<MapStudio />} />
               <Route path="plugins/:id" element={<PluginDetail />} />
               <Route path="schedules" element={<Schedules />} />
               <Route path="development" element={<Development />} />
