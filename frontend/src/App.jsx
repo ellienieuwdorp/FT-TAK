@@ -451,6 +451,48 @@ export default function App() {
     });
   }, []);
 
+  // Evict cached/live-held frames tagged with a channel the user no longer
+  // holds — e.g. an admin's grant gets revoked in Access Control while their
+  // tab stays open. The server already stops sending new frames for it, but
+  // without this, frames already sitting in `cot` (seeded from the local
+  // track cache, or received before the grant was pulled) keep rendering as
+  // "stale" map pins and keep listing the channel in the roster's CHANNELS
+  // filter — looking exactly like the access was never actually revoked.
+  // Mirrors the server's WebChannelScope.CanSee: untagged (no channels array)
+  // rides __ANON__ and always stays; an explicitly empty array is a muted
+  // sender (visible to nobody); a tagged frame needs real overlap with the
+  // current visible set. Runs whenever the authoritative list changes —
+  // including the very first load, where it's a no-op.
+  useEffect(() => {
+    if (channels.length === 0) return; // not loaded yet
+    const visible = new Set(channels.map((c) => c.name));
+    const stillVisible = (chans) => {
+      if (chans == null) return true;
+      if (!Array.isArray(chans) || chans.length === 0) return false;
+      return chans.some((c) => visible.has(c));
+    };
+    setCot((prev) => {
+      let next = null;
+      for (const [uid, frame] of prev) {
+        if (!stillVisible(frame.channels)) {
+          next ??= new Map(prev);
+          next.delete(uid);
+        }
+      }
+      return next ?? prev;
+    });
+    setUidChannels((prev) => {
+      let next = null;
+      for (const [uid, chans] of prev) {
+        if (!stillVisible(chans)) {
+          next ??= new Map(prev);
+          next.delete(uid);
+        }
+      }
+      return next ?? prev;
+    });
+  }, [channels]);
+
   // Realtime: latest CoT per uid, presence folded into the roster live.
   // Hub frames are BATCHED (400ms flush): a dense net (an AIS relay pushes
   // 10+ frames/sec) would otherwise re-render the whole tree per frame —
