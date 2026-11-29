@@ -191,7 +191,9 @@ function applyBuildings(map, names) {
         type: 'fill-extrusion',
         source: sid,
         'source-layer': 'building',
-        minzoom: 14,
+        // OpenMapTiles carries buildings from z13; gate there (not 14) so a
+        // tilted 3D view — whose centre zoom often reads ~13 — still extrudes.
+        minzoom: 13,
         paint: {
           'fill-extrusion-color': ['coalesce', ['get', 'colour'], '#9aa5b1'],
           // Most OSM buildings carry no height tag — Planetiler falls back to a
