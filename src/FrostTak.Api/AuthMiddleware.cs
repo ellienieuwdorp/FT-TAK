@@ -30,6 +30,12 @@ public static class AuthMiddleware
         // /Marti/api/device/profile/connection); ATAK calls it with a client
         // cert or clientUid, never a web bearer, so it must bypass the gate.
         "/api/connection",
+        // MediaMTX gateway hooks only — they self-authenticate (/auth validates
+        // the posted stream credentials, /notify checks the shared secret). The
+        // manager routes (/paths, /settings) are NOT here — they take the normal
+        // admin bearer gate, so they must keep their AuthToken stash.
+        "/api/mediamtx/auth",
+        "/api/mediamtx/notify",
     ];
 
     // Interactive API documentation (Swagger UI + the OpenAPI document).
@@ -41,10 +47,6 @@ public static class AuthMiddleware
         // that carry no bearer token, so the map would go black behind a 401.
         // Tiles are non-sensitive raster imagery.
         "/api/tiles/",
-        // MediaMTX gateway hooks: /auth validates the posted stream credentials
-        // itself; /notify checks the shared X-MediaMTX-Hook secret. Neither can
-        // sit behind the normal bearer gate (MediaMTX has no FT-TAK session).
-        "/api/mediamtx/",
     ];
 
     // OTS-compat surface: auth is resolved but never enforced here.
