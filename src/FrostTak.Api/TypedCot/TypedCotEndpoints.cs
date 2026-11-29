@@ -56,7 +56,11 @@ public static class TypedCotEndpoints
             ICommandHandler<IngestCotCommand, IngestResult> ingest,
             TypedCotProjectionService projection, CancellationToken ct) =>
         {
-            await ingest.HandleAsync(new IngestCotCommand(CotFactory.BuildDelete(uid, clock.UtcNow), "web:casevac"), ct);
+            // Resolve callsign/type BEFORE the journal forgets the uid below —
+            // the EVENTS feed needs it and can't safely look it up afterward.
+            var deleted = await store.GetLatestByUidAsync(uid, ct);
+            await ingest.HandleAsync(
+                new IngestCotCommand(CotFactory.BuildDelete(uid, clock.UtcNow, deleted?.Callsign, deleted?.Type), "web:casevac"), ct);
             await store.DeleteByUidAsync(uid, ct);
             projection.CasEvac.Remove(c => c.Uid == uid);
             return Results.Ok(new { deleted = uid });

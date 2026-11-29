@@ -231,17 +231,22 @@ public static class CotFactory
 
     /// <summary>
     /// A delete tasking (<c>t-x-d-d</c> + <c>__forcedelete</c>): ATAK removes the
-    /// referenced UID from its map on receipt.
+    /// referenced UID from its map on receipt. <paramref name="name"/>/<paramref name="type"/>,
+    /// when the caller has them in hand, ride along on the <c>link</c> element so the
+    /// server's own EVENTS feed can show the deleted object's callsign/icon without a
+    /// racy store lookup after the journal has already forgotten the uid.
     /// </summary>
-    public static string BuildDelete(string targetUid, DateTimeOffset now)
+    public static string BuildDelete(string targetUid, DateTimeOffset now, string? name = null, string? type = null)
     {
         var uid = Guid.NewGuid().ToString();
         var t = Iso(now);
         var s = Iso(now + TimeSpan.FromMinutes(10));
+        var linkType = string.IsNullOrWhiteSpace(type) ? "none" : X(type);
+        var nameAttr = string.IsNullOrWhiteSpace(name) ? "" : $" name=\"{X(name)}\"";
         return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"t-x-d-d\" how=\"h-g-i-g-o\" " +
                $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
                "<point lat=\"0\" lon=\"0\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
-               $"<detail><link uid=\"{X(targetUid)}\" relation=\"p-p\" type=\"none\"/><__forcedelete/></detail>" +
+               $"<detail><link uid=\"{X(targetUid)}\" relation=\"p-p\" type=\"{linkType}\"{nameAttr}/><__forcedelete/></detail>" +
                "</event>";
     }
 

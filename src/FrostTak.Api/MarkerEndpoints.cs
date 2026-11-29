@@ -178,7 +178,10 @@ public static class MarkerEndpoints
             string uid, ISystemClock clock, Application.Ports.ICotStore store,
             ICommandHandler<IngestCotCommand, IngestResult> ingest, CancellationToken ct) =>
         {
-            var xml = CotFactory.BuildDelete(uid, clock.UtcNow);
+            // Resolve callsign/type BEFORE the journal forgets the uid below —
+            // the EVENTS feed needs it and can't safely look it up afterward.
+            var deleted = await store.GetLatestByUidAsync(uid, ct);
+            var xml = CotFactory.BuildDelete(uid, clock.UtcNow, deleted?.Callsign, deleted?.Type);
             var result = await ingest.HandleAsync(new IngestCotCommand(xml, "web:marker"), ct);
             if (!result.Accepted)
             {

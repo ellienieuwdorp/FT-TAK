@@ -1048,6 +1048,22 @@ export function getVideos() {
   return getJson('/videos');
 }
 
+// ---- MediaMTX gateway manager ----------------------------------------------
+
+/** Live streams on the gateway (admin). */
+export function getMediaMtxPaths() {
+  return getJson('/mediamtx/paths');
+}
+
+/** Manager settings { enabled, autoPublish, channel } (admin). */
+export function getMediaMtxSettings() {
+  return getJson('/mediamtx/settings');
+}
+
+export function saveMediaMtxSettings(body) {
+  return sendJson('PUT', '/mediamtx/settings', body);
+}
+
 /** Register a video stream; returns the created stream. */
 export function createVideo(body) {
   return sendJson('POST', '/videos', body);

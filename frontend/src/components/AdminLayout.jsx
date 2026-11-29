@@ -63,6 +63,7 @@ const NAV = [
   { to: '/admin/security-map', icon: '◈', label: 'Security Map' },
   { to: '/admin/security', icon: '🛡', label: 'Certificates' },
   { to: '/admin/plugins', icon: '⚙', label: 'Plugins' },
+  { to: '/admin/mediamtx', icon: '🎥', label: 'MediaMTX' },
   { to: '/admin/development', icon: '⚒', label: 'Development' },
   { to: '/admin/logs', icon: '≣', label: 'Logs' },
   { to: '/admin/docs', icon: '📖', label: 'Docs' },

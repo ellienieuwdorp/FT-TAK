@@ -265,6 +265,8 @@ builder.Services.AddHostedService<TakTcpListenerService>();
 builder.Services.AddHostedService<TakTlsListenerService>();
 builder.Services.AddHostedService<CotSignalRBroadcaster>();
 builder.Services.AddHostedService<MissionTrackerService>();
+builder.Services.AddSingleton<FrostTak.Api.MediaMtxClient>();
+builder.Services.AddHostedService<FrostTak.Api.MediaMtxSyncService>();
 builder.Services.AddSingleton<FrostTak.Api.TypedCot.TypedCotProjectionService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FrostTak.Api.TypedCot.TypedCotProjectionService>());
 builder.Services.AddSingleton<RetentionService>();

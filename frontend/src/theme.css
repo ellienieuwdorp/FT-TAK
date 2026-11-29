@@ -4419,6 +4419,7 @@ body {
 .feed-row--warn { border-left-color: #e08a2b; }
 .feed-row--critical { border-left-color: var(--danger, #c0392b); background: rgba(192, 57, 43, 0.08); }
 .feed-row__icon { flex: none; font-size: 15px; width: 18px; text-align: center; color: var(--ink-secondary); }
+.feed-row__icon-sym { display: block; max-width: 18px; max-height: 18px; width: auto; height: auto; margin: 0 auto; user-select: none; }
 .feed-row--warn .feed-row__icon { color: #e08a2b; }
 .feed-row--critical .feed-row__icon { color: var(--danger, #c0392b); }
 .feed-row__body { flex: 1; min-width: 0; }

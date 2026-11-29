@@ -29,6 +29,31 @@ public static class MediaMtxEndpoints
         var secret = Environment.GetEnvironmentVariable("MEDIAMTX_HOOK_SECRET");
         var repo = app.Services.GetRequiredService<JsonFileRepository<VideoStream>>();
 
+        static bool IsAdmin(HttpContext ctx) =>
+            ctx.Items["AuthToken"] is AuthToken { Role: "administrator" };
+
+        // Live streams on the gateway (admin MediaMTX Manager).
+        api.MapGet("/paths", async (HttpContext ctx, MediaMtxClient client, CancellationToken ct) =>
+            IsAdmin(ctx) ? Results.Ok(await client.PathsAsync(ct)) : Results.StatusCode(403));
+
+        // Manager settings: enable sync, auto-publish new feeds to a channel.
+        api.MapGet("/settings", (HttpContext ctx, FtTakOptions opts) =>
+            IsAdmin(ctx) ? Results.Ok(MediaMtxSettings.Read(opts)) : Results.StatusCode(403));
+
+        api.MapPut("/settings", (HttpContext ctx, MediaMtxSettings body, FtTakOptions opts, AuditLog audit) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            body.Write(opts);
+            audit.Record(ctx.Items["username"] as string ?? "admin", "mediamtx.settings", "mediamtx",
+                $"enabled={body.Enabled} autoPublish={body.AutoPublish} channel={body.Channel ?? "-"}",
+                Security.ClientIp.From(ctx), "web");
+            return Results.Ok(body);
+        });
+
         // Authorize a publish or read. MediaMTX treats 2xx as allow, anything
         // else as deny. Every action needs a valid, enabled FT-TAK account whose
         // password matches — the same credentials the operator logs in with.

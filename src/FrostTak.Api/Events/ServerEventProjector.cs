@@ -1,4 +1,5 @@
 using FrostTak.Application.Messaging;
+using FrostTak.Application.Ports;
 using FrostTak.Domain.Cot;
 
 namespace FrostTak.Api.Events;
@@ -11,7 +12,7 @@ namespace FrostTak.Api.Events;
 /// producer. One broker subscription, same pattern as the typed-CoT projector.
 /// </summary>
 public sealed class ServerEventProjector(
-    ICotBroker broker, EventLog events, ILogger<ServerEventProjector> logger) : BackgroundService
+    ICotBroker broker, EventLog events, ICotStore store, ILogger<ServerEventProjector> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -22,7 +23,7 @@ public sealed class ServerEventProjector(
             {
                 try
                 {
-                    Project(env.Event);
+                    await ProjectAsync(env.Event, stoppingToken);
                 }
                 catch (Exception ex)
                 {
@@ -36,15 +37,13 @@ public sealed class ServerEventProjector(
         }
     }
 
-    private void Project(CotEvent evt)
+    private async Task ProjectAsync(CotEvent evt, CancellationToken ct)
     {
         var type = evt.Type;
 
         if (type.StartsWith("t-x-d-d", StringComparison.Ordinal))
         {
-            // The deleted object's uid is on <detail><link uid=…>.
-            var target = LinkUid(evt) ?? evt.Uid;
-            events.Record("delete", "info", $"Object deleted: {target}", uid: target);
+            await ProjectDeleteAsync(evt, ct);
         }
         else if (type.StartsWith("t-x-m", StringComparison.Ordinal))
         {
@@ -74,6 +73,29 @@ public sealed class ServerEventProjector(
         }
     }
 
+    /// <summary>
+    /// Resolves the delete event's title/icon. The deleting caller (web markers/
+    /// video/casevac) stamps name+type onto the <c>link</c> element itself — no
+    /// race, since it reads the journal before scrubbing it. A device-originated
+    /// delete carries neither, so fall back to the journal: those deletes never
+    /// scrub the uid from the store, so the lookup is safe at any time.
+    /// </summary>
+    private async Task ProjectDeleteAsync(CotEvent evt, CancellationToken ct)
+    {
+        var (linkUid, name, cotType) = DeleteLink(evt);
+        var target = linkUid ?? evt.Uid;
+
+        if (name is null || cotType is null)
+        {
+            var latest = await store.GetLatestByUidAsync(target, ct);
+            name ??= latest?.Callsign;
+            cotType ??= latest?.Type;
+        }
+
+        var label = string.IsNullOrWhiteSpace(name) ? target : name;
+        events.Record("delete", "info", $"Object deleted: {label}", uid: target, cotType: cotType);
+    }
+
     private static (string? Type, string? Mission) MissionChange(CotEvent evt)
     {
         if (string.IsNullOrEmpty(evt.DetailXml))
@@ -98,21 +120,26 @@ public sealed class ServerEventProjector(
         }
     }
 
-    private static string? LinkUid(CotEvent evt)
+    private static (string? Uid, string? Name, string? Type) DeleteLink(CotEvent evt)
     {
         if (string.IsNullOrEmpty(evt.DetailXml))
         {
-            return null;
+            return (null, null, null);
         }
 
         try
         {
             var detail = System.Xml.Linq.XElement.Parse($"<detail>{evt.DetailXml}</detail>");
-            return detail.Element("link")?.Attribute("uid")?.Value;
+            var link = detail.Element("link");
+            var linkType = link?.Attribute("type")?.Value;
+            return (
+                link?.Attribute("uid")?.Value,
+                link?.Attribute("name")?.Value,
+                string.IsNullOrEmpty(linkType) || linkType == "none" ? null : linkType);
         }
         catch (System.Xml.XmlException)
         {
-            return null;
+            return (null, null, null);
         }
     }
 }

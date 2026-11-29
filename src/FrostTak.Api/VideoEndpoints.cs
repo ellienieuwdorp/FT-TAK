@@ -356,7 +356,7 @@ public static class VideoEndpoints
         return chain.Build(client);
     }
 
-    private static string BuildFeedCot(VideoStream v, DateTimeOffset now)
+    internal static string BuildFeedCot(VideoStream v, DateTimeOffset now)
     {
         // ATAK's ConnectionEntry protocol enum has no "hls" member — HLS feeds
         // are conventionally shared as https with an .m3u8 path. The stored

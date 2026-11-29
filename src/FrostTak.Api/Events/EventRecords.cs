@@ -15,7 +15,8 @@ public sealed record CotEventRecord(
     string? Uid,          // the subject object/device uid, when applicable
     double? Lat,
     double? Lon,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    string? CotType = null); // the subject's CoT type, when known — lets the feed draw its real icon
 
 /// <summary>
 /// An administrative/system action for the AUDIT feed: who did what. Recorded at

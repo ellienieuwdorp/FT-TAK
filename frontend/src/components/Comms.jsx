@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit, getMyChannels, setMyChannel } from '../api.js';
 import { initial, relativeTime } from '../format.js';
+import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 
 // A grab handle on the panel's top edge: drag up to grow, down to shrink. The
 // panel is anchored bottom-left, so height is what changes. Persisted per browser.
@@ -362,6 +363,19 @@ const EVENT_ICON = {
   alert: '⚠',
 };
 
+// A deleted object's own MIL-STD-2525 symbol (same rendering as the map/roster)
+// beats the generic delete glyph when we know its CoT type; falls back for
+// shapes, feeds and other non-atom types the symbology can't draw.
+function eventIcon(e) {
+  if (e.kind === 'delete' && e.cotType) {
+    const icon = sidcIcon(cotTypeToSidc(e.cotType));
+    if (icon) {
+      return <img className="feed-row__icon-sym" src={icon.url} alt="" draggable={false} />;
+    }
+  }
+  return EVENT_ICON[e.kind] ?? '•';
+}
+
 export default function Comms({ chat, cotEvents, audit, onSent, members, chatTarget, onGoTo }) {
   const [tab, setTab] = useState('chat');
   const [sub, setSub] = useState('everyone');
@@ -698,7 +712,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
             shownEvents.map((e) => (
               <FeedRow
                 key={e.id}
-                icon={EVENT_ICON[e.kind] ?? '•'}
+                icon={eventIcon(e)}
                 severity={e.severity}
                 title={e.title}
                 detail={e.detail}

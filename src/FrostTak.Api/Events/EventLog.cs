@@ -38,10 +38,10 @@ public sealed class EventLog(FtTakOptions options, ISystemClock clock, IHubConte
     }
 
     public void Record(string kind, string severity, string title, string? detail = null,
-        string? uid = null, double? lat = null, double? lon = null)
+        string? uid = null, double? lat = null, double? lon = null, string? cotType = null)
     {
         var rec = new CotEventRecord(
-            Guid.NewGuid().ToString("N"), kind, severity, title, detail, uid, lat, lon, clock.UtcNow);
+            Guid.NewGuid().ToString("N"), kind, severity, title, detail, uid, lat, lon, clock.UtcNow, cotType);
 
         lock (_gate)
         {
