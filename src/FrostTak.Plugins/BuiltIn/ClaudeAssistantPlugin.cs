@@ -93,6 +93,8 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
             new PluginSettingField("longitude", "Marker longitude", "number", Default: "0"),
             new PluginSettingField("maxTokens", "Max reply tokens", "number", Default: "2048"),
             new PluginSettingField("historyTurns", "Remembered turns per conversation", "number", Default: "12"),
+            new PluginSettingField("maxResults", "Max results per search tool", "number", Default: "100",
+                Help: "Ceiling for find_on_map / find_places (and other list tools). Raise for busy maps; 1-500."),
             new PluginSettingField("replyInAllChat", "Answer mentions in All Chat Rooms", "boolean", Default: "true"),
         ],
     };
@@ -117,6 +119,7 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
         public double Longitude { get; set; }
         public int MaxTokens { get; set; } = 4096;
         public int HistoryTurns { get; set; } = 12;
+        public int MaxResults { get; set; } = 100;
         public bool ReplyInAllChat { get; set; } = true;
     }
 
@@ -602,8 +605,12 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
                "Coordinates are decimal degrees WGS84.";
     }
 
+    /// <summary>Operator-configurable ceiling for the search tools (1-500, default 100).</summary>
+    private static int ResultCap(ClaudeSettings settings) => Math.Clamp(settings.MaxResults, 1, 500);
+
     private static List<ToolUnion> BuildTools(ClaudeSettings settings)
     {
+        var cap = ResultCap(settings);
         var tools = new List<ToolUnion>
         {
             MakeTool("geocode", "Resolve ONE specific place name or address to coordinates (OpenStreetMap Nominatim). Returns up to 3 candidates with lat/lon. For category searches ('all restaurants in X') use find_places instead.",
@@ -612,13 +619,13 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
                 new()
                 {
                     ["query"] = ("string", "Category + area phrase, e.g. 'restaurants in Southampton'"),
-                    ["limit"] = ("number", "Max results, 1-20 (default 10)"),
+                    ["limit"] = ("number", $"Max results, 1-{Math.Min(cap, 50)} (default 10)"),
                 }, ["query"]),
             MakeTool("find_on_map", "Search EVERYTHING currently on the map — markers, shapes, flights/vessels from plugins (ADS-B/AIS), alerts and devices, including stale or offline ones — by callsign, name or uid substring. Use this FIRST for any 'where is X' question. Returns callsign, uid, CoT type, position, altitude and the age of the last update.",
                 new()
                 {
                     ["query"] = ("string", "Callsign / name / uid substring, e.g. 'KV1'"),
-                    ["limit"] = ("number", "Max results, 1-25 (default 10)"),
+                    ["limit"] = ("number", $"Max results, 1-{cap} (default 10)"),
                 }, ["query"]),
             MakeTool("list_online_devices", "List the devices (EUDs) currently online on this TAK server with callsign and position.",
                 new(), []),
@@ -803,7 +810,9 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
                     return ("query is required", true);
                 }
 
-                var limit = Math.Clamp((int)(D("limit") ?? 10), 1, 20);
+                // Nominatim won't reliably return more than ~50, so cap there
+                // even when the operator raised the global maxResults.
+                var limit = Math.Clamp((int)(D("limit") ?? 10), 1, Math.Min(ResultCap(settings), 50));
                 var url = "https://nominatim.openstreetmap.org/search?format=json" +
                           $"&limit={limit}&q=" + Uri.EscapeDataString(query);
                 using var doc = JsonDocument.Parse(await Http.GetStringAsync(url, ct));
@@ -829,7 +838,7 @@ public sealed class ClaudeAssistantPlugin : IFtPlugin
                     return ("query is required", true);
                 }
 
-                var limit = Math.Clamp((int)(D("limit") ?? 10), 1, 25);
+                var limit = Math.Clamp((int)(D("limit") ?? 10), 1, ResultCap(settings));
                 var store = context.Services.GetRequiredService<ICotStore>();
                 var clock = context.Services.GetRequiredService<ISystemClock>();
                 var hits = await store.SearchLatestAsync(query, limit, ct);

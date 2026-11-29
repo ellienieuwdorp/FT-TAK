@@ -4811,8 +4811,33 @@ body {
 }
 
 .video-tool__panel--player {
+  /* Fixed = viewport-relative, so drag maths (clientX/Y) and the resize handle
+     resolve correctly; absolute would anchor to the 56px map rail. */
+  position: fixed;
   width: 380px;
+  max-height: none;
+  overflow: visible;
+  padding-bottom: 14px;
 }
+
+.video-tool__drag {
+  cursor: move;
+  user-select: none;
+}
+
+.video-tool__resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  border-right: 2px solid var(--border-panel, #26303a);
+  border-bottom: 2px solid var(--border-panel, #26303a);
+  border-bottom-right-radius: 8px;
+  opacity: 0.7;
+}
+.video-tool__resize:hover { opacity: 1; }
 
 .video-tool__editor {
   /* Fixed, not absolute: the tool mounts inside the 56px map rail, so absolute

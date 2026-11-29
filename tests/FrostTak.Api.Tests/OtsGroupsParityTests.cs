@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FrostTak.Api.Tests;
 
@@ -197,6 +198,49 @@ public class OtsGroupsParityTests(OtsParityFixture fx)
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
         using var doc = await resp.ReadJsonAsync();
         JsonAssert.ErrorEnvelope(doc.RootElement, 401, "You must sign in to view this resource.");
+    }
+
+    [Fact]
+    public async Task Put_membership_direction_clears_only_that_directions_device_mutes()
+    {
+        var create = await fx.Client.PostAsync(OtsHttp.WithToken("/api/groups", fx.AdminToken),
+            OtsHttp.JsonBody(new { name = "Overlay Crew" }));
+        Assert.Equal(HttpStatusCode.OK, create.StatusCode);
+
+        // Two devices tuned the channel out in BOTH directions.
+        var mutes = fx.Factory.Services.GetRequiredService<
+            FrostTak.Application.Admin.IAdminStore<FrostTak.Domain.Access.DeviceChannelMute>>();
+        foreach (var uid in new[] { "OTS-OVERLAY-A", "OTS-OVERLAY-B" })
+        {
+            await mutes.AddAsync(new FrostTak.Domain.Access.DeviceChannelMute
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Username = fx.AdminUsername,
+                DeviceUid = uid,
+                Channel = "Overlay Crew",
+                MutedIn = true,
+                MutedOut = true,
+            }, CancellationToken.None);
+        }
+
+        // OTS direction OUT = receive (CanIn): the grant re-arms MutedIn on
+        // every device but leaves each device's publish tuning (MutedOut) be.
+        var put = await fx.Client.PutAsync(OtsHttp.WithToken("/api/groups", fx.AdminToken),
+            OtsHttp.JsonBody(new
+            {
+                users = new[] { fx.AdminUsername }, group_name = "Overlay Crew", direction = "OUT",
+            }));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        var rows = (await mutes.ListAsync(CancellationToken.None))
+            .Where(m => m.Channel == "Overlay Crew" && m.Username == fx.AdminUsername)
+            .ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, m =>
+        {
+            Assert.False(m.MutedIn);
+            Assert.True(m.MutedOut);
+        });
     }
 
     [Fact]

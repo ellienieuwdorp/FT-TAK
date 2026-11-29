@@ -2371,7 +2371,35 @@ export default function TakMap({
             ensureTrackLayers(map); // the label layer is the insertion anchor
             const handle = mod.createModelLayer(map);
             map.addLayer(handle.layer, 'tak-tracks-label');
-            modelLayerRef.current = handle;
+            // TERRAIN ORDERING INVARIANT: with terrain on, maplibre batches
+            // draped layers (fill/line/raster/background/hillshade) into
+            // render-to-texture stacks and flushes each stack by drawing the
+            // whole terrain mesh to the canvas. Any draped layer ABOVE this
+            // custom layer therefore repaints terrain OVER the just-drawn
+            // models every frame — models render (verified at the GL level)
+            // and are then buried. Keep the model layer above every draped
+            // layer; symbols/circles are not draped, so labels stay on top
+            // whenever the style order allows it. moveLayer fires styledata,
+            // so the handler must be (and is) a no-op once order is correct.
+            const DRAPED = new Set(['fill', 'line', 'raster', 'background', 'hillshade']);
+            const healOrder = () => {
+              const m = mapRef.current;
+              if (!m || modelLayerRef.current !== handle) return;
+              try {
+                const layers = m.getStyle()?.layers || [];
+                const meIdx = layers.findIndex((l) => l.id === handle.layer.id);
+                if (meIdx === -1) return;
+                let topDraped = -1;
+                for (let i = layers.length - 1; i > meIdx; i -= 1) {
+                  if (DRAPED.has(layers[i].type)) { topDraped = i; break; }
+                }
+                if (topDraped === -1) return; // nothing draped above us — order is fine
+                m.moveLayer(handle.layer.id, layers[topDraped + 1]?.id); // undefined → top
+              } catch { /* style mid-swap — the next styledata retries */ }
+            };
+            modelLayerRef.current = handle; // before healOrder — it checks this handle
+            healOrder();
+            map.on('styledata', healOrder); // dies with the map; the layer lives as long
             setModelsReady(true);
           } catch (err) {
             console.warn('3D model layer failed — tracks stay pins/dots', err);

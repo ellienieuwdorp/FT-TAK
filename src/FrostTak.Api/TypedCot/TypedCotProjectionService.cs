@@ -122,14 +122,22 @@ public sealed class TypedCotProjectionService(
 
         // A 0/0 point means "no position" (feed shared without a map placement).
         var positioned = Math.Abs(evt.Point.Lat) > 0.000001 || Math.Abs(evt.Point.Lon) > 0.000001;
+        // A ConnectionEntry address= can itself be a URL (not a bare host) when a
+        // peer shares a scheme-polluted feed; normalize so the registry stays clean.
+        var (normAddress, normProtocol, normPort, normPath) = Domain.Video.VideoStream.NormalizeAddress(
+            address!,
+            (A("protocol") ?? urlProtocol ?? "rtsp").ToLowerInvariant(),
+            int.TryParse(A("port"), out var port) ? port : urlPort ?? 8554,
+            (A("path") ?? urlPath ?? "").TrimStart('/'));
+
         var incoming = new Domain.Video.VideoStream
         {
             Uid = uid,
             Alias = alias,
-            Address = address!,
-            Protocol = (A("protocol") ?? urlProtocol ?? "rtsp").ToLowerInvariant(),
-            Port = int.TryParse(A("port"), out var port) ? port : urlPort ?? 8554,
-            Path = (A("path") ?? urlPath ?? "").TrimStart('/'),
+            Address = normAddress,
+            Protocol = normProtocol,
+            Port = normPort,
+            Path = normPath,
             RoverPort = int.TryParse(A("roverPort"), out var rover) && rover >= 0 ? rover : null,
             RtspReliable = A("rtspReliable") is "1" or "true",
             NetworkTimeout = int.TryParse(A("networkTimeout"), out var timeout) ? timeout : 10000,

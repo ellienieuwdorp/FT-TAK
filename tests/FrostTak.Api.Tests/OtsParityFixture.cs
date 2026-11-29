@@ -84,8 +84,17 @@ public sealed class OtsParityFixture : IAsyncLifetime
     /// <summary>OTS login; returns response.user.authentication_token.</summary>
     public async Task<string> LoginAsync(string username, string password)
     {
-        var resp = await Client.PostAsync("/api/login?include_auth_token",
-            OtsHttp.JsonBody(new { username, password }));
+        // The login brute-force limiter keys on the client address (leftmost
+        // X-Forwarded-For). Every TestServer request shares one "unknown"
+        // client, so a grown suite's combined logins can trip the 15/min
+        // window on whichever class logs in last. Partition per user — the
+        // limiter's own behaviour stays covered by its direct tests.
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/login?include_auth_token")
+        {
+            Content = OtsHttp.JsonBody(new { username, password }),
+        };
+        req.Headers.TryAddWithoutValidation("X-Forwarded-For", $"10.99.0.{Math.Abs(username.GetHashCode()) % 250 + 1}");
+        var resp = await Client.SendAsync(req);
         var body = await resp.Content.ReadAsStringAsync();
         if (resp.StatusCode != HttpStatusCode.OK)
         {

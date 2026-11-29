@@ -943,20 +943,23 @@ export function deleteChannel(name) {
 
 /** The CALLER's effective channels (direct grants ∪ group grants), any
  * signed-in user: { anonFallback, channels: [{ channel, canIn, canOut,
- * mutedIn, mutedOut, source: 'direct'|'group' }] }. Tuned-in = canIn && !mutedIn. */
+ * mutedIn, mutedOut, source: 'direct'|'group' }] }. Tuned-in = canIn &&
+ * !mutedIn; mutedIn/mutedOut are the WEB view's own per-device tuning. */
 export function getMyChannels() {
   return getJson('/channels/mine');
 }
 
 /** Tune the caller in/out of one of their channels per direction:
  * { in: bool?, out: bool? } — in=false mutes receiving, out=false mutes
- * sending. These are the same per-USER mute flags the device channel selector
- * writes, so a web tune-out silences the user's devices too (and vice versa). */
+ * sending. Writes the "web" pseudo-device's mute overlay (shared by all of
+ * this user's browser sessions); the user's EUDs tune independently via
+ * ATAK's channel selector and are never affected. */
 export function setMyChannel(channel, dirs) {
   return sendJson('PUT', `/channels/mine/${encodeURIComponent(channel)}`, dirs);
 }
 
-/** Full subscription matrix: [{ username, channel, canIn, canOut }]. */
+/** Full matrix: { subscriptions: [{ username, channel, canIn, canOut }],
+ * deviceMutes: [{ username, deviceUid, channel, mutedIn, mutedOut }] }. */
 export function getChannelSubscriptions() {
   return getJson('/channels/subscriptions');
 }

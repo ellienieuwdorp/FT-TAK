@@ -25,7 +25,7 @@ public class MartiToggleBatchTests(OtsParityFixture fx)
         await SubscribeAsync("marti_batch_user", "BatchChanA"); // receive only (direction OUT)
 
         var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
-        Assert.Contains("BatchChanA", routing.Resolve("marti_batch_user").In);
+        Assert.Contains("BatchChanA", routing.Resolve("marti_batch_user", "ANDROID-batchtest").In);
 
         // Byte-shape of the captured device PUT: both directions per channel,
         // created as a NUMBER (epoch millis), stale bitpos, the __ANON__
@@ -40,18 +40,20 @@ public class MartiToggleBatchTests(OtsParityFixture fx)
         var resp = await PutActiveAsync("marti_batch_user", "MartiBatchPw12", body);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
-        // The held direction's mute applied; the synthesized IN row was skipped
-        // without granting publish.
-        var set = routing.Resolve("marti_batch_user");
+        // The held direction's mute applied ON THE SENDING DEVICE's lane; the
+        // synthesized IN row was skipped without granting publish. The base
+        // grant set keeps the channel — nothing user-wide moved.
+        var set = routing.Resolve("marti_batch_user", "ANDROID-batchtest");
         Assert.DoesNotContain("BatchChanA", set.In);
         Assert.DoesNotContain("BatchChanA", set.Out);
+        Assert.Contains("BatchChanA", routing.Resolve("marti_batch_user").In);
 
         // Re-enable through the same ATAK-shaped batch.
         var reenable = await PutActiveAsync("marti_batch_user", "MartiBatchPw12", body.Replace(
             "\"direction\":\"OUT\",\"created\":1795824000000,\"type\":\"SYSTEM\",\"bitpos\":5,\"active\":false",
             "\"direction\":\"OUT\",\"created\":1795824000000,\"type\":\"SYSTEM\",\"bitpos\":5,\"active\":true"));
         Assert.Equal(HttpStatusCode.OK, reenable.StatusCode);
-        Assert.Contains("BatchChanA", routing.Resolve("marti_batch_user").In);
+        Assert.Contains("BatchChanA", routing.Resolve("marti_batch_user", "ANDROID-batchtest").In);
     }
 
     [Fact]
@@ -72,9 +74,9 @@ public class MartiToggleBatchTests(OtsParityFixture fx)
 
         Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
         // All-or-nothing: the held toggle after the rejected entry must NOT
-        // have been applied.
+        // have been applied (check the sending device's own lane).
         var routing = fx.Factory.Services.GetRequiredService<IChannelRouting>();
-        Assert.Contains("BatchChanB", routing.Resolve("marti_batch_403").In);
+        Assert.Contains("BatchChanB", routing.Resolve("marti_batch_403", "ANDROID-batchtest").In);
     }
 
     private async Task<HttpResponseMessage> PutActiveAsync(string username, string password, string json)

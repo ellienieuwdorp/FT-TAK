@@ -568,6 +568,13 @@ export default function MapDrawTools({ map }) {
 
     const ensure = () => {
       try {
+        // Insert below the GPU track stack when it exists: fence fill/line are
+        // DRAPED layer types, and with 3D terrain on maplibre flushes every
+        // draped layer ABOVE the tak-models custom layer by redrawing the
+        // terrain mesh over it — erasing the 3D models each frame. Below
+        // tak-tracks-dot they still sit above every raster (the original
+        // goal), while models and track labels keep the canvas's top.
+        const anchor = map.getLayer('tak-tracks-dot') ? 'tak-tracks-dot' : undefined;
         const refill = !map.getSource(FENCE_SRC); // style swap wiped our sources
         if (!map.getSource(FENCE_SRC)) {
           map.addSource(FENCE_SRC, { type: 'geojson', data: emptyFc() });
@@ -580,14 +587,14 @@ export default function MapDrawTools({ map }) {
               // it) while still letting the basemap read through.
               'fill-opacity': 0.12,
             },
-          });
+          }, anchor);
           map.addLayer({
             id: `${FENCE_SRC}-line`, type: 'line', source: FENCE_SRC, filter: notWall,
             paint: {
               'line-color': ['case', ['get', 'active'], '#f59e0b', '#64748b'],
               'line-width': 2, 'line-dasharray': [2, 1.5], 'line-opacity': 0.9,
             },
-          });
+          }, anchor);
           // The 3D boundary wall: extruded ribbon quads hovering just above
           // the ground (per-feature wallBase/wallTop). Invisible edge-on in 2D;
           // tilting the camera reveals it.
@@ -600,7 +607,7 @@ export default function MapDrawTools({ map }) {
               'fill-extrusion-height': ['get', 'wallTop'],
               'fill-extrusion-opacity': 0.5,
             },
-          });
+          }, anchor);
           map.addLayer({
             id: `${FENCE_SRC}-label`, type: 'symbol', source: FENCE_SRC, filter: notWall,
             layout: {
@@ -615,34 +622,42 @@ export default function MapDrawTools({ map }) {
               'text-font': ['Noto Sans Regular'],
             },
             paint: { 'text-color': '#f59e0b', 'text-halo-color': '#0b1016', 'text-halo-width': 1.2 },
-          });
+          }, anchor);
         }
         if (!map.getSource(PREVIEW_SRC)) {
           map.addSource(PREVIEW_SRC, { type: 'geojson', data: emptyFc() });
           map.addLayer({
             id: `${PREVIEW_SRC}-fill`, type: 'fill', source: PREVIEW_SRC,
             paint: { 'fill-color': '#35c3b0', 'fill-opacity': 0.12 },
-          });
+          }, anchor);
           map.addLayer({
             id: `${PREVIEW_SRC}-line`, type: 'line', source: PREVIEW_SRC,
             paint: { 'line-color': '#35c3b0', 'line-width': 2 },
-          });
+          }, anchor);
         }
 
         // Ordering: opaque raster layers added AFTER us (server overlays,
         // offline MBTiles, extra basemaps) would paint over the fences. If any
-        // raster now sits above the fence fill, move the overlay layers back
-        // to the top. Conditional on purpose: moveLayer fires 'styledata'
-        // (which re-runs ensure), so an unconditional move would loop.
+        // raster now sits above the fence fill, move the fence layers back
+        // above it — but only up to the track stack (`anchor`), never the
+        // absolute top: a draped fill/line above the tak-models custom layer
+        // makes maplibre's terrain pass repaint over the 3D models (see the
+        // anchor note above). Conditional on purpose: moveLayer fires
+        // 'styledata' (which re-runs ensure), so an unconditional move would
+        // loop.
         const layers = map.getStyle()?.layers || [];
         const fillIdx = layers.findIndex((l) => l.id === `${FENCE_SRC}-fill`);
         const topRasterIdx = layers.reduce((acc, l, i) => (l.type === 'raster' ? i : acc), -1);
-        if (fillIdx !== -1 && topRasterIdx > fillIdx) {
+        // anchorIdx guard: a raster ABOVE the track stack can't be jumped
+        // (we never move past the anchor), so moving would change nothing
+        // and the styledata re-run would loop. Leave the fences put then.
+        const anchorIdx = anchor ? layers.findIndex((l) => l.id === anchor) : layers.length;
+        if (fillIdx !== -1 && topRasterIdx > fillIdx && topRasterIdx < anchorIdx) {
           for (const id of [
             `${FENCE_SRC}-fill`, `${FENCE_SRC}-wall`, `${FENCE_SRC}-line`, `${FENCE_SRC}-label`,
             `${PREVIEW_SRC}-fill`, `${PREVIEW_SRC}-line`,
           ]) {
-            if (map.getLayer(id)) map.moveLayer(id); // no beforeId → top
+            if (map.getLayer(id)) map.moveLayer(id, anchor); // below tracks, above rasters
           }
         }
 

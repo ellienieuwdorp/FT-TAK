@@ -69,6 +69,40 @@ public class VideoFeatureTests(OtsParityFixture fx)
     }
 
     [Fact]
+    public async Task Pasted_url_in_address_is_split_so_cot_connectionentry_is_well_formed()
+    {
+        // The blank-iTAK-fields bug: a whole URL pasted into the address box used
+        // to be stored verbatim, yielding a double-scheme url and a URL-valued
+        // ConnectionEntry address that iTAK can't decompose into host/port/path.
+        var resp = await SendAsync(HttpMethod.Post, "/api/videos", new
+        {
+            alias = "VID-PASTE",
+            address = "rtsp://cam.paste.lan:1935/app/stream1",
+            protocol = "rtsp",
+            lat = 51.5,
+            lon = -0.12,
+        });
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = await JsonOf(resp);
+        var root = doc.RootElement;
+        var uid = root.GetProperty("uid").GetString()!;
+
+        // Stored fields are decomposed, not the raw URL.
+        Assert.Equal("cam.paste.lan", root.GetProperty("address").GetString());
+        Assert.Equal(1935, root.GetProperty("port").GetInt32());
+        Assert.Equal("app/stream1", root.GetProperty("path").GetString());
+        Assert.Equal("rtsp://cam.paste.lan:1935/app/stream1", root.GetProperty("url").GetString());
+
+        // The persisted b-i-v carries a host address and a single-scheme url.
+        var cotXml = await (await SendAsync(HttpMethod.Get, $"/Marti/api/cot/xml/{uid}")).Content.ReadAsStringAsync();
+        Assert.Contains("url=\"rtsp://cam.paste.lan:1935/app/stream1\"", cotXml);
+        Assert.Contains("address=\"cam.paste.lan\"", cotXml);
+        Assert.Contains("port=\"1935\"", cotXml);
+        Assert.Contains("path=\"/app/stream1\"", cotXml);
+        Assert.DoesNotContain("rtsp://rtsp://", cotXml);
+    }
+
+    [Fact]
     public async Task Edit_reissues_cot_and_deactivate_retires_it()
     {
         var feed = await CreateFeedAsync("VID-EDIT", 52.0, 4.0);

@@ -17,11 +17,25 @@ public sealed record ChannelSet(IReadOnlySet<string> In, IReadOnlySet<string> Ou
 /// </summary>
 public interface IChannelRouting
 {
-    /// <summary>The channels <paramref name="username"/> may receive from / publish to.</summary>
+    /// <summary>
+    /// The channels <paramref name="username"/> may receive from / publish to —
+    /// the GRANTS-ONLY base (no device overlay applied): what admin/effective
+    /// views and the web channel catalogue show.
+    /// </summary>
     ChannelSet Resolve(string? username);
+
+    /// <summary>
+    /// The base set minus the device's own mute overlay. A null/empty
+    /// <paramref name="deviceUid"/> rides the "device:default" lane (uid-less
+    /// legacy clients and the pre-presence window share it).
+    /// </summary>
+    ChannelSet Resolve(string? username, string? deviceUid);
 
     /// <summary>True when a sender's OUT channels reach a receiver's IN channels.</summary>
     bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername);
+
+    /// <summary>Per-device variant: the receiver's IN set has its overlay applied.</summary>
+    bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername, string? receiverDeviceUid);
 
     Task RefreshAsync(CancellationToken ct = default);
 
@@ -37,14 +51,21 @@ public interface IChannelRouting
 public sealed class ChannelRoutingService(
     IAdminStore<UserChannel> subscriptions,
     IAdminStore<GroupMember> groupMembers,
-    IAdminStore<GroupChannel> groupChannels) : IChannelRouting
+    IAdminStore<GroupChannel> groupChannels,
+    IAdminStore<DeviceChannelMute> deviceMutes) : IChannelRouting
 {
     public const string Anon = "__ANON__";
     private static readonly ChannelSet AnonSet =
         new(new HashSet<string> { Anon }, new HashSet<string> { Anon });
 
-    // username (lower) -> resolved sets. Rebuilt wholesale on refresh.
+    // username (lower) -> grants-only base sets. Rebuilt wholesale on refresh.
     private volatile IReadOnlyDictionary<string, ChannelSet> _byUser =
+        new Dictionary<string, ChannelSet>();
+
+    // "user\ndevice" (both lower) -> base minus that device's mute overlay.
+    // Only (user, device) pairs with at least one overlay row have an entry;
+    // every other device resolves straight to the base.
+    private volatile IReadOnlyDictionary<string, ChannelSet> _byUserDevice =
         new Dictionary<string, ChannelSet>();
 
     public event Action? Changed;
@@ -59,7 +80,21 @@ public sealed class ChannelRoutingService(
         return _byUser.TryGetValue(username.ToLowerInvariant(), out var set) ? set : AnonSet;
     }
 
-    public bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername)
+    public ChannelSet Resolve(string? username, string? deviceUid)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return AnonSet; // QR/anon connections: no overlay, same as today
+        }
+
+        var key = DeviceKey(username, deviceUid);
+        return _byUserDevice.TryGetValue(key, out var set) ? set : Resolve(username);
+    }
+
+    public bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername) =>
+        Reaches(sourceOut, receiverUsername, null);
+
+    public bool Reaches(IReadOnlyCollection<string>? sourceOut, string? receiverUsername, string? receiverDeviceUid)
     {
         // null = an untagged source (web/legacy callers): rides the __ANON__
         // lane. EMPTY is different — a sender whose every publish channel is
@@ -71,7 +106,7 @@ public sealed class ChannelRoutingService(
         }
 
         var outs = sourceOut ?? [Anon];
-        var ins = Resolve(receiverUsername).In;
+        var ins = Resolve(receiverUsername, receiverDeviceUid).In;
         foreach (var channel in outs)
         {
             if (ins.Contains(channel))
@@ -82,6 +117,9 @@ public sealed class ChannelRoutingService(
 
         return false;
     }
+
+    private static string DeviceKey(string username, string? deviceUid) =>
+        username.ToLowerInvariant() + "\n" + DeviceChannelMute.Normalize(deviceUid).ToLowerInvariant();
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
@@ -99,40 +137,33 @@ public sealed class ChannelRoutingService(
             return sets;
         }
 
-        // Direct per-user subscriptions. A membership the device muted (the
-        // ATAK channels toggle) stays ASSIGNED but drops out of the effective
-        // set, so routing skips it without the grant being lost. Rows with
-        // neither CanIn nor CanOut are mute-mirrors for group-inherited grants
-        // (ApplyToggleAsync materialises them) — they grant nothing themselves
-        // but their mute flags apply to the group union below.
-        var mutes = new Dictionary<(string User, string Channel), (bool In, bool Out)>();
+        // Direct per-user subscriptions — grants only; device tuning is the
+        // overlay pass below. Rows granting neither direction are skipped
+        // defensively (the bootstrap sweep deletes legacy mute-mirrors, but a
+        // rolled-back peer could still write one).
         foreach (var sub in await subscriptions.ListAsync(ct))
         {
-            if (string.IsNullOrWhiteSpace(sub.Username) || string.IsNullOrWhiteSpace(sub.Channel))
+            if (string.IsNullOrWhiteSpace(sub.Username) || string.IsNullOrWhiteSpace(sub.Channel)
+                || (!sub.CanIn && !sub.CanOut))
             {
                 continue;
             }
 
-            mutes[(sub.Username.ToLowerInvariant(), sub.Channel.ToLowerInvariant())] = (sub.MutedIn, sub.MutedOut);
             var sets = Sets(sub.Username);
             if (sub.CanIn)
             {
                 sets.AssignedIn = true;
-                if (!sub.MutedIn) { sets.In.Add(sub.Channel); }
+                sets.In.Add(sub.Channel);
             }
 
             if (sub.CanOut)
             {
                 sets.AssignedOut = true;
-                if (!sub.MutedOut) { sets.Out.Add(sub.Channel); }
+                sets.Out.Add(sub.Channel);
             }
         }
 
-        // Group (team) subscriptions: every member inherits the group's
-        // channels — except where that member's own device muted the channel
-        // (direct row OR mute-mirror): a device deselect always wins until the
-        // device re-selects, matching the TAK channels contract. The channel
-        // still counts as ASSIGNED so muting everything means silence.
+        // Group (team) subscriptions: every member inherits the group's channels.
         var members = (await groupMembers.ListAsync(ct))
             .Where(m => !string.IsNullOrWhiteSpace(m.GroupName) && !string.IsNullOrWhiteSpace(m.Username))
             .ToLookup(m => m.GroupName, m => m.Username, StringComparer.OrdinalIgnoreCase);
@@ -145,33 +176,60 @@ public sealed class ChannelRoutingService(
 
             foreach (var username in members[gc.GroupName])
             {
-                mutes.TryGetValue((username.ToLowerInvariant(), gc.Channel.ToLowerInvariant()), out var muted);
                 var sets = Sets(username);
                 if (gc.CanIn)
                 {
                     sets.AssignedIn = true;
-                    if (!muted.In) { sets.In.Add(gc.Channel); }
+                    sets.In.Add(gc.Channel);
                 }
 
                 if (gc.CanOut)
                 {
                     sets.AssignedOut = true;
-                    if (!muted.Out) { sets.Out.Add(gc.Channel); }
+                    sets.Out.Add(gc.Channel);
                 }
             }
         }
 
-        // Materialise. A user with no ASSIGNED channel for a direction falls
-        // back to __ANON__ there, so a one-directional assignment never fully
-        // mutes them. A user who HAS assignments but muted them all gets the
-        // empty set instead — deselecting every channel on the device means
-        // silence, not a drop back to broadcast.
-        _byUser = map.ToDictionary(
+        // Materialise the grants-only base. A user with no ASSIGNED channel for
+        // a direction falls back to __ANON__ there, so a one-directional
+        // assignment never fully mutes them.
+        var byUser = map.ToDictionary(
             kv => kv.Key,
             kv => new ChannelSet(
                 kv.Value.In.Count > 0 || kv.Value.AssignedIn ? kv.Value.In : new HashSet<string> { Anon },
                 kv.Value.Out.Count > 0 || kv.Value.AssignedOut ? kv.Value.Out : new HashSet<string> { Anon }));
 
+        // Per-device overlays: effective = (Assigned ? granted : {__ANON__})
+        // minus that device's muted set, per direction. A device that muted
+        // every assigned channel gets the EMPTY set (silence, not a drop back
+        // to broadcast); a grant-less user's overlay applies to the __ANON__
+        // fallback itself, so even they can tune one device out of broadcast.
+        var byUserDevice = new Dictionary<string, ChannelSet>();
+        var overlays = (await deviceMutes.ListAsync(ct))
+            .Where(m => !string.IsNullOrWhiteSpace(m.Username) && !string.IsNullOrWhiteSpace(m.Channel)
+                        && (m.MutedIn || m.MutedOut))
+            .GroupBy(m => DeviceKey(m.Username, m.DeviceUid));
+        foreach (var overlay in overlays)
+        {
+            var userKey = overlay.Key[..overlay.Key.IndexOf('\n')];
+            map.TryGetValue(userKey, out var entry);
+            var baseIn = entry is { AssignedIn: true } ? entry.In : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Anon };
+            var baseOut = entry is { AssignedOut: true } ? entry.Out : new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Anon };
+
+            var effIn = new HashSet<string>(baseIn, StringComparer.OrdinalIgnoreCase);
+            var effOut = new HashSet<string>(baseOut, StringComparer.OrdinalIgnoreCase);
+            foreach (var row in overlay)
+            {
+                if (row.MutedIn) { effIn.Remove(row.Channel); }
+                if (row.MutedOut) { effOut.Remove(row.Channel); }
+            }
+
+            byUserDevice[overlay.Key] = new ChannelSet(effIn, effOut);
+        }
+
+        _byUser = byUser;
+        _byUserDevice = byUserDevice;
         Changed?.Invoke();
     }
 

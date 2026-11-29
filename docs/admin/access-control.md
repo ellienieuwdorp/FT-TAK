@@ -52,22 +52,26 @@ their traffic stops reaching `__ANON__` listeners; the page shows
 Operators don't need an admin to mute a noisy channel: the **Channels** tab in
 the web map's comms panel lists the caller's own effective channels (direct
 grants ∪ group grants) with **IN** (receive) and **OUT** (send) toggles.
-Tuning a direction off sets a **per-user mute flag** on the grant — it never
+Tuning a direction off writes a **per-device mute overlay** row — it never
 changes the grant itself, so an admin's assignments stay intact and a group
-channel is only silenced for that one user (a mute-mirror row), never for the
-whole group.
+channel is only silenced for that one user's device, never for the whole group.
 
-These are exactly the mute flags ATAK's channel selector writes: tuning out on
-the web also stops delivery to the user's **devices**, and deselecting a
-channel on a device shows up (and can be undone) on the web. The `__ANON__`
-default broadcast lane is always on and cannot be tuned out. Every toggle is
-written to the [audit log](./logs.md) as `channel.toggle` with the per-direction
-summary, source IP, and client (`web` or the device uid).
+Tuning is **per device**: the web map is its own pseudo-device (`web`, one
+tuning shared by all of that user's browser sessions), and every EUD tunes
+independently through ATAK's channel selector (keyed by its `clientUid`; a
+client that sends none rides the `device:default` lane). Deselecting a channel
+in ATAK no longer silences the web map, and tuning out on the web leaves the
+devices untouched. An explicit admin grant on a channel clears that user's
+device mutes on it (a fresh grant must deliver), and deleting a channel or a
+grant removes its overlays. The `__ANON__` default broadcast lane is always on
+in the web view and cannot be tuned out there. Every toggle is written to the
+[audit log](./logs.md) as `channel.toggle` with a `device=` detail prefix, the
+per-direction summary, source IP, and client (`web` or the device uid).
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/channels/mine` | The caller's effective channels: `{ anonFallback, channels: [{ channel, canIn, canOut, mutedIn, mutedOut, source: "direct"\|"group" }] }`. Any signed-in user. |
-| PUT | `/api/channels/mine/{channel}` | Tune the caller per direction: `{ "in": bool?, "out": bool? }` — `in: false` mutes receiving, `out: false` mutes sending. 404 for a channel the caller holds no grant in. Any signed-in user (never admin-gated — it only edits the caller's own flags). |
+| GET | `/api/channels/mine` | The caller's effective channels with the **web** device's tuning: `{ anonFallback, channels: [{ channel, canIn, canOut, mutedIn, mutedOut, source: "direct"\|"group" }] }`. Any signed-in user. |
+| PUT | `/api/channels/mine/{channel}` | Tune the caller's web view per direction: `{ "in": bool?, "out": bool? }` — `in: false` mutes receiving, `out: false` mutes sending. 404 for a channel the caller holds no grant in. Any signed-in user (never admin-gated — it only edits the caller's own overlay). |
 
 ## API
 
@@ -76,7 +80,7 @@ summary, source IP, and client (`web` or the device uid).
 | GET | `/api/channels` | List channels. Admins see all; other callers see only channels their own subscriptions cover. |
 | POST | `/api/channels` | Create a channel (`{ "name", "description" }`); 409 if the name exists. |
 | DELETE | `/api/channels/{name}` | Delete a channel and every direct user grant referencing it (group grants are left in place); `__ANON__` is refused. |
-| GET | `/api/channels/subscriptions` | Full direct-grant matrix: `[{ username, channel, canIn, canOut }]`. |
+| GET | `/api/channels/subscriptions` | Full matrix: `{ subscriptions: [{ username, channel, canIn, canOut }], deviceMutes: [{ username, deviceUid, channel, mutedIn, mutedOut }] }` — direct grants plus every device tuning overlay. |
 | PUT | `/api/users/{username}/channels/{channel}` | Set a user's direct grant (`{ "canIn", "canOut" }`); both `false` deletes it. |
 | GET | `/api/teams` | List groups with `members` and `channels` (each `{ channel, canIn, canOut }`). |
 | POST | `/api/teams` | Create a group (`{ "name", "description" }`); 409 if the name exists. |

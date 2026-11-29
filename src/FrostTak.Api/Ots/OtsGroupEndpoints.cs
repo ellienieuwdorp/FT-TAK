@@ -202,6 +202,7 @@ public static class OtsGroupEndpoints
         api.MapPut("/groups", async (
             HttpContext ctx, IAdminStore<Group> groups, IAdminStore<User> users,
             IAdminStore<OtsGroupMember> members, IAdminStore<UserChannel> subs,
+            IAdminStore<DeviceChannelMute> deviceMutes,
             IChannelRouting routing, CancellationToken ct) =>
         {
             if (!OtsAuth.IsAdmin(OtsAuth.Token(ctx)))
@@ -313,22 +314,43 @@ public static class OtsGroupEndpoints
                 }
                 else
                 {
-                    // Granting a direction also clears its stale device mute
-                    // (e.g. a mute-mirror left from a removed group grant) —
-                    // an explicit grant must deliver until the device mutes it
-                    // again.
                     if (direction == "IN")
                     {
                         sub.CanOut = true;
-                        sub.MutedOut = false;
                     }
                     else
                     {
                         sub.CanIn = true;
-                        sub.MutedIn = false;
                     }
 
                     await subs.UpdateAsync(sub, ct);
+                }
+
+                // Granting a direction also clears its stale device mutes on
+                // EVERY device of the user — an explicit grant must deliver
+                // until a device mutes it again. Only this direction's flag:
+                // the other direction's tuning is the device's own business.
+                foreach (var m in (await deviceMutes.ListAsync(ct)).Where(m =>
+                             string.Equals(m.Username, user.Username, StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(m.Channel, group.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (direction == "IN")
+                    {
+                        m.MutedOut = false;
+                    }
+                    else
+                    {
+                        m.MutedIn = false;
+                    }
+
+                    if (!m.MutedIn && !m.MutedOut)
+                    {
+                        await deviceMutes.DeleteAsync(m.Id, ct);
+                    }
+                    else
+                    {
+                        await deviceMutes.UpdateAsync(m, ct);
+                    }
                 }
 
                 changed = true;
@@ -345,7 +367,8 @@ public static class OtsGroupEndpoints
         // Delete a group with its membership rows and mirrored subscriptions.
         api.MapDelete("/groups", async (
             HttpContext ctx, IAdminStore<Group> groups, IAdminStore<OtsGroupMember> members,
-            IAdminStore<UserChannel> subs, IChannelRouting routing, CancellationToken ct) =>
+            IAdminStore<UserChannel> subs, IAdminStore<DeviceChannelMute> deviceMutes,
+            IChannelRouting routing, CancellationToken ct) =>
         {
             if (!OtsAuth.IsAdmin(OtsAuth.Token(ctx)))
             {
@@ -381,6 +404,13 @@ public static class OtsGroupEndpoints
                 foreach (var s in (await subs.ListAsync(ct)).Where(s => s.Channel == group.Name))
                 {
                     await subs.DeleteAsync(s.Id, ct);
+                }
+
+                // Device tuning overlays die with the channel (same cascade as
+                // the native DELETE /api/channels/{name}).
+                foreach (var m in (await deviceMutes.ListAsync(ct)).Where(m => m.Channel == group.Name))
+                {
+                    await deviceMutes.DeleteAsync(m.Id, ct);
                 }
 
                 await groups.DeleteAsync(group.Id, ct);

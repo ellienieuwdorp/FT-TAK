@@ -46,7 +46,7 @@ open it on the map rather than here.
 | POST | `/api/missions` | Create a mission (`{ name, description, tool }`). 400 `{ "error": "name is required" }` on a blank name; returns 201 with the mission. |
 | PUT | `/api/missions/{id}` | Update description and/or tool. Name is immutable. |
 | DELETE | `/api/missions/{id}` | Delete the mission; 204 on success, 404 if unknown. |
-| POST | `/api/missions/{name}/restore` | Re-populate the map from the mission: re-ingest each item's CoT with fresh timestamps (`{ uids: […] }` narrows it; empty = all). Items whose marker was deleted from the map restore from the attach-time CoT snapshot. Returns `{ restored, unrestorable }`. |
+| POST | `/api/missions/{name}/restore` | Re-populate the map from the mission: re-ingest each item's CoT with fresh timestamps and its ORIGINAL channels (`{ uids: […] }` narrows it; empty = all). Items whose marker was deleted from the map restore from the attach-time CoT snapshot. Presence reports and `b-a-*` emergencies are skipped — restoring them would forge a device as live-now or re-raise an ended alert. Returns `{ restored, unrestorable, skipped }`. |
 
 Deleting a marker from the map deliberately does **not** remove it from
 missions — the mission keeps the uid. The operator roster's mission detail

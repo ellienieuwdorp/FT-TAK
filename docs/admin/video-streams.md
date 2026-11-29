@@ -76,8 +76,10 @@ The `/api/videos` endpoints require a bearer token or `ftk_` API key and are
 available to any authenticated user — stream registration is an operator
 surface, not admin-gated. `/Marti/vcm` sits outside the web bearer gate; it is
 the TAK-client-facing endpoint — reads are anonymous, but the POST body is
-honoured only when the connection presents a client certificate, so the plain
-web port cannot be used to register feeds anonymously.
+honoured only when the connection's client certificate chains to the FT-TAK CA
+(an enrolled device): the TLS listeners accept any presented certificate at the
+handshake, so mere cert presence would not prove enrollment, and the plain web
+port cannot be used to register feeds anonymously either way.
 
 Feeds shared BY devices also arrive as CoT: any event carrying a
 `__video`/ConnectionEntry detail is projected into the registry automatically

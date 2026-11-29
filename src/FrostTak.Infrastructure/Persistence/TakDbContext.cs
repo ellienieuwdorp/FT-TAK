@@ -52,6 +52,8 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
 
     public DbSet<UserChannel> UserChannels => Set<UserChannel>();
 
+    public DbSet<DeviceChannelMute> DeviceChannelMutes => Set<DeviceChannelMute>();
+
     public DbSet<UserGroup> UserGroups => Set<UserGroup>();
 
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
@@ -120,6 +122,13 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
         b.Entity<Group>(e => { e.ToTable("groups"); e.HasKey(x => x.Id); });
         b.Entity<Role>(e => { e.ToTable("roles"); e.HasKey(x => x.Id); });
         b.Entity<UserChannel>(e => { e.ToTable("user_channels"); e.HasKey(x => x.Id); e.HasIndex(x => x.Username); });
+        b.Entity<DeviceChannelMute>(e =>
+        {
+            e.ToTable("device_channel_mutes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Username);
+            e.HasIndex(x => new { x.Username, x.DeviceUid });
+        });
         b.Entity<UserGroup>(e => { e.ToTable("user_groups"); e.HasKey(x => x.Id); });
         b.Entity<GroupMember>(e => { e.ToTable("group_members"); e.HasKey(x => x.Id); e.HasIndex(x => x.Username); });
         b.Entity<GroupChannel>(e => { e.ToTable("group_channels"); e.HasKey(x => x.Id); e.HasIndex(x => x.GroupName); });
@@ -215,6 +224,36 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
                     // column already present (SQLite duplicate) — ignore
                 }
             }
+        }
+
+        // One-time legacy sweep: device mutes moved off user_channels onto the
+        // device_channel_mutes overlay. The old MutedIn/MutedOut columns are no
+        // longer mapped (the additive bootstrap cannot drop them), so raw SQL
+        // zeroes them — mutes are convenience state, "audible" is the safe
+        // default (same invariant as an admin re-grant). Mute-mirror rows
+        // (CanIn and CanOut both false) granted nothing and only carried mutes,
+        // so they go entirely. Best-effort: a database created after this
+        // release has no Muted columns and the UPDATE just fails.
+        var t = isPg ? "true" : "1";
+        var f = isPg ? "false" : "0";
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"UPDATE user_channels SET \"MutedIn\" = {f}, \"MutedOut\" = {f} WHERE \"MutedIn\" = {t} OR \"MutedOut\" = {t}");
+        }
+        catch (Exception)
+        {
+            // Muted columns absent — nothing to sweep
+        }
+
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"DELETE FROM user_channels WHERE \"CanIn\" = {f} AND \"CanOut\" = {f}");
+        }
+        catch (Exception)
+        {
+            // best-effort, same as the rest of the bootstrap
         }
     }
 }

@@ -49,15 +49,23 @@ public static class VideoEndpoints
                 return Results.BadRequest(new { error = posError });
             }
 
+            // Accept a whole URL pasted into the address box: split any scheme
+            // off so Address stores a bare host (ConnectionEntry/url stay sane).
+            var (address, protocol, port, path) = VideoStream.NormalizeAddress(
+                req.Address.Trim(),
+                string.IsNullOrWhiteSpace(req.Protocol) ? "rtsp" : req.Protocol!.Trim().ToLowerInvariant(),
+                req.Port ?? 8554,
+                (req.Path ?? "").Trim().TrimStart('/'));
+
             var stream = new VideoStream
             {
                 Id = Guid.NewGuid().ToString("N"),
                 Uid = string.IsNullOrWhiteSpace(req.Uid) ? Guid.NewGuid().ToString() : req.Uid!,
                 Alias = req.Alias.Trim(),
-                Protocol = string.IsNullOrWhiteSpace(req.Protocol) ? "rtsp" : req.Protocol!.Trim().ToLowerInvariant(),
-                Address = req.Address.Trim(),
-                Port = req.Port ?? 8554,
-                Path = (req.Path ?? "").Trim().TrimStart('/'),
+                Protocol = protocol,
+                Address = address,
+                Port = port,
+                Path = path,
                 RoverPort = req.RoverPort is { } rp && rp >= 0 ? rp : null,
                 RtspReliable = req.RtspReliable ?? false,
                 NetworkTimeout = req.NetworkTimeout ?? 10000,
@@ -96,15 +104,23 @@ public static class VideoEndpoints
             }
 
             var wasOnMap = IsOnMap(existing);
+            // Normalize here too: a pasted URL in the address box is split, and
+            // any legacy scheme-polluted existing.Address self-heals on edit.
+            var (address, protocol, port, path) = VideoStream.NormalizeAddress(
+                string.IsNullOrWhiteSpace(req.Address) ? existing.Address : req.Address.Trim(),
+                string.IsNullOrWhiteSpace(req.Protocol) ? existing.Protocol : req.Protocol!.Trim().ToLowerInvariant(),
+                req.Port ?? existing.Port,
+                req.Path is null ? existing.Path : req.Path.Trim().TrimStart('/'));
+
             var updated = new VideoStream
             {
                 Id = existing.Id,
                 Uid = existing.Uid,
                 Alias = string.IsNullOrWhiteSpace(req.Alias) ? existing.Alias : req.Alias.Trim(),
-                Protocol = string.IsNullOrWhiteSpace(req.Protocol) ? existing.Protocol : req.Protocol!.Trim().ToLowerInvariant(),
-                Address = string.IsNullOrWhiteSpace(req.Address) ? existing.Address : req.Address.Trim(),
-                Port = req.Port ?? existing.Port,
-                Path = req.Path is null ? existing.Path : req.Path.Trim().TrimStart('/'),
+                Protocol = protocol,
+                Address = address,
+                Port = port,
+                Path = path,
                 // A negative rover port clears it (TAK wire convention: -1 =
                 // unset) — null-means-unchanged leaves no other way to unset.
                 RoverPort = req.RoverPort is { } rp ? (rp >= 0 ? rp : null) : existing.RoverPort,
@@ -346,10 +362,14 @@ public static class VideoEndpoints
         // are conventionally shared as https with an .m3u8 path. The stored
         // protocol stays "hls" for the web player; only the CoT translates.
         var protocol = v.Protocol == "hls" ? "https" : v.Protocol;
-        var url = $"{protocol}://{v.Address}:{v.Port}/{v.Path}";
+        // Strip any scheme a legacy row stored in Address so neither the url
+        // (no "rtsp://rtsp://…") nor the ConnectionEntry address (a host, not a
+        // URL — iTAK parses its host/port/path form from it) comes out malformed.
+        var address = VideoStream.HostOf(v.Address);
+        var url = $"{protocol}://{address}:{v.Port}/{v.Path}";
         return CotFactory.BuildVideoFeed(
             v.Uid, v.Alias, v.Lat ?? 0, v.Lon ?? 0, url,
-            protocol, v.Address, v.Port, v.Path,
+            protocol, address, v.Port, v.Path,
             v.RoverPort, v.RtspReliable, v.NetworkTimeout, v.BufferTime, now);
     }
 
@@ -423,14 +443,21 @@ public static class VideoEndpoints
             var timeoutText = El("networkTimeout") is { Length: > 0 } nt ? nt : El("timeout");
             var bufferText = El("bufferTime") is { Length: > 0 } bt ? bt : El("buffer");
 
+            // An ATAK feed doc can carry a URL in <address>; store a bare host.
+            var (normAddress, normProtocol, normPort, normPath) = VideoStream.NormalizeAddress(
+                address,
+                El("protocol") is { Length: > 0 } proto ? proto.ToLowerInvariant() : "rtsp",
+                int.TryParse(El("port"), out var port) ? port : 8554,
+                El("path").TrimStart('/'));
+
             var incoming = new VideoStream
             {
                 Uid = uid,
                 Alias = alias,
-                Address = address,
-                Protocol = El("protocol") is { Length: > 0 } proto ? proto.ToLowerInvariant() : "rtsp",
-                Port = int.TryParse(El("port"), out var port) ? port : 8554,
-                Path = El("path").TrimStart('/'),
+                Address = normAddress,
+                Protocol = normProtocol,
+                Port = normPort,
+                Path = normPath,
                 RoverPort = int.TryParse(El("roverPort"), out var rover) && rover >= 0 ? rover : null,
                 RtspReliable = El("rtspReliable") is "1" or "true",
                 NetworkTimeout = int.TryParse(timeoutText, out var timeout) ? timeout : 10000,

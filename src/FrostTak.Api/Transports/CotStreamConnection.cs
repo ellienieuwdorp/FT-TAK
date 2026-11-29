@@ -58,9 +58,13 @@ public sealed class CotStreamConnection(
     private bool _bindingRecorded;
 
     // This connection's OUT channels (tagged on every event it publishes). The
-    // IN side is evaluated per inbound event via channelRouting.Reaches.
+    // IN side is evaluated per inbound event via channelRouting.Reaches. Keyed
+    // by (identity, _selfUid) so each DEVICE rides its own mute overlay;
+    // RecordSelfAsync runs before ingest, so _selfUid is set from the first
+    // presence frame on — until then (or for a client that never reports
+    // presence) the connection rides the "device:default" overlay lane.
     private IReadOnlyCollection<string>? OutChannels =>
-        channelRouting?.Resolve(identity).Out.ToArray();
+        channelRouting?.Resolve(identity, _selfUid).Out.ToArray();
 
     public async Task RunAsync(CancellationToken stoppingToken)
     {
@@ -519,7 +523,7 @@ public sealed class CotStreamConnection(
                 // Only un-addressed (broadcast) traffic is channel-gated.
                 var addressed = ParseDests(envelope.Event).Count > 0;
                 if (!addressed && channelRouting is not null
-                    && !channelRouting.Reaches(envelope.OutChannels, identity))
+                    && !channelRouting.Reaches(envelope.OutChannels, identity, _selfUid))
                 {
                     continue;
                 }

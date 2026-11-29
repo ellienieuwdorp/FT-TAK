@@ -13,7 +13,8 @@ namespace FrostTak.Api.Tests;
 /// <summary>
 /// RBAC scoping of the WEB surface: GET /api/cot/recent and the /hub/cot
 /// SignalR feed deliver only the __ANON__ lane plus the caller's member
-/// channels — administrators included (no special-casing). Presence stays
+/// channels minus the "web" pseudo-device's own tuning — administrators
+/// included (no special-casing), EUD overlays never bleed in. Presence stays
 /// visible through its publish channels (__ANON__ / all-channels), not via a
 /// type exemption.
 /// </summary>
@@ -103,6 +104,66 @@ public class WebChannelScopeTests(OtsParityFixture fx)
         Assert.False(seen.ContainsKey(tagged), "an anonymous session received a channel-tagged frame");
     }
 
+    [Fact]
+    public async Task Device_overlay_mute_does_not_affect_web_visibility()
+    {
+        await SeedChannelAndUserAsync("WebScopeChanD", "web_dev_member", "WebDevMemberP1");
+        var token = await fx.LoginAsync("web_dev_member", "WebDevMemberP1");
+
+        // The user's EUD deselects the channel (receive = Marti direction OUT).
+        using var req = new HttpRequestMessage(HttpMethod.Put,
+            "/Marti/api/groups/active?clientUid=WEB-SCOPE-EUD")
+        {
+            Content = new StringContent(
+                "[{\"name\":\"WebScopeChanD\",\"direction\":\"OUT\",\"active\":false}]",
+                System.Text.Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Basic", Convert.ToBase64String(
+                System.Text.Encoding.UTF8.GetBytes("web_dev_member:WebDevMemberP1")));
+        var put = await fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        // The web session rides the "web" overlay, not the EUD's — the tagged
+        // frame stays visible on the web surface.
+        var tagged = await IngestAsync("WEB-SCOPE-DEV-TAGGED", new[] { "WebScopeChanD" });
+        Assert.Contains(tagged, await RecentUidsAsync(token));
+    }
+
+    [Fact]
+    public async Task Anon_lane_stays_visible_when_web_muted()
+    {
+        // A grants-less user CAN write a web receive-mute on the __ANON__
+        // fallback, but the web rule re-adds __ANON__ unconditionally (own
+        // markers and the roster must never vanish) — the mute is reported by
+        // /channels/mine yet has no web-visibility effect.
+        await AddUserAsync("web_anon_muter", "WebAnonMuterP1");
+        var token = await fx.LoginAsync("web_anon_muter", "WebAnonMuterP1");
+
+        using var req = new HttpRequestMessage(HttpMethod.Put, "/api/channels/mine/__ANON__")
+        {
+            Content = new StringContent("{\"in\":false}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var put = await fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+
+        using var mineReq = new HttpRequestMessage(HttpMethod.Get, "/api/channels/mine");
+        mineReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        var mineResp = await fx.Client.SendAsync(mineReq);
+        Assert.Equal(HttpStatusCode.OK, mineResp.StatusCode);
+        using var mine = JsonDocument.Parse(await mineResp.Content.ReadAsStringAsync());
+        var anonRow = mine.RootElement.GetProperty("channels").EnumerateArray()
+            .Single(c => c.GetProperty("channel").GetString() == Anon);
+        Assert.True(anonRow.GetProperty("mutedIn").GetBoolean());
+
+        var anon = await IngestAsync("WEB-ANON-MUTED-PLAIN", null);
+        var anonTagged = await IngestAsync("WEB-ANON-MUTED-TAGGED", new[] { Anon });
+        var uids = await RecentUidsAsync(token);
+        Assert.Contains(anon, uids);
+        Assert.Contains(anonTagged, uids);
+    }
+
     // --- plumbing ---
 
     private sealed class HubHandle(HubConnection connection) : IAsyncDisposable
@@ -142,7 +203,10 @@ public class WebChannelScopeTests(OtsParityFixture fx)
         return seen;
     }
 
-    private static async Task WaitForAsync(Func<bool> condition, int timeoutMs = 10_000)
+    // Generous timeout: SignalR long-polling through TestServer starves under
+    // parallel-suite CPU load; only the (short) negative-assertion grace below
+    // bounds how long a PASSING run takes.
+    private static async Task WaitForAsync(Func<bool> condition, int timeoutMs = 30_000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!condition())

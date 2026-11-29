@@ -71,7 +71,8 @@ public static class ChannelEndpoints
 
         api.MapDelete("/channels/{name}", async (
             string name, IAdminStore<Group> groups, IAdminStore<UserChannel> subs,
-            IAdminStore<GroupChannel> groupChannels, IChannelRouting routing, CancellationToken ct) =>
+            IAdminStore<GroupChannel> groupChannels, IAdminStore<DeviceChannelMute> deviceMutes,
+            IChannelRouting routing, CancellationToken ct) =>
         {
             if (string.Equals(name, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase))
             {
@@ -92,6 +93,12 @@ public static class ChannelEndpoints
                 await groupChannels.DeleteAsync(gc.Id, ct);
             }
 
+            // Device tuning overlays on the channel die with it on every device.
+            foreach (var m in (await deviceMutes.ListAsync(ct)).Where(m => string.Equals(m.Channel, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                await deviceMutes.DeleteAsync(m.Id, ct);
+            }
+
             await routing.RefreshAsync(ct);
             return Results.Ok(new { deleted = name });
         });
@@ -105,6 +112,7 @@ public static class ChannelEndpoints
         api.MapGet("/channels/mine", async (
             HttpContext ctx,
             IAdminStore<UserChannel> subs,
+            IAdminStore<DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             CancellationToken ct) =>
@@ -114,21 +122,26 @@ public static class ChannelEndpoints
                 return Results.StatusCode(401);
             }
 
-            var (publish, receive) = await MartiEndpoints.LoadChannelGrantsAsync(
-                username, subs, groupMembers, groupChannels, ct);
+            // mutedIn/mutedOut reflect the "web" pseudo-device's overlay — one
+            // tuning shared by all of this user's browser sessions, separate
+            // from every EUD's own overlay.
+            var (publish, receive, overlay) = await MartiEndpoints.LoadChannelGrantsAsync(
+                username, DeviceChannelMute.WebDevice, subs, deviceMutes, groupMembers, groupChannels, ct);
 
             // Per-direction __ANON__ fallback, same rule as Marti groups/all
             // and the routing table: a direction with NO assigned channels
-            // rides the unscoped broadcast lane instead.
+            // rides the unscoped broadcast lane instead. Overlay-derived
+            // Active like groups/all, so a muted fallback reads back muted.
             var anonFallback = publish.Count == 0 || receive.Count == 0;
+            overlay.TryGetValue(ChannelRoutingService.Anon, out var anonOv);
             if (publish.Count == 0)
             {
-                publish[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(true, null);
+                publish[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(!anonOv.Out, null);
             }
 
             if (receive.Count == 0)
             {
-                receive[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(true, null);
+                receive[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(!anonOv.In, null);
             }
 
             var channels = publish.Keys.Union(receive.Keys, StringComparer.OrdinalIgnoreCase)
@@ -138,12 +151,11 @@ public static class ChannelEndpoints
                     publish.TryGetValue(n, out var p);
                     receive.TryGetValue(n, out var r);
                     var row = r?.Row ?? p?.Row;
-                    // A row that GRANTS something is a direct subscription; a
-                    // row with both Can flags off is only the mute-mirror of a
-                    // group grant. The __ANON__ fallback (no row) is the
-                    // user's own unscoped lane, not a group inheritance.
+                    // A backing row is a direct subscription; a group-inherited
+                    // grant has none. The __ANON__ fallback (no row either) is
+                    // the user's own unscoped lane, not a group inheritance.
                     var direct = string.Equals(n, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase)
-                                 || (row is not null && (row.CanIn || row.CanOut));
+                                 || row is not null;
                     return new
                     {
                         channel = n,
@@ -159,19 +171,21 @@ public static class ChannelEndpoints
             return Results.Ok(new { anonFallback, channels });
         });
 
-        // Self-service tuning: flip the CALLER's own per-direction mute flags
-        // on a channel they hold (directly or via a group). Toggles go through
-        // the exact ApplyToggleAsync the Marti device selector uses — including
-        // the mute-mirror row a group-derived grant gets — so web and device
-        // state are one and the same: tuning out here silences delivery to the
-        // user's devices too, and vice versa. Web "in" = receiving = Marti
-        // direction OUT (MutedIn); web "out" = sending = Marti direction IN
-        // (MutedOut). NOT admin-gated (AuthMiddleware exempts /channels/mine
-        // from the channel admin-write prefix): it only ever edits the
-        // caller's own rows.
+        // Self-service tuning: flip the caller's own "web" pseudo-device mute
+        // overlay on a channel they hold (directly or via a group). Web and
+        // device state are intentionally SEPARATE per-device overlays: tuning
+        // out here silences only the web view (every browser session of this
+        // user), never the user's devices — and a device-side deselect leaves
+        // the web map live. Toggles go through the exact ApplyToggleAsync the
+        // Marti device selector uses, just keyed to the "web" device. Web "in"
+        // = receiving = Marti direction OUT (MutedIn); web "out" = sending =
+        // Marti direction IN (MutedOut). NOT admin-gated (AuthMiddleware
+        // exempts /channels/mine from the channel admin-write prefix): it only
+        // ever edits the caller's own overlay.
         api.MapPut("/channels/mine/{channel}", async (
             string channel, TuneRequest? req, HttpContext ctx,
             IAdminStore<UserChannel> subs,
+            IAdminStore<DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
@@ -186,8 +200,8 @@ public static class ChannelEndpoints
                 return Results.BadRequest(new { error = "at least one of in/out is required" });
             }
 
-            var (publish, receive) = await MartiEndpoints.LoadChannelGrantsAsync(
-                username, subs, groupMembers, groupChannels, ct);
+            var (publish, receive, _) = await MartiEndpoints.LoadChannelGrantsAsync(
+                username, DeviceChannelMute.WebDevice, subs, deviceMutes, groupMembers, groupChannels, ct);
 
             // Membership gate, same rule as the Marti selector: a channel the
             // caller holds in NEITHER direction is rejected outright (no
@@ -211,24 +225,25 @@ public static class ChannelEndpoints
             if (req.In is bool tuneIn && holdsReceive)
             {
                 changed |= await MartiEndpoints.ApplyToggleAsync(
-                    subs, username, channel, "OUT", tuneIn, publish, receive, ct);
+                    deviceMutes, username, DeviceChannelMute.WebDevice, channel, "OUT", tuneIn, publish, receive, ct);
                 applied.Add($"{channel}/IN={(tuneIn ? "on" : "off")}");
             }
 
             if (req.Out is bool tuneOut && holdsPublish)
             {
                 changed |= await MartiEndpoints.ApplyToggleAsync(
-                    subs, username, channel, "IN", tuneOut, publish, receive, ct);
+                    deviceMutes, username, DeviceChannelMute.WebDevice, channel, "IN", tuneOut, publish, receive, ct);
                 applied.Add($"{channel}/OUT={(tuneOut ? "on" : "off")}");
             }
 
             if (changed)
             {
-                // Routing refresh re-resolves the live web map feed too
-                // (WebChannelScope recomputes on RefreshAsync), and a tune-out
-                // affects every surface of this USER — make it auditable.
+                // Routing refresh re-resolves the live web map feed
+                // (WebChannelScope recomputes on RefreshAsync); only the "web"
+                // overlay moved, devices keep their own tuning.
                 await routing.RefreshAsync(ct);
-                audit.Record(username, "channel.toggle", username, string.Join(", ", applied),
+                audit.Record(username, "channel.toggle", DeviceChannelMute.WebDevice,
+                    "device=web: " + string.Join(", ", applied),
                     Security.ClientIp.From(ctx), "web");
             }
 
@@ -245,7 +260,8 @@ public static class ChannelEndpoints
         // Assign / update a subscription. canIn/canOut both false removes it.
         api.MapPut("/users/{username}/channels/{channel}", async (
             string username, string channel, ChannelSubRequest req, HttpContext ctx,
-            IAdminStore<UserChannel> subs, IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
+            IAdminStore<UserChannel> subs, IAdminStore<DeviceChannelMute> deviceMutes,
+            IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
         {
             var all = await subs.ListAsync(ct);
             var existing = all.FirstOrDefault(s =>
@@ -277,15 +293,13 @@ public static class ChannelEndpoints
             {
                 existing.CanIn = canIn;
                 existing.CanOut = canOut;
-                // An explicit admin grant re-arms delivery: clear any stale
-                // device mute the row carries (it may be a mute-mirror left
-                // from a removed group grant — resurrecting the mute would
-                // make the fresh grant silently dead). The device can always
-                // re-deselect.
-                existing.MutedIn = false;
-                existing.MutedOut = false;
                 await subs.UpdateAsync(existing, ct);
             }
+
+            // An explicit admin write re-arms (or retires) delivery: drop the
+            // user's tuning overlays for this channel on EVERY device — a stale
+            // mute must not deaden a fresh grant. The devices can re-deselect.
+            await ClearDeviceMutesAsync(deviceMutes, username, channel, ct);
 
             await routing.RefreshAsync(ct);
             audit.Record(ctx.Items["username"] as string ?? "system", "channel.assign", $"{username}:{channel}",
@@ -296,7 +310,8 @@ public static class ChannelEndpoints
 
         api.MapDelete("/users/{username}/channels/{channel}", async (
             string username, string channel, HttpContext ctx,
-            IAdminStore<UserChannel> subs, IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
+            IAdminStore<UserChannel> subs, IAdminStore<DeviceChannelMute> deviceMutes,
+            IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
         {
             foreach (var s in (await subs.ListAsync(ct)).Where(s =>
                          string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
@@ -305,28 +320,54 @@ public static class ChannelEndpoints
                 await subs.DeleteAsync(s.Id, ct);
             }
 
+            // Grant gone → the per-device overlays on it are meaningless.
+            await ClearDeviceMutesAsync(deviceMutes, username, channel, ct);
+
             await routing.RefreshAsync(ct);
             audit.Record(ctx.Items["username"] as string ?? "system", "channel.assign", $"{username}:{channel}",
                 "grant removed", Security.ClientIp.From(ctx), "web");
             return Results.Ok(new { removed = channel });
         });
 
-        // Full matrix for the admin UI: every channel subscription, grouped.
-        // Admin-gated — the matrix enumerates every channel and user grant,
-        // exactly what the scoped /channels list keeps from non-admins.
+        // Full matrix for the admin UI: every direct grant plus every device
+        // tuning overlay, so Access Control can show what a specific device
+        // muted. Admin-gated — the matrix enumerates every channel and user
+        // grant, exactly what the scoped /channels list keeps from non-admins.
         api.MapGet("/channels/subscriptions", async (
-            HttpContext ctx, IAdminStore<UserChannel> subs, CancellationToken ct) =>
+            HttpContext ctx, IAdminStore<UserChannel> subs,
+            IAdminStore<DeviceChannelMute> deviceMutes, CancellationToken ct) =>
         {
             if ((ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Role != "administrator")
             {
                 return Results.Json(new { error = "administrator required" }, statusCode: 403);
             }
 
-            return Results.Ok((await subs.ListAsync(ct))
-                .Select(s => new { username = s.Username, channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut }));
+            return Results.Ok(new
+            {
+                subscriptions = (await subs.ListAsync(ct))
+                    .Select(s => new { username = s.Username, channel = s.Channel, canIn = s.CanIn, canOut = s.CanOut }),
+                deviceMutes = (await deviceMutes.ListAsync(ct))
+                    .Select(m => new
+                    {
+                        username = m.Username, deviceUid = m.DeviceUid, channel = m.Channel,
+                        mutedIn = m.MutedIn, mutedOut = m.MutedOut,
+                    }),
+            });
         });
 
         MapGroupEndpoints(api);
+    }
+
+    /// <summary>Drop a user's tuning overlays for one channel on every device.</summary>
+    private static async Task ClearDeviceMutesAsync(
+        IAdminStore<DeviceChannelMute> deviceMutes, string username, string channel, CancellationToken ct)
+    {
+        foreach (var m in (await deviceMutes.ListAsync(ct)).Where(m =>
+                     string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(m.Channel, channel, StringComparison.OrdinalIgnoreCase)))
+        {
+            await deviceMutes.DeleteAsync(m.Id, ct);
+        }
     }
 
     // Groups (teams): named sets of users that subscribe to channels; members

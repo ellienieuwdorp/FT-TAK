@@ -173,7 +173,8 @@ public static class MartiEndpoints
 
         // The caller's channels — RBAC-scoped like OTS's group_marti_api: one
         // row per direction the caller actually holds ("IN" = publish, "OUT" =
-        // receive), active reflecting the device's own mute toggles. Channels
+        // receive), active reflecting THE CALLING DEVICE's own mute overlay
+        // (keyed by clientUid; absent = the "device:default" lane). Channels
         // the caller is not a member of are absent entirely — admins included;
         // an admin DEVICE only sees the channels its user is subscribed to.
         // A direction with no assigned channels falls back to __ANON__, exactly
@@ -182,24 +183,29 @@ public static class MartiEndpoints
             HttpContext ctx, string? clientUid,
             IAdminStore<Domain.Access.Group> groups,
             IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             IDbContextFactory<TakDbContext> factory,
             ISystemClock clock, CancellationToken ct) =>
         {
             var username = await Security.CallerGroups.ResolveUsernameAsync(ctx, factory, clientUid, ct);
-            var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
+            var (publish, receive, overlay) = await LoadChannelGrantsAsync(
+                username, clientUid, subs, deviceMutes, groupMembers, groupChannels, ct);
 
             // Per-direction __ANON__ fallback (same rule as the routing table:
             // no ASSIGNED channels for a direction → that direction broadcasts).
+            // Active comes from the device overlay too — a muted fallback must
+            // read back inactive or the selector could never re-enable it.
+            overlay.TryGetValue(AnonChannel, out var anonOv);
             if (publish.Count == 0)
             {
-                publish[AnonChannel] = new ChannelGrant(true, null);
+                publish[AnonChannel] = new ChannelGrant(!anonOv.Out, null);
             }
 
             if (receive.Count == 0)
             {
-                receive[AnonChannel] = new ChannelGrant(true, null);
+                receive[AnonChannel] = new ChannelGrant(!anonOv.In, null);
             }
 
             var byName = new Dictionary<string, Domain.Access.Group>(StringComparer.OrdinalIgnoreCase);
@@ -246,16 +252,19 @@ public static class MartiEndpoints
         });
 
         // ATAK's channel selection: the device PUTs the group rows with their
-        // active flags after the user toggles channels. Persisted as per-user
-        // mute flags on the UserChannel subscription (OTS stores GroupUser
-        // .enabled the same way) and pushed into live routing, so deselecting
-        // a channel stops its traffic immediately. Identity for this MUTATION
-        // is the mTLS cert CN or VERIFIED Basic credentials only — the
-        // spoofable clientUid→owner binding is good enough for read scoping
-        // but must not let one device mute another user's channels.
+        // active flags after the user toggles channels. Persisted as mute rows
+        // on THE CALLING DEVICE's overlay (device_channel_mutes, keyed by
+        // clientUid) and pushed into live routing, so deselecting a channel
+        // stops its traffic immediately — for this device only; the user's
+        // other devices and web sessions keep their own tuning. Identity for
+        // this MUTATION is the mTLS cert CN or VERIFIED Basic credentials only
+        // — the spoofable clientUid is merely the overlay KEY inside the
+        // verified user's own namespace and must not let one device mute
+        // another user's channels.
         app.MapPut("/Marti/api/groups/active", async (
             HttpContext ctx, string? clientUid,
             IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             FrostTak.Application.Ports.IAuthVerifier authVerifier,
@@ -302,7 +311,9 @@ public static class MartiEndpoints
                 return Reject(400, "Invalid JSON body", doc.RootElement.ValueKind.ToString());
             }
 
-            var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
+            var deviceUid = Domain.Access.DeviceChannelMute.Normalize(clientUid);
+            var (publish, receive, _) = await LoadChannelGrantsAsync(
+                username, deviceUid, subs, deviceMutes, groupMembers, groupChannels, ct);
 
             // Validate every entry BEFORE applying any (OTS rolls the whole
             // request back on a bad entry; our stores commit row-by-row, so
@@ -365,7 +376,8 @@ public static class MartiEndpoints
             var changed = false;
             foreach (var (name, direction, active) in entries)
             {
-                changed |= await ApplyToggleAsync(subs, username, name, direction, active, publish, receive, ct);
+                changed |= await ApplyToggleAsync(
+                    deviceMutes, username, deviceUid, name, direction, active, publish, receive, ct);
             }
 
             if (changed)
@@ -380,10 +392,11 @@ public static class MartiEndpoints
                 changed ? "refreshed" : "unchanged");
             if (changed)
             {
-                // A device-side channel deselect mutes the whole USER — the web
-                // map goes silent on that channel too, so make it auditable.
+                // A deselect mutes ONE DEVICE only — the web map and the user's
+                // other devices stay live; audit which device tuned what.
                 var audit = ctx.RequestServices.GetRequiredService<Events.AuditLog>();
-                audit.Record(username, "channel.toggle", clientUid ?? username,
+                audit.Record(username, "channel.toggle", deviceUid,
+                    "device=" + deviceUid + ": " +
                     string.Join(", ", entries.Select(e => $"{e.Name}/{e.Direction}={(e.Active ? "on" : "off")}")),
                     Security.ClientIp.From(ctx), clientUid);
             }
@@ -400,6 +413,7 @@ public static class MartiEndpoints
             HttpContext ctx, string? clientUid,
             IAdminStore<Domain.Access.Group> groups,
             IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             FrostTak.Application.Ports.IAuthVerifier authVerifier,
@@ -462,18 +476,22 @@ public static class MartiEndpoints
                 }
             }
 
-            var (publish, receive) = await LoadChannelGrantsAsync(username, subs, groupMembers, groupChannels, ct);
+            var deviceUid = Domain.Access.DeviceChannelMute.Normalize(clientUid);
+            var (publish, receive, overlay) = await LoadChannelGrantsAsync(
+                username, deviceUid, subs, deviceMutes, groupMembers, groupChannels, ct);
 
             // Same per-direction __ANON__ fallback rows groups/all advertised —
-            // they are toggleable like any other listed row.
+            // they are toggleable like any other listed row. Overlay-derived
+            // Active so an unchanged full-vector PUT stays a no-op.
+            overlay.TryGetValue(AnonChannel, out var anonOv);
             if (publish.Count == 0)
             {
-                publish[AnonChannel] = new ChannelGrant(true, null);
+                publish[AnonChannel] = new ChannelGrant(!anonOv.Out, null);
             }
 
             if (receive.Count == 0)
             {
-                receive[AnonChannel] = new ChannelGrant(true, null);
+                receive[AnonChannel] = new ChannelGrant(!anonOv.In, null);
             }
 
             var byName = new Dictionary<string, Domain.Access.Group>(StringComparer.OrdinalIgnoreCase);
@@ -492,12 +510,14 @@ public static class MartiEndpoints
                 var active = bits.Contains(bitByName[n]);
                 if (publish.ContainsKey(n))
                 {
-                    changed |= await ApplyToggleAsync(subs, username, n, "IN", active, publish, receive, ct);
+                    changed |= await ApplyToggleAsync(
+                        deviceMutes, username, deviceUid, n, "IN", active, publish, receive, ct);
                 }
 
                 if (receive.ContainsKey(n))
                 {
-                    changed |= await ApplyToggleAsync(subs, username, n, "OUT", active, publish, receive, ct);
+                    changed |= await ApplyToggleAsync(
+                        deviceMutes, username, deviceUid, n, "OUT", active, publish, receive, ct);
                 }
             }
 
@@ -514,8 +534,8 @@ public static class MartiEndpoints
             if (changed)
             {
                 var audit = ctx.RequestServices.GetRequiredService<Events.AuditLog>();
-                audit.Record(username, "channel.toggle", clientUid ?? username,
-                    $"active [{string.Join(", ", names.Where(n => bits.Contains(bitByName[n])))}], inactive [{string.Join(", ", names.Where(n => !bits.Contains(bitByName[n])))}]",
+                audit.Record(username, "channel.toggle", deviceUid,
+                    $"device={deviceUid}: active [{string.Join(", ", names.Where(n => bits.Contains(bitByName[n])))}], inactive [{string.Join(", ", names.Where(n => !bits.Contains(bitByName[n])))}]",
                     Security.ClientIp.From(ctx), clientUid);
             }
 
@@ -1223,10 +1243,10 @@ public static class MartiEndpoints
 
     /// <summary>
     /// One direction of a caller's channel membership: whether it is currently
-    /// active (not muted by the device) and the per-user subscription row that
-    /// carries the mute flag — null when the grant is inherited from a group
-    /// (Access Control GroupChannel), which has no per-user row. Internal so
-    /// the web self-service tuner (/api/channels/mine) shares the exact same
+    /// active (not muted in the CALLING DEVICE's overlay) and the per-user
+    /// subscription row backing it — null when the grant is inherited from a
+    /// group (Access Control GroupChannel), which has no per-user row. Internal
+    /// so the web self-service tuner (/api/channels/mine) shares the exact same
     /// grant assembly and toggle semantics as the device selector.
     /// </summary>
     internal sealed record ChannelGrant(bool Active, Domain.Access.UserChannel? Row);
@@ -1279,92 +1299,74 @@ public static class MartiEndpoints
     }
 
     /// <summary>
-    /// Apply one device channel toggle (direction "IN" = publish, "OUT" =
-    /// receive) as a per-user mute flag. Returns true when persisted state
-    /// changed. The __ANON__ fallback (listed by groups/all without a backing
-    /// row) materialises a row on first toggle — granting the direction
-    /// explicitly is routing-equivalent to the fallback it replaces. A grant
-    /// inherited ONLY from a group gets a MUTE-MIRROR row: CanIn/CanOut stay
-    /// false (the row grants nothing of its own and dies with the group grant),
-    /// only the mute flags carry the device's deselect — muting the shared
-    /// GroupChannel instead would silence every member. Shared by the Marti
-    /// device selector and the web tuner (ChannelEndpoints /channels/mine) so
-    /// the two surfaces can never drift semantically.
+    /// Apply one channel toggle (direction "IN" = publish = MutedOut, "OUT" =
+    /// receive = MutedIn) as a mute flag on THE CALLING DEVICE's overlay row —
+    /// grants (user_channels) are never written. One overlay row per (user,
+    /// device, channel) is reused across directions; a write that leaves both
+    /// flags false deletes the row ("no row = tuned in" is structural).
+    /// Returns true when persisted state changed. Shared by the Marti device
+    /// selector and the web tuner (ChannelEndpoints /channels/mine, device
+    /// "web") so the surfaces can never drift semantically.
     /// </summary>
     internal static async Task<bool> ApplyToggleAsync(
-        IAdminStore<Domain.Access.UserChannel> subs, string username,
+        IAdminStore<Domain.Access.DeviceChannelMute> deviceMutes, string username, string deviceUid,
         string name, string direction, bool active,
         Dictionary<string, ChannelGrant> publish, Dictionary<string, ChannelGrant> receive,
         CancellationToken ct)
     {
         var side = direction == "IN" ? publish : receive;
-        side.TryGetValue(name, out var grant);
-        var row = grant?.Row;
+        if (side.TryGetValue(name, out var grant) && grant.Active == active)
+        {
+            return false; // already in the desired state
+        }
 
+        var row = (await deviceMutes.ListAsync(ct)).FirstOrDefault(m =>
+            string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.DeviceUid, deviceUid, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.Channel, name, StringComparison.OrdinalIgnoreCase));
+
+        var changed = false;
         if (row is null)
         {
-            if (grant is not null && grant.Active == active)
+            if (!active)
             {
-                return false; // fallback / group grant already in the desired state
-            }
-
-            // A row for this channel may already exist (the other direction's
-            // __ANON__ materialisation, or a mute-mirror the other direction
-            // created) — reuse it so the user keeps ONE row per channel.
-            row = (await subs.ListAsync(ct)).FirstOrDefault(s =>
-                string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(s.Channel, name, StringComparison.OrdinalIgnoreCase));
-            if (row is null)
-            {
-                var anon = name == AnonChannel;
-                row = new Domain.Access.UserChannel
+                await deviceMutes.AddAsync(new Domain.Access.DeviceChannelMute
                 {
                     Id = Guid.NewGuid().ToString("N"),
                     Username = username,
+                    DeviceUid = deviceUid,
                     Channel = name,
-                    // __ANON__ fallback: materialising grants the direction
-                    // explicitly. Group-inherited channel: grant NOTHING —
-                    // the row only mirrors the device's mute state.
-                    CanIn = anon && direction == "OUT",
-                    CanOut = anon && direction == "IN",
-                    MutedIn = direction == "OUT" && !active,
-                    MutedOut = direction == "IN" && !active,
-                };
-                await subs.AddAsync(row, ct);
-                side[name] = new ChannelGrant(active, row);
-                return true;
+                    MutedIn = direction == "OUT",
+                    MutedOut = direction == "IN",
+                }, ct);
+                changed = true;
             }
-        }
-
-        bool changed;
-        if (direction == "IN")
-        {
-            // Materialising the __ANON__ fallback grants the direction; a
-            // group-inherited channel's mirror row must NOT be promoted to a
-            // standalone grant (it would outlive the group grant's removal).
-            var materialiseAnon = name == AnonChannel && !row.CanOut;
-            changed = materialiseAnon || row.MutedOut == active;
-            if (materialiseAnon)
-            {
-                row.CanOut = true;
-            }
-
-            row.MutedOut = !active;
         }
         else
         {
-            var materialiseAnon = name == AnonChannel && !row.CanIn;
-            changed = materialiseAnon || row.MutedIn == active;
-            if (materialiseAnon)
+            var muted = !active;
+            if (direction == "IN")
             {
-                row.CanIn = true;
+                changed = row.MutedOut != muted;
+                row.MutedOut = muted;
+            }
+            else
+            {
+                changed = row.MutedIn != muted;
+                row.MutedIn = muted;
             }
 
-            row.MutedIn = !active;
+            if (!row.MutedIn && !row.MutedOut)
+            {
+                await deviceMutes.DeleteAsync(row.Id, ct);
+            }
+            else if (changed)
+            {
+                await deviceMutes.UpdateAsync(row, ct);
+            }
         }
 
-        await subs.UpdateAsync(row, ct);
-        side[name] = new ChannelGrant(active, row);
+        side[name] = new ChannelGrant(active, grant?.Row);
         return changed;
     }
 
@@ -1373,41 +1375,51 @@ public static class MartiEndpoints
     /// ASSIGNED memberships including muted ones (routing's effective sets come
     /// from ChannelRoutingService; this is the device-facing list where a muted
     /// channel still appears, just inactive). Direct UserChannel subscriptions
-    /// first, then group-inherited grants. The device's mute always wins over a
-    /// group grant — a deselected channel stays off until the device re-selects
-    /// it — and a group grant carries the user's mute-mirror row (CanIn/CanOut
-    /// both false) when one exists, so toggles update it instead of stacking
-    /// new rows. Mirrors with no live grant behind them are ignored entirely.
+    /// first, then group-inherited grants. Active reflects THE CALLING DEVICE's
+    /// mute overlay (Normalize(<paramref name="deviceUid"/>): null/empty rides
+    /// "device:default"); the overlay is also returned so callers can derive
+    /// the __ANON__ fallback row's Active the same way.
     /// </summary>
-    internal static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive)>
+    internal static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive,
+            Dictionary<string, (bool In, bool Out)> Overlay)>
         LoadChannelGrantsAsync(
             string? username,
+            string? deviceUid,
             IAdminStore<Domain.Access.UserChannel> subs,
+            IAdminStore<Domain.Access.DeviceChannelMute> deviceMutes,
             IAdminStore<Domain.Access.GroupMember> groupMembers,
             IAdminStore<Domain.Access.GroupChannel> groupChannels,
             CancellationToken ct)
     {
         var publish = new Dictionary<string, ChannelGrant>(StringComparer.OrdinalIgnoreCase);
         var receive = new Dictionary<string, ChannelGrant>(StringComparer.OrdinalIgnoreCase);
+        var overlay = new Dictionary<string, (bool In, bool Out)>(StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrEmpty(username))
         {
-            return (publish, receive);
+            return (publish, receive, overlay);
         }
 
-        var rows = new Dictionary<string, Domain.Access.UserChannel>(StringComparer.OrdinalIgnoreCase);
+        var device = Domain.Access.DeviceChannelMute.Normalize(deviceUid);
+        foreach (var m in (await deviceMutes.ListAsync(ct))
+                     .Where(m => string.Equals(m.Username, username, StringComparison.OrdinalIgnoreCase)
+                                 && string.Equals(m.DeviceUid, device, StringComparison.OrdinalIgnoreCase)))
+        {
+            overlay[m.Channel] = (m.MutedIn, m.MutedOut);
+        }
+
         foreach (var sub in (await subs.ListAsync(ct))
                      .Where(s => string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase)
                                  && !string.IsNullOrWhiteSpace(s.Channel)))
         {
-            rows.TryAdd(sub.Channel, sub);
+            overlay.TryGetValue(sub.Channel, out var ov);
             if (sub.CanOut)
             {
-                publish[sub.Channel] = new ChannelGrant(!sub.MutedOut, sub);
+                publish[sub.Channel] = new ChannelGrant(!ov.Out, sub);
             }
 
             if (sub.CanIn)
             {
-                receive[sub.Channel] = new ChannelGrant(!sub.MutedIn, sub);
+                receive[sub.Channel] = new ChannelGrant(!ov.In, sub);
             }
         }
 
@@ -1420,21 +1432,20 @@ public static class MartiEndpoints
             foreach (var gc in (await groupChannels.ListAsync(ct))
                          .Where(gc => !string.IsNullOrWhiteSpace(gc.Channel) && myGroups.Contains(gc.GroupName)))
             {
+                overlay.TryGetValue(gc.Channel, out var ov);
                 if (gc.CanOut && !publish.ContainsKey(gc.Channel))
                 {
-                    rows.TryGetValue(gc.Channel, out var mirror);
-                    publish[gc.Channel] = new ChannelGrant(mirror is null || !mirror.MutedOut, mirror);
+                    publish[gc.Channel] = new ChannelGrant(!ov.Out, null);
                 }
 
                 if (gc.CanIn && !receive.ContainsKey(gc.Channel))
                 {
-                    rows.TryGetValue(gc.Channel, out var mirror);
-                    receive[gc.Channel] = new ChannelGrant(mirror is null || !mirror.MutedIn, mirror);
+                    receive[gc.Channel] = new ChannelGrant(!ov.In, null);
                 }
             }
         }
 
-        return (publish, receive);
+        return (publish, receive, overlay);
     }
 
     // The three Marti mission role constants (type + permission set).

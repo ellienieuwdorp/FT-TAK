@@ -6,10 +6,12 @@ namespace FrostTak.Api.Realtime;
 /// <summary>
 /// Channel scoping for the WEB surface (the SignalR live feed and the REST
 /// backfill), mirroring the TAK-stream rule: a signed-in user receives only the
-/// channels they are members of — the same effective IN set (assigned minus
-/// device-muted) that <see cref="ChannelRoutingService"/> routes on — and the
-/// administrator role grants NO extra visibility; admins manage membership in
-/// Access Control but their own session sees only their subscriptions.
+/// channels they are members of — the effective IN set for the "web"
+/// pseudo-device (grants minus the user's web tuner mutes, one overlay shared
+/// by all of the user's browser sessions; device overlays never bleed in) —
+/// and the administrator role grants NO extra visibility; admins manage
+/// membership in Access Control but their own session sees only their
+/// subscriptions.
 ///
 /// One deliberate web-specific addition: the <c>__ANON__</c> lane is always
 /// visible to every session, signed-in or not. It is the default/unscoped lane
@@ -24,7 +26,9 @@ public static class WebChannelScope
     /// <summary>The channels <paramref name="username"/>'s web session may see.</summary>
     public static HashSet<string> VisibleChannels(IChannelRouting routing, string? username)
     {
-        var set = new HashSet<string>(routing.Resolve(username).In, StringComparer.OrdinalIgnoreCase)
+        var set = new HashSet<string>(
+            routing.Resolve(username, Domain.Access.DeviceChannelMute.WebDevice).In,
+            StringComparer.OrdinalIgnoreCase)
         {
             ChannelRoutingService.Anon,
         };

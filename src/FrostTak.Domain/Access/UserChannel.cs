@@ -7,7 +7,9 @@ namespace FrostTak.Domain.Access;
 /// delivers an event only where a sender's OUT channel intersects a receiver's
 /// IN channel. A user with no explicit subscriptions defaults to the
 /// <c>__ANON__</c> channel in both directions, so an unconfigured server still
-/// broadcasts everything to everyone.
+/// broadcasts everything to everyone. Device tuning (the ATAK channel selector
+/// and the web tuner) lives in <see cref="DeviceChannelMute"/> overlays — this
+/// row is the GRANT only.
 /// </summary>
 public sealed class UserChannel
 {
@@ -24,17 +26,4 @@ public sealed class UserChannel
 
     /// <summary>Publish CoT into this channel.</summary>
     public bool CanOut { get; set; } = true;
-
-    /// <summary>
-    /// Receive side toggled OFF by the user's own device (the ATAK channels UI,
-    /// PUT /Marti/api/groups/active). A mute suspends the direction without
-    /// revoking the admin-granted membership — flipping the toggle back on
-    /// needs no re-grant. Named as a muted (default false) rather than an
-    /// active (default true) flag so the additive column self-heal's
-    /// NOT NULL DEFAULT false leaves every pre-existing subscription audible.
-    /// </summary>
-    public bool MutedIn { get; set; }
-
-    /// <summary>Publish side toggled OFF by the user's own device.</summary>
-    public bool MutedOut { get; set; }
 }

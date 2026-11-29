@@ -220,10 +220,11 @@ function FeedRow({ icon, severity, title, detail, meta, onClick, onContextMenu, 
 
 // CHANNELS tab: tune in/out of your own channels. Lists the caller's effective
 // grants (direct ∪ group — the same set the device channel selector sees); the
-// IN / OUT toggles flip the same per-USER mute flags ATAK's selector writes,
-// so tuning out here also stops delivery to your devices (and a device-side
-// deselect shows up here). Loaded when the tab opens, refreshed after each
-// toggle — no polling.
+// IN / OUT toggles write the WEB view's own per-device mute overlay (shared by
+// every browser tab/session of this account). Devices tune independently via
+// ATAK's channel selector — a toggle here never silences them, and a
+// device-side deselect never dims the web map. Loaded when the tab opens,
+// refreshed after each toggle — no polling.
 function ChannelsTab() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(null); // channel name while a toggle is in flight
@@ -342,8 +343,8 @@ function ChannelsTab() {
             );
           })}
           <div style={{ padding: '6px 10px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
-            Tuning out mutes the channel for your whole account — your devices stop
-            receiving it too, exactly like deselecting it in ATAK&apos;s channel list.
+            Tuning out mutes the channel for the web view only (all your browser
+            sessions) — your devices keep their own tuning in ATAK&apos;s channel list.
             {data.anonFallback &&
               ' A direction with no channel grants rides the default broadcast lane (__ANON__).'}
           </div>
@@ -629,7 +630,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
           type="button"
           className={`comms__tab ${tab === 'channels' ? 'comms__tab--active' : ''}`}
           onClick={() => setTab('channels')}
-          title="Tune in/out of your channels — same per-user state as the ATAK channel selector"
+          title="Tune the web view in/out of your channels — devices keep their own tuning"
         >
           Channels
         </button>

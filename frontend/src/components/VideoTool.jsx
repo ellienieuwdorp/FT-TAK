@@ -119,7 +119,7 @@ function playbackUrl(f) {
  * Safari; hls.js (lazy-loaded) covers HLS in Chrome/Firefox. RTSP/RTMP cannot
  * play in a browser — callers show the "Plays in ATAK / VLC" note instead.
  */
-function StreamPlayer({ url, protocol }) {
+function StreamPlayer({ url, protocol, height }) {
   const videoRef = useRef(null);
   const [err, setErr] = useState(null);
 
@@ -160,8 +160,92 @@ function StreamPlayer({ url, protocol }) {
 
   return (
     <div>
-      <video ref={videoRef} className="video-tool__player" controls autoPlay playsInline muted />
+      <video
+        ref={videoRef}
+        className="video-tool__player"
+        controls
+        autoPlay
+        playsInline
+        muted
+        style={height ? { height, maxHeight: 'none' } : undefined}
+      />
       {err && <div className="video-tool__err">{err}</div>}
+    </div>
+  );
+}
+
+/**
+ * A draggable, resizable player window for one feed. Multiple may be open at
+ * once; they cascade by index. Fixed-positioned (viewport-relative) so the
+ * clientX/Y drag maths line up — the tool mounts inside the 56px map rail.
+ */
+function PlayerWindow({ feed, index, railOpen, onClose }) {
+  const [pos, setPos] = useState(() => ({
+    x: (railOpen ? 404 : 60) + index * 30,
+    y: 64 + index * 30,
+  }));
+  const [size, setSize] = useState({ w: 380, h: 260 });
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+
+  // One pointer-drag helper: calls onMove(dx, dy) until mouseup.
+  const startDrag = (onMove) => (e) => {
+    if (e.target.closest('button')) return; // let the close button through
+    e.preventDefault();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const move = (ev) => onMove(ev.clientX - sx, ev.clientY - sy);
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  const onDrag = startDrag((dx, dy) => {
+    const { x, y } = posRef.current;
+    setPos({
+      x: Math.min(Math.max(x + dx, 0), window.innerWidth - 80),
+      y: Math.min(Math.max(y + dy, 48), window.innerHeight - 48),
+    });
+  });
+  const onResize = (e) => {
+    e.stopPropagation();
+    const { w, h } = sizeRef.current;
+    startDrag((dx, dy) => setSize({
+      w: Math.min(Math.max(w + dx, 240), window.innerWidth - posRef.current.x - 8),
+      h: Math.min(Math.max(h + dy, 150), window.innerHeight - posRef.current.y - 48),
+    }))(e);
+  };
+
+  return (
+    <div className="video-tool__panel video-tool__panel--player" style={{ left: pos.x, top: pos.y, width: size.w }}>
+      <div className="video-tool__head video-tool__drag" onMouseDown={onDrag} title="Drag to move">
+        <strong>{feed.alias}</strong>
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => onClose(feed.id)} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      {BROWSER_PLAYABLE.has(feed.protocol) ? (
+        <StreamPlayer url={playbackUrl(feed)} protocol={feed.protocol} height={size.h} />
+      ) : (
+        <div className="video-tool__hint">
+          {feed.protocol.toUpperCase()} streams play in ATAK / VLC, not in a browser.
+          <div className="form-actions" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => navigator.clipboard?.writeText(feedUrl(feed))}
+            >
+              Copy stream URL
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="video-tool__resize" onMouseDown={onResize} title="Resize" />
     </div>
   );
 }
@@ -226,7 +310,11 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
   const [recordings, setRecordings] = useState([]);
   const [editing, setEditing] = useState(null); // editor form state, null = closed
   const [placing, setPlacing] = useState(false); // armed: next map click sets position
-  const [watching, setWatching] = useState(null); // feed being played
+  const [watchers, setWatchers] = useState([]); // feeds being played, each its own window
+  const openWatch = (feed) => setWatchers((w) => (w.some((x) => x.id === feed.id) ? w : [...w, feed]));
+  const toggleWatch = (feed) =>
+    setWatchers((w) => (w.some((x) => x.id === feed.id) ? w.filter((x) => x.id !== feed.id) : [...w, feed]));
+  const closeWatch = (id) => setWatchers((w) => w.filter((x) => x.id !== id));
   const [channels, setChannels] = useState([]);
   const [sendChannel, setSendChannel] = useState('');
   const [sendMission, setSendMission] = useState('');
@@ -284,7 +372,6 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       setOpen(true);
       setTab('feeds');
-      setWatching(null);
       setFeedback(null);
       setEditing({ ...BLANK, lat, lon });
     };
@@ -297,7 +384,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
       if (!feed) return;
       setOpen(true);
       setTab('feeds');
-      setWatching(feed);
+      openWatch(feed);
     };
     const onEdit = async (ev) => {
       const uid = ev.detail?.uid;
@@ -396,7 +483,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
     if (!window.confirm(`Delete video feed ${feed.alias}?`)) return;
     await deleteVideo(feed.id);
     if (editing?.id === feed.id) closeEditor();
-    if (watching?.id === feed.id) setWatching(null);
+    closeWatch(feed.id);
     loadFeeds();
     videosChanged();
   };
@@ -427,7 +514,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
     map.flyTo({ center: [feed.lon, feed.lat], zoom: Math.max(map.getZoom(), 14), duration: 900 });
   };
 
-  const active = open || editing != null || watching != null;
+  const active = open || editing != null || watchers.length > 0;
 
   return (
     <>
@@ -437,7 +524,6 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
         onClick={() => {
           if (open) {
             setOpen(false);
-            setWatching(null);
             closeEditor();
           } else {
             setOpen(true);
@@ -474,7 +560,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
             <button
               type="button"
               className="btn btn--ghost btn--sm"
-              onClick={() => { setOpen(false); setWatching(null); }}
+              onClick={() => setOpen(false)}
               aria-label="Close"
             >
               ✕
@@ -505,7 +591,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm"
-                      onClick={() => setWatching(watching?.id === f.id ? null : f)}
+                      onClick={() => toggleWatch(f)}
                       title={BROWSER_PLAYABLE.has(f.protocol) ? 'Watch' : 'Open player (RTSP plays in ATAK/VLC)'}
                     >
                       ▶
@@ -545,32 +631,9 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
         </div>
       )}
 
-      {watching && (
-        <div className="video-tool__panel video-tool__panel--player" style={{ left: open ? 404 : 60 }}>
-          <div className="video-tool__head">
-            <strong>{watching.alias}</strong>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setWatching(null)} aria-label="Close">
-              ✕
-            </button>
-          </div>
-          {BROWSER_PLAYABLE.has(watching.protocol) ? (
-            <StreamPlayer url={playbackUrl(watching)} protocol={watching.protocol} />
-          ) : (
-            <div className="video-tool__hint">
-              {watching.protocol.toUpperCase()} streams play in ATAK / VLC, not in a browser.
-              <div className="form-actions" style={{ marginTop: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn--sm"
-                  onClick={() => navigator.clipboard?.writeText(feedUrl(watching))}
-                >
-                  Copy stream URL
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {watchers.map((f, i) => (
+        <PlayerWindow key={f.id} feed={f} index={i} railOpen={open} onClose={closeWatch} />
+      ))}
 
       {editing && (
         <div className="video-tool__editor">

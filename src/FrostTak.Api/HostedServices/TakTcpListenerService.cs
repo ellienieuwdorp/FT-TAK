@@ -84,8 +84,9 @@ public sealed class TakTcpListenerService(
                 client.NoDelay = true;
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 using var registration = registry.Register(sourceId, null, null, cts, remoteIp);
-                // Plaintext has no cert identity, so it routes as __ANON__ unless
-                // an <auth> username is presented (bound to channels like a cert CN).
+                // identity stays null on plaintext; <auth> records the EUD
+                // binding but does not re-key routing — the connection keeps
+                // routing as __ANON__.
                 var connection = new CotStreamConnection(
                     client.GetStream(), sourceId, ingest, broker, codec, logger, options.Tcp.EnableProtobuf,
                     authVerifier, options.Tcp.RequireAuth, missionRouting, channelRouting, identity: null,
