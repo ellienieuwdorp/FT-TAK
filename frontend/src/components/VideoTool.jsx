@@ -339,6 +339,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
   const [recordings, setRecordings] = useState([]);
   const [editing, setEditing] = useState(null); // editor form state, null = closed
   const [placing, setPlacing] = useState(false); // armed: next map click sets position
+  const [placeFeed, setPlaceFeed] = useState(null); // armed: next map click positions THIS feed directly
   const [watchers, setWatchers] = useState([]); // feeds being played, each its own window
   const openWatch = (feed) => setWatchers((w) => (w.some((x) => x.id === feed.id) ? w : [...w, feed]));
   const toggleWatch = (feed) =>
@@ -352,6 +353,8 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
 
   const placingRef = useRef(placing);
   placingRef.current = placing;
+  const placeFeedRef = useRef(placeFeed);
+  placeFeedRef.current = placeFeed;
   const editingRef = useRef(editing);
   editingRef.current = editing;
 
@@ -442,6 +445,16 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
   useEffect(() => {
     if (!map) return undefined;
     const onClick = (e) => {
+      // Direct "Place on map" from a feed row — position that feed and save,
+      // no editor step. (Works for gateway feeds, which start placeless.)
+      if (placeFeedRef.current) {
+        const f = placeFeedRef.current;
+        updateVideo(f.id, toBody({ ...toForm(f), lat: e.lngLat.lat, lon: e.lngLat.lng }))
+          .then(() => { loadFeeds(); videosChanged(); });
+        setPlaceFeed(null);
+        setPlacing(false);
+        return;
+      }
       if (!placingRef.current || !editingRef.current) return;
       setEditing((f) => (f ? { ...f, lat: e.lngLat.lat, lon: e.lngLat.lng } : f));
       setPlacing(false);
@@ -456,7 +469,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
     const prev = canvas.style.cursor;
     canvas.style.cursor = 'crosshair';
     const onKey = (e) => {
-      if (e.key === 'Escape') setPlacing(false);
+      if (e.key === 'Escape') { setPlacing(false); setPlaceFeed(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -639,6 +652,14 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
                         ⌖
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={`btn btn--ghost btn--sm ${placeFeed?.id === f.id ? 'video-tool__tab--on' : ''}`}
+                      onClick={() => { setPlaceFeed(f); setPlacing(true); }}
+                      title={f.lat != null ? 'Move on map — click the new spot' : 'Place on map — click a spot'}
+                    >
+                      {placeFeed?.id === f.id ? '◎…' : '◎'}
+                    </button>
                     <button type="button" className="btn btn--ghost btn--sm" onClick={() => openEditor(f)} title="Edit">
                       ✎
                     </button>

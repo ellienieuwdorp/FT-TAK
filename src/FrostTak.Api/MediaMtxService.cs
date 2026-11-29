@@ -212,12 +212,15 @@ public sealed class MediaMtxSyncService(
                 continue;
             }
 
-            repo.Remove(x => string.Equals(x.Uid, v.Uid, StringComparison.OrdinalIgnoreCase));
+            // An operator who placed this camera on the map wants it to stay —
+            // keep positioned feeds (last-known location; re-links when live
+            // again). Only the unpositioned auto-feeds self-clean.
             if (v.Lat is not null && v.Lon is not null)
             {
-                await ingest.HandleAsync(new IngestCotCommand(CotFactory.BuildDelete(v.Uid, clock.UtcNow), "mediamtx:sync"), ct);
+                continue;
             }
 
+            repo.Remove(x => string.Equals(x.Uid, v.Uid, StringComparison.OrdinalIgnoreCase));
             audit.Record("mediamtx", "video.offline", pathName, "removed (stream ended)", null, "mediamtx");
         }
     }
