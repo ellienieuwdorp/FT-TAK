@@ -197,8 +197,10 @@
       <a href="#casevac">CasEvac</a>
       <a href="#geofencing">Geofencing</a>
       <a href="#missions">Missions</a>
+      <a href="#gateways">CoT gateways</a>
       <a href="#maps">Maps &amp; offline</a>
       <a href="#video">Video</a>
+      <a href="#map3d">3D map</a>
       <a href="#users">User management</a>
       <a href="#security">Security</a>
       <a href="#plugins">Plugins</a>
@@ -314,6 +316,7 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Enter and exit crossings recorded as CoT events in the operator's feed, with per-fence, per-track state.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Optional native TAK <b>emergency broadcast</b> (<code>b-a-g</code>) to a chosen channel on breach.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Draw circles on the operator map; manage everything from the Geofences console.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Edit a fence in place</b> — reshape or move an existing geofence and retune its channel and breach alert from the console, with no need to delete and redraw.</li>
         </ul>
         <div class="mini"><code>circle / polygon</code><code>enter · exit events</code><code>b-a-g alert</code></div>
       </div>
@@ -372,6 +375,23 @@
   </div>
 </section>
 
+<!-- COT GATEWAYS -->
+<section class="deep" id="gateways">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span><h2>CoT gateways</h2></div>
+    <p class="lead" style="margin-top:20px;max-width:66ch;">Reach beyond a single server. Register remote CoT gateways and FT-TAK keeps a live link to each — watching its health, pushing its configuration, and surfacing the whole fleet in one place.</p>
+    <div style="max-width:74ch;">
+      <ul class="ticks">
+        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Register remote gateways</b> — point FT-TAK at a remote CoT endpoint and manage the link from the console.</li>
+        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Heartbeat &amp; health monitoring</b> — every gateway checks in on a heartbeat, so a link that goes quiet shows up the moment it does.</li>
+        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Remote configuration</b> — push and update a gateway's settings from the server, without touching the remote box.</li>
+        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Admin &amp; roster UI</b> — set gateways up from the admin console and keep an eye on their status from the operator roster.</li>
+      </ul>
+      <div class="mini"><code>remote CoT</code><code>heartbeat health</code><code>remote config</code><code>admin + roster</code></div>
+    </div>
+  </div>
+</section>
+
 <!-- MAPS & OFFLINE -->
 <section class="deep" id="maps">
   <div class="wrap">
@@ -381,16 +401,38 @@
         <p class="lead">One tile-source catalog feeds the web map and every EUD — and when a deployment goes somewhere disconnected, the server builds the offline imagery and terrain packages itself.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map sources</b> — add a <code>{z}/{x}/{y}</code> URL or import ATAK <code>customMapSource</code> XML (WMS/WMTS/multi-layer too); export per-source or all-custom XML, and every source rides the enrollment profile onto freshly enrolled devices.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Topo basemap</b> — a built-in topographic basemap alongside the satellite imagery, with an offline / ATAK-packageable topo source and one-click <em>Save terrain offline</em>.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Tile-cache proxy</b> — the web map's basemaps are proxied and cached server-side; offline downloads consult the same cache first and prime it on the way through.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Offline maps</b> — queue a bounding-box + zoom-range download (estimated first, capped at 250k tiles) into a standard <b>MBTiles</b> file, or import your own; publish it as an ATAK-ready data package in one click.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map Studio</b> — build a tile package for any area straight from the operator map: draw a bounding box or type-to-filter to a named region, then queue a resumable background build with live progress. Out comes an ATAK-packageable <b>MBTiles</b> — imagery or a 3D-buildings package — reached from a right-side map sheet and a roster tab.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Elevation</b> — build <b>DTED</b> 0/1/2 terrain packages from the public Copernicus GLO-30 DEM for any bounding box, zipped ATAK-style and scoped with normal data-package RBAC.</li>
         </ul>
-        <div class="mini"><code>customMapSource XML</code><code>MBTiles · ≤250k tiles</code><code>DTED 0/1/2 · GLO-30</code><code>server tile cache</code></div>
+        <div class="mini"><code>Map Studio</code><code>customMapSource XML</code><code>MBTiles · ≤250k tiles</code><code>topo basemap</code><code>DTED 0/1/2 · GLO-30</code><code>server tile cache</code></div>
       </div>
       <div>
         <div class="shot reveal"><img src="assets/offline.png" width="1400" height="787" alt="FT-TAK offline maps admin page with MBTiles area downloads" loading="lazy" /></div>
         <div class="shot reveal" style="margin-top:18px;"><img src="assets/elevation.png" width="1400" height="787" alt="FT-TAK elevation page building DTED packages from Copernicus GLO-30" loading="lazy" /></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- MAPS IN 3D -->
+<section class="deep" id="map3d">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z"/><path d="M12 12 21 7M12 12v10M12 12 3 7"/></svg></span><h2>The operator map in 3D</h2></div>
+    <div class="grid rev">
+      <div>
+        <p class="lead">One click tilts the board into true 3D — and in 3D+, the city itself stands up. Real building footprints extrude at their heights over the same elevation and satellite imagery, with air and sea tracks placed into the scene.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D buildings</b> — real extruded footprints with heights, rendered from zoom 13 and draped over the same elevation + satellite imagery. Auto-on in 3D and 3D+ modes, and they survive a hard refresh.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Multi-select the <b>3D-buildings packages</b> you built in Map Studio to raise the skyline over the areas you care about.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D+ mode</b> — instanced 3D models for air and sea tracks: aircraft and vessels drawn as models with altitude stems, standing on top of the 3D terrain.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> ADS-B aircraft float at their reported altitude over the rooftops and AIS vessels sit on the water — the common picture, in three dimensions.</li>
+        </ul>
+        <div class="mini"><code>3D &amp; 3D+ modes</code><code>extruded buildings · z&ge;13</code><code>instanced air/sea models</code></div>
+      </div>
+      <div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" /></div>
     </div>
   </div>
 </section>
@@ -434,10 +476,11 @@
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create, role-assign, disable and delete accounts; reset any user's password (PBKDF2, never serialized).</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> RBAC with channels and groups — per-user and per-group IN/OUT grants decide which CoT reaches whom.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>My Devices &amp; Dispatch</b> — the Channels panel lists every EUD you own and tunes each device's channel membership IN/OUT on its own; admins can dispatch any device's selection, all over one shared channel order.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-user ATAK/iTAK connection packages: CA truststore + a fresh client cert + TLS profile, one click.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user → EUD → certificate, flags unowned devices and unbound certs, and revokes in place.</li>
         </ul>
-        <div class="mini"><code>RBAC roles</code><code>channels &amp; groups</code><code>PBKDF2</code><code>Security Map</code></div>
+        <div class="mini"><code>RBAC roles</code><code>channels &amp; groups</code><code>My Devices · Dispatch</code><code>PBKDF2</code><code>Security Map</code></div>
       </div>
       <div class="shot reveal"><img src="assets/users.png" width="1400" height="788" alt="FT-TAK users admin page" loading="lazy" /></div>
     </div>
