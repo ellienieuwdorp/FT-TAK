@@ -123,6 +123,9 @@ export function createModelLayer(map) {
   const camera = new THREE.Camera();
   let renderer = null;
   const meshes = {}; // kind → InstancedMesh
+  let stemLines = null; // aircraft altitude stems (ground → model), one LineSegments
+  let stemVerts = []; // [x,y,z, x,y,z, …] relative to `origin`, 2 per stem
+  let stemCols = []; // [r,g,b, …] matching stemVerts
   let instances = [];
   let sizeFactor = 1;
   let builtZoom = null; // zoom the matrices were built at (px-floor depends on it)
@@ -179,6 +182,32 @@ export function createModelLayer(map) {
     origin = prepared.length
       ? { x: prepared[0].x, y: prepared[0].y, z: prepared[0].z }
       : { x: 0, y: 0, z: 0 };
+
+    // Altitude stems: a line from each aircraft down to the ground point, so
+    // its height reads at a glance. Endpoints are zoom-independent (unlike the
+    // model scale), stored relative to the shared origin like the matrices.
+    stemVerts = [];
+    stemCols = [];
+    for (const ins of instances) {
+      if (ins.kind !== 'aircraft' || !Number.isFinite(ins.stemFrom) || !(ins.alt > ins.stemFrom)) continue;
+      const top = maplibregl.MercatorCoordinate.fromLngLat([ins.lon, ins.lat], ins.alt);
+      const bot = maplibregl.MercatorCoordinate.fromLngLat([ins.lon, ins.lat], ins.stemFrom);
+      stemVerts.push(top.x - origin.x, top.y - origin.y, top.z - origin.z,
+        bot.x - origin.x, bot.y - origin.y, bot.z - origin.z);
+      tmpColor.set(ins.color || '#8a8f98');
+      stemCols.push(tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b);
+    }
+  };
+
+  // Push the prepared stem endpoints into the LineSegments geometry. Called on
+  // the update() path only — stems don't change with zoom.
+  const applyStems = () => {
+    if (!stemLines) return;
+    stemLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(stemVerts, 3));
+    stemLines.geometry.setAttribute('color', new THREE.Float32BufferAttribute(stemCols, 3));
+    stemLines.geometry.setDrawRange(0, stemVerts.length / 3);
+    stemLines.geometry.attributes.position.needsUpdate = true;
+    stemLines.geometry.attributes.color.needsUpdate = true;
   };
 
   // withColors: colours only change with the instance set (update() path), so
@@ -250,9 +279,18 @@ export function createModelLayer(map) {
         meshes[kind] = mesh;
         scene.add(mesh);
       }
+      // Aircraft altitude stems — faint gl.LINES, vertex-coloured to the track.
+      stemLines = new THREE.LineSegments(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6 }),
+      );
+      stemLines.frustumCulled = false;
+      scene.add(stemLines);
+
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl });
       renderer.autoClear = false; // draw over the map, never clear it
       if (dirty) rebuildMatrices(true);
+      applyStems();
     },
 
     render(gl, matrix) {
@@ -287,6 +325,12 @@ export function createModelLayer(map) {
         mesh.dispose();
       }
       for (const kind of Object.keys(meshes)) delete meshes[kind];
+      if (stemLines) {
+        scene.remove(stemLines);
+        stemLines.geometry.dispose();
+        stemLines.material.dispose();
+        stemLines = null;
+      }
       // Deliberately no renderer.dispose(): the GL context belongs to the map.
       renderer = null;
     },
@@ -298,6 +342,7 @@ export function createModelLayer(map) {
     sizeFactor = Number.isFinite(f) && f > 0 ? f : 1;
     prepare();
     rebuildMatrices(true);
+    applyStems();
     try { map.triggerRepaint(); } catch { /* map torn down */ }
   };
 

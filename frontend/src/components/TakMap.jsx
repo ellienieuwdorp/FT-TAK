@@ -2525,11 +2525,14 @@ export default function TakMap({
     // and box/lasso picking working unchanged. In 3D+ EUD members and plain
     // operator markers model too; CasEvac/alert/emergency pins always stay DOM.
     // A uid is model+label, or pin, or dot — never two of those.
-    const use3d = viewMode !== '2d' && modelsReady && !lowLod;
-    const use3dPlus = use3d && viewMode === '3dplus';
+    // Full 3D models render ONLY in 3D+. Plain 3D is terrain + the normal 2D
+    // markers/dots (just tilted) — only aircraft and vessels become meshes, and
+    // only when the operator opts into 3D+. Generic markers and members stay
+    // flat pins in every mode (3D cones read as clutter, not situational value).
+    const use3dPlus = viewMode === '3dplus' && modelsReady && !lowLod;
     const modeledUids = new Set();
     const modelInstances = [];
-    if (use3d) {
+    if (use3dPlus) {
       const exag = map.getTerrain() ? TERRAIN_EXAGGERATION : 1;
       // Absolute ground height, metres. getElevationForLngLatZoom already
       // multiplies the DEM by the exaggeration; map.queryTerrainElevation is
@@ -2570,45 +2573,9 @@ export default function TakMap({
         const c = Number(f.course);
         return Number.isFinite(c) ? c : null; // null → no rotation (north)
       };
-      // Members + plain markers (3D+) first — few, and they have no GPU dot
-      // fallback — then feed tracks nearest-first up to the budget; the track
-      // remainder demotes to GPU dots exactly like the MAX_DOM_PINS overflow.
-      if (use3dPlus) {
-        for (const m of members ?? []) {
-          if (modelInstances.length >= MAX_MODELS) break;
-          const lat = Number(m.lastPoint?.lat);
-          const lon = Number(m.lastPoint?.lon);
-          if (!validPoint(lat, lon)) continue;
-          const memberStale = isStale(m.lastSeen);
-          modeledUids.add(m.uid);
-          modelInstances.push({
-            kind: 'person',
-            lat,
-            lon,
-            alt: groundAlt(lat, lon),
-            course: null, // presence frames carry no heading
-            color: memberStale ? STANDBY_COLOR : teamColor(m.teamName, m.affiliation ?? 'Friendly'),
-          });
-        }
-        for (const f of frames) {
-          if (modelInstances.length >= MAX_MODELS) break;
-          if (isShapeFrame(f) || isTrackFrame(f)) continue;
-          // Emergencies keep their unmistakable DOM treatment.
-          if (isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid))) continue;
-          const lat = Number(f.lat);
-          const lon = Number(f.lon);
-          if (!validPoint(lat, lon)) continue;
-          modeledUids.add(f.uid);
-          modelInstances.push({
-            kind: 'marker',
-            lat,
-            lon,
-            alt: groundAlt(lat, lon),
-            course: null,
-            color: f.iconColor || affiliationColor(f.affiliation),
-          });
-        }
-      }
+      // Only aircraft + vessel tracks become 3D models — nearest-first up to the
+      // budget; the remainder demotes to GPU dots like the MAX_DOM_PINS overflow.
+      // Members and generic markers deliberately stay flat pins (no 3D cones).
       let modelCands = frames.filter(
         (f) => !isShapeFrame(f) && isTrackFrame(f) && validPoint(f.lat, f.lon));
       const room = Math.max(0, MAX_MODELS - modelInstances.length);
@@ -2634,11 +2601,16 @@ export default function TakMap({
         // Stale contacts go standby-grey, matching the DOM pins' stale
         // treatment — a stale ADS-B/AIS contact must not read as live in 3D.
         const stale = f.stale === true;
+        const ground = groundAlt(lat, lon);
+        const alt = air ? airAlt(f, lat, lon) : ground;
         modelInstances.push({
           kind: air ? 'aircraft' : 'vessel',
           lat,
           lon,
-          alt: air ? airAlt(f, lat, lon) : groundAlt(lat, lon),
+          alt,
+          // Aircraft carry a vertical stem down to the ground so their altitude
+          // reads at a glance (ATAK-style); vessels sit on the surface, no stem.
+          stemFrom: air && alt > ground + 1 ? ground : null,
           course: courseOf(f),
           color: stale ? STANDBY_COLOR : (f.iconColor || affiliationColor(f.affiliation)),
         });
@@ -2647,7 +2619,7 @@ export default function TakMap({
 
     // In 3D no track frame is ever a DOM pin — modeled ones are GL models,
     // the overflow stays GPU dots.
-    const domTrack = (f) => !lowLod && !use3d && (isAirType(f.type) || glyphIcon(f));
+    const domTrack = (f) => !lowLod && !use3dPlus && (isAirType(f.type) || glyphIcon(f));
     let trackFrames = frames.filter((f) => !isShapeFrame(f) && isTrackFrame(f) && !domTrack(f));
     let pointFrames = frames.filter(
       (f) => !isShapeFrame(f) && (!isTrackFrame(f) || domTrack(f)) && !modeledUids.has(f.uid));
@@ -2772,7 +2744,7 @@ export default function TakMap({
     // for thousands of points; no per-track DOM churn. Glyph frames are included
     // when they're meant to render as dots: low zoom, overflow demotion, or 3D
     // mode (where model-budget overflow falls back to dots at any zoom).
-    const trackData = toTrackData(trackFrames, lowLod || overflowDots || use3d, modeledUids);
+    const trackData = toTrackData(trackFrames, lowLod || overflowDots || use3dPlus, modeledUids);
     // Modeled members/markers (3D+) also get an invisible, pickable feature so
     // the GL label layer names them and box/lasso still finds them.
     if (use3dPlus) {
@@ -2825,7 +2797,7 @@ export default function TakMap({
     // clears it too — glyph tracks past the model budget must render as dots
     // (the modeled ones stay invisible via the opacity case regardless). The
     // ref skips redundant setFilter calls on every reconcile tick.
-    const dotsForGlyphs = overflowDots || use3d;
+    const dotsForGlyphs = overflowDots || use3dPlus;
     if (loadedRef.current && dotFilterClearedRef.current !== dotsForGlyphs) {
       try {
         ensureTrackLayers(map);
