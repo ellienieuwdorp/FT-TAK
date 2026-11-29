@@ -888,6 +888,14 @@ export default function Roster({
   map,
 }) {
   const [tab, setTab] = useState('members');
+  // The left map-rail "Map Studio" button lives on the map (TakMap.jsx), but
+  // its content only renders here (the roster's "Studio" tab) — switch to it
+  // on request instead of duplicating the UI as a separate docked sheet.
+  useEffect(() => {
+    const onOpenStudio = () => setTab('mapstudio');
+    window.addEventListener('fttak:open-studio', onOpenStudio);
+    return () => window.removeEventListener('fttak:open-studio', onOpenStudio);
+  }, []);
   // One right-click menu for every row type: { kind: 'member'|'marker'|'fence'|'casevac', item, x, y }.
   const [ctxMenu, setCtxMenu] = useState(null);
   const openCtxMenu = (kind, item, e) => setCtxMenu({ kind, item, x: e.clientX, y: e.clientY });
@@ -1510,7 +1518,7 @@ export default function Roster({
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
-    { id: 'mapstudio', label: 'Studio' },
+    { id: 'mapstudio', label: 'Map Studio' },
     ...(activeAlerts.length > 0
       ? [{ id: 'alerts', label: 'Alerts', count: activeAlerts.length, alert: true }]
       : []),

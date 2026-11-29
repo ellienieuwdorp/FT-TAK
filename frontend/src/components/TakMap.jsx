@@ -34,7 +34,6 @@ import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
 import ElevationTool from './ElevationTool.jsx';
 import VideoTool from './VideoTool.jsx';
-import { MapStudioPanel } from './MapStudioTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -75,9 +74,12 @@ const tileProxyUrl = (source) => `${window.location.origin}/api/tiles/${source}/
 // Map Studio's generated vector packages (OpenMapTiles schema, Planetiler) —
 // building footprints + render_height/render_min_height for 3D extrusion.
 // One source/layer pair, re-pointed at whichever package is selected.
-const BUILDINGS_SOURCE = 'studio-buildings';
-const BUILDINGS_LAYER = 'studio-buildings-3d';
+const BUILDINGS_PREFIX = 'studio-buildings'; // source/layer id prefix, one pair per package
 const buildingsTileUrl = (pkg) => `${window.location.origin}/api/mapstudio/tiles/${pkg}/{z}/{x}/{y}.pbf`;
+// [w,s,e,n] overlap test — does a package's bounds intersect the viewport?
+const bboxIntersects = (a, b) => Array.isArray(a) && a.length === 4
+  && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+const sameNames = (a, b) => a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 
 // The DEM source that drives 3D terrain. Declared in the style so it is always
 // available for setTerrain, but it fetches NO tiles until terrain is switched
@@ -156,29 +158,38 @@ function applyTerrain(map, on) {
 }
 
 /**
- * Enable or disable the Map Studio 3D buildings layer, pointed at one
- * generated package. Safe to call before the style finishes loading (same
- * "Style is not done loading" hazard as applyTerrain) and idempotent —
- * switching packages just removes and re-adds pointed at the new one.
+ * Point the Map Studio 3D buildings overlay at a SET of generated packages (one
+ * vector source + fill-extrusion layer each). Safe before the style finishes
+ * loading (same "Style is not done loading" hazard as applyTerrain) and
+ * idempotent — it tears down every existing studio-buildings source/layer and
+ * re-adds exactly `names`. Pass [] to turn the overlay off.
  */
-function applyBuildings(map, on, pkg) {
+function applyBuildings(map, names) {
   if (!map) return;
   if (!map.isStyleLoaded()) {
-    map.once('load', () => applyBuildings(map, on, pkg));
+    map.once('load', () => applyBuildings(map, names));
     return;
   }
+  const want = Array.isArray(names) ? names : [];
   try {
-    if (map.getLayer(BUILDINGS_LAYER)) map.removeLayer(BUILDINGS_LAYER);
-    if (map.getSource(BUILDINGS_SOURCE)) map.removeSource(BUILDINGS_SOURCE);
-    if (on && pkg) {
-      map.addSource(BUILDINGS_SOURCE, { type: 'vector', tiles: [buildingsTileUrl(pkg)], minzoom: 0, maxzoom: 14 });
+    const style = map.getStyle();
+    // Remove layers first (a source with a live layer can't be removed), then sources.
+    for (const l of (style?.layers ?? []).map((x) => x.id)) {
+      if (l.startsWith(BUILDINGS_PREFIX) && map.getLayer(l)) map.removeLayer(l);
+    }
+    for (const s of Object.keys(style?.sources ?? {})) {
+      if (s.startsWith(BUILDINGS_PREFIX) && map.getSource(s)) map.removeSource(s);
+    }
+    const firstNonBase = map.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+    for (const pkg of want) {
+      const sid = `${BUILDINGS_PREFIX}-${pkg}`;
+      map.addSource(sid, { type: 'vector', tiles: [buildingsTileUrl(pkg)], minzoom: 0, maxzoom: 14 });
       // minzoom 14 matches Planetiler/OpenMapTiles' own merge strategy (buildings
       // are generalised below it) — extruding earlier just draws city-block blobs.
-      const firstNonBase = map.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
       map.addLayer({
-        id: BUILDINGS_LAYER,
+        id: `${BUILDINGS_PREFIX}-3d-${pkg}`,
         type: 'fill-extrusion',
-        source: BUILDINGS_SOURCE,
+        source: sid,
         'source-layer': 'building',
         minzoom: 14,
         paint: {
@@ -1461,7 +1472,6 @@ export default function TakMap({
   const [bulkState, setBulkState] = useState(null); // transient feedback line
 
   // Layers drawer: closed unless the user left it open — remembered per browser.
-  const [studioOpen, setStudioOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(() => localStorage.getItem('fttak.map.layersOpen') === '1');
   const toggleLayers = (next) => {
     setLayersOpen((prev) => {
@@ -1481,7 +1491,16 @@ export default function TakMap({
   const [terrainOn, setTerrainOn] = useState(() => savedView()?.terrain === true); // 3D terrain mode
   const [studioPackages, setStudioPackages] = useState([]); // Map Studio generated vector packages
   const [buildingsOn, setBuildingsOn] = useState(() => savedView()?.buildings === true);
-  const [buildingsPkg, setBuildingsPkg] = useState(() => savedView()?.buildingsPkg ?? null);
+  const [buildingsPkgs, setBuildingsPkgs] = useState(() => {
+    const v = savedView();
+    if (Array.isArray(v?.buildingsPkgs)) return v.buildingsPkgs;
+    return v?.buildingsPkg ? [v.buildingsPkg] : []; // migrate old single-package setting
+  });
+  // AUTO: 3D buildings follow the view mode (on in 3D/3D+) and the viewport
+  // (the package(s) covering what you're looking at). Manually toggling the
+  // checkbox or a package flips to MANUAL — a sticky set that ignores pan/zoom.
+  const [buildingsAuto, setBuildingsAuto] = useState(() => savedView()?.buildingsAuto ?? true);
+  const appliedBuildingsRef = useRef([]); // last-applied name set (skip redundant re-adds)
   // View mode ('2d' | '3d' | '3dplus'): a saved view wins, else the
   // defaultMapMode map setting. The ref mirrors state for the once-registered
   // map handlers (TerrainControl, moveend persist, load restore).
@@ -1493,6 +1512,41 @@ export default function TakMap({
   });
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
+
+  // AUTO 3D-buildings: keep the overlay synced to the view mode + viewport.
+  // Off in 2D; on in 3D/3D+ with the package(s) whose bounds cover the current
+  // view. Re-runs on mode change and every moveend (viewEpoch). MANUAL opts out.
+  useEffect(() => {
+    if (!buildingsAuto) return;
+    const on = viewMode !== '2d' && studioPackages.length > 0;
+    let names = [];
+    if (on) {
+      let covering = studioPackages;
+      try {
+        const b = mapRef.current?.getBounds?.();
+        if (b) {
+          const vp = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+          const hit = studioPackages.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp));
+          covering = hit.length ? hit : studioPackages;
+        }
+      } catch { /* map not ready */ }
+      names = covering.map((p) => p.name);
+    }
+    if (sameNames(names, appliedBuildingsRef.current)) return; // no change — skip re-add
+    appliedBuildingsRef.current = names;
+    setBuildingsOn(on);
+    setBuildingsPkgs(names);
+    applyBuildings(mapRef.current, names);
+  }, [buildingsAuto, viewMode, viewEpoch, studioPackages]);
+
+  // Persist the 3D-buildings choice (mode, on/off, package set).
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ ...v, buildings: buildingsOn, buildingsPkgs, buildingsAuto }));
+    } catch { /* storage disabled */ }
+  }, [buildingsOn, buildingsPkgs, buildingsAuto]);
+
   const modelLayerRef = useRef(null); // models3d.js handle, lazy-loaded on first 3D
   const modelJsonRef = useRef(''); // serialised instances, to skip no-op updates
   // Live data mirrors for the once-registered map click/contextmenu handlers:
@@ -2041,22 +2095,19 @@ export default function TakMap({
         setOverlays((prev) => ({ ...prev, ...state }));
       });
 
-      // Map Studio's generated vector packages (building footprints, Planetiler) —
-      // list them for the Layers panel's picker, and if the operator had 3D
-      // Buildings on last session, re-point it at the saved package (falling
-      // back to the newest one if that package was since deleted).
+      // Map Studio's generated vector packages (building footprints, Planetiler).
+      // AUTO mode is driven by the effect near the top (it fires once these land
+      // via the studioPackages dep). For a restored MANUAL session, re-apply the
+      // saved package subset (dropping any since deleted).
       getMapPackages().then((pkgs) => {
         if (!Array.isArray(pkgs)) return;
         setStudioPackages(pkgs);
-        if (buildingsOn) {
-          const names = pkgs.map((p) => p.name);
-          const target = names.includes(buildingsPkg) ? buildingsPkg : names[0];
-          if (target) {
-            setBuildingsPkg(target);
-            applyBuildings(mapRef.current, true, target);
-          } else {
-            setBuildingsOn(false);
-          }
+        if (!buildingsAuto && buildingsOn) {
+          const names = buildingsPkgs.filter((n) => pkgs.some((p) => p.name === n));
+          appliedBuildingsRef.current = names;
+          setBuildingsPkgs(names);
+          setBuildingsOn(names.length > 0);
+          applyBuildings(mapRef.current, names);
         }
       });
 
@@ -2679,7 +2730,10 @@ export default function TakMap({
     const modeledUids = new Set();
     const modelInstances = [];
     if (use3dPlus) {
-      const exag = map.getTerrain() ? TERRAIN_EXAGGERATION : 1;
+      // sin(pitch) for the SAME visual-lift cap plain 3D's DOM markers use
+      // (applyAltitude's --lift: hae/mpp × sin(pitch), capped at 600px) — see
+      // airAlt below.
+      const sinPitch = Math.sin((map.getPitch() * Math.PI) / 180);
       // Absolute ground height, metres. getElevationForLngLatZoom already
       // multiplies the DEM by the exaggeration; map.queryTerrainElevation is
       // NOT usable here — in maplibre 4.7.1 it is relative to the camera
@@ -2706,14 +2760,23 @@ export default function TakMap({
           return v;
         } catch { return 0; /* DEM tile not loaded yet — the sourcedata bump re-runs this */ }
       };
-      // Air altitude: hae metres × the active exaggeration so planes sit
-      // consistently above the draped (exaggerated) ground, and never below
-      // it. 9999999 is the CoT "no value" sentinel and anything past ~30 km is
-      // garbage — those terrain-clamp instead of spiking into orbit.
+      // Air altitude: the model's true mercator Z — but capped to the SAME
+      // apparent screen height plain 3D's DOM markers show (hae/mpp ×
+      // sin(pitch), capped at 600px — see applyAltitude). Positioning 3D+
+      // models at the real, uncapped (and previously exaggeration-scaled)
+      // HAE put a 36,000ft airliner at a wildly different apparent height
+      // than the exact same aircraft in plain 3D — true perspective and a
+      // capped CSS translateY don't naturally agree. 9999999 is the CoT "no
+      // value" sentinel and anything past ~30 km is garbage; both terrain-
+      // clamp instead of spiking into orbit. Still floored at the (already
+      // exaggerated) ground so a low flier never sinks into draped terrain.
       const airAlt = (f, lat, lon) => {
         const hae = Number(f.hae);
         const ground = groundAlt(lat, lon);
-        return isValidHae(hae) ? Math.max(hae * exag, ground) : ground;
+        if (!isValidHae(hae)) return ground;
+        const mpp = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (zoom ?? 10);
+        const capped = sinPitch > 0 ? Math.min(hae, (600 * mpp) / sinPitch) : hae;
+        return Math.max(capped, ground);
       };
       const courseOf = (f) => {
         const c = Number(f.course);
@@ -3402,20 +3465,71 @@ export default function TakMap({
   // (The 'terrain'-event sync effect that backs this checkbox lives above the
   // failed early-return with the other hooks — see the hooks-order rule there.)
 
-  // Map Studio 3D buildings: an overlay (not a view mode like terrain), so it
-  // can combine with any 2D/3D/3D+ mode. pkg defaults to whatever's currently
-  // selected (or the newest package) when just flipping the checkbox on.
-  const setBuildings3d = (on, pkg) => {
-    const target = pkg ?? buildingsPkg ?? studioPackages[0]?.name ?? null;
-    setBuildingsOn(on && !!target);
-    if (target) setBuildingsPkg(target);
-    applyBuildings(mapRef.current, on && !!target, target);
+  // Map Studio 3D buildings overlay (combines with any 2D/3D/3D+ mode). AUTO
+  // mode is driven by the effect near the top; the handlers below are MANUAL
+  // actions — each flips out of AUTO into a sticky set (persistence + the live
+  // layers are handled by the persist effect + applyBuildings).
+  const packagesForView = () => {
+    const names = studioPackages.map((p) => p.name);
     try {
-      const v = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
-      localStorage.setItem(VIEW_KEY, JSON.stringify({ ...v, buildings: on && !!target, buildingsPkg: target }));
-    } catch {
-      /* storage disabled */
-    }
+      const b = mapRef.current?.getBounds?.();
+      if (!b) return names;
+      const vp = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+      const hit = studioPackages.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp)).map((p) => p.name);
+      return hit.length ? hit : names;
+    } catch { return names; }
+  };
+
+  // Checkbox: turn the overlay on/off (MANUAL).
+  const toggleBuildings = () => {
+    const on = !buildingsOn;
+    const names = buildingsPkgs.length ? buildingsPkgs : packagesForView();
+    appliedBuildingsRef.current = on ? names : [];
+    setBuildingsAuto(false);
+    setBuildingsOn(on);
+    setBuildingsPkgs(names);
+    applyBuildings(mapRef.current, on ? names : []);
+  };
+
+  // Multi-select a package (MANUAL, sticky across pan/zoom).
+  const toggleBuildingPkg = (name) => {
+    const names = buildingsPkgs.includes(name)
+      ? buildingsPkgs.filter((n) => n !== name)
+      : [...buildingsPkgs, name];
+    appliedBuildingsRef.current = names;
+    setBuildingsAuto(false);
+    setBuildingsOn(names.length > 0);
+    setBuildingsPkgs(names);
+    applyBuildings(mapRef.current, names);
+  };
+
+  // Hand control back to AUTO — the effect re-syncs to mode + viewport.
+  const enableBuildingsAuto = () => {
+    appliedBuildingsRef.current = [' ']; // force the AUTO effect to re-apply
+    setBuildingsAuto(true);
+  };
+
+  // Does a package's bounds cover the current viewport? (re-evaluated each
+  // render; viewEpoch bumps on moveend so the "in view" tags stay live.)
+  const pkgInView = (p) => {
+    if (!p.bounds) return false;
+    try {
+      const b = mapRef.current?.getBounds?.();
+      if (!b) return false;
+      return bboxIntersects(p.bounds, [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+    } catch { return false; }
+  };
+
+  // Select all / clear all packages (MANUAL). "All" shows every package's
+  // buildings at once regardless of the view.
+  const setAllBuildingPkgs = () => {
+    const all = studioPackages.map((p) => p.name);
+    const names = buildingsPkgs.length === all.length ? [] : all;
+    appliedBuildingsRef.current = names;
+    setBuildingsAuto(false);
+    setBuildingsOn(names.length > 0);
+    setBuildingsPkgs(names);
+    applyBuildings(mapRef.current, names);
   };
 
   // Overlay rows (Layers panel): checkbox toggles visibility, slider sets
@@ -3583,9 +3697,9 @@ export default function TakMap({
         />
         <button
           type="button"
-          className={`map-rail__tool ${studioOpen ? 'map-rail__tool--active' : ''}`}
-          onClick={() => setStudioOpen((o) => !o)}
-          title="Map Studio — generate &amp; package vector maps"
+          className="map-rail__tool"
+          onClick={() => window.dispatchEvent(new CustomEvent('fttak:open-studio'))}
+          title="Map Studio — generate &amp; package vector maps (opens in the roster)"
           aria-label="Map Studio"
         >
           🗺
@@ -3768,31 +3882,52 @@ export default function TakMap({
                   <input
                     type="checkbox"
                     checked={buildingsOn}
-                    onChange={() => setBuildings3d(!buildingsOn)}
+                    onChange={toggleBuildings}
                     aria-label="Toggle 3D buildings"
                   />
-                  <span className="layer-src__name" title="Extruded building footprints from a Map Studio package">
+                  <span className="layer-src__name" title="Extruded building footprints from Map Studio packages">
                     3D Buildings
                   </span>
                   <span style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className={`bldg-mode ${buildingsAuto ? 'bldg-mode--auto' : ''}`}
+                    onClick={enableBuildingsAuto}
+                    title={buildingsAuto
+                      ? 'Auto: on in 3D, follows the area you’re viewing'
+                      : 'Manual selection — click to follow the view again'}
+                    aria-pressed={buildingsAuto}
+                  >
+                    {buildingsAuto ? 'AUTO' : 'MANUAL'}
+                  </button>
                   <span className="layer-opt__tag">vector</span>
                 </div>
                 {studioPackages.length > 1 && (
-                  <select
-                    className="field__input"
-                    style={{ margin: '4px 0 2px', fontSize: 12 }}
-                    value={buildingsPkg ?? ''}
-                    onChange={(e) => setBuildings3d(buildingsOn, e.target.value)}
-                    aria-label="3D buildings package"
-                  >
+                  <div className="bldg-pkgs">
+                    <div className="bldg-pkgs__head">
+                      <span>Packages · {buildingsPkgs.length}/{studioPackages.length}</span>
+                      <button type="button" className="bldg-all" onClick={setAllBuildingPkgs}>
+                        {buildingsPkgs.length === studioPackages.length ? 'Clear all' : 'Select all'}
+                      </button>
+                    </div>
                     {studioPackages.map((p) => (
-                      <option key={p.name} value={p.name}>{p.name}</option>
+                      <label key={p.name} className={`bldg-pkg ${buildingsPkgs.includes(p.name) ? 'bldg-pkg--on' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={buildingsPkgs.includes(p.name)}
+                          onChange={() => toggleBuildingPkg(p.name)}
+                          aria-label={`3D buildings: ${p.name}`}
+                        />
+                        <span className="bldg-pkg__name">{p.name}</span>
+                        {pkgInView(p) && <span className="bldg-pkg__near" title="covers the current view">in view</span>}
+                      </label>
                     ))}
-                  </select>
+                  </div>
                 )}
                 <div className="layers-panel__hint">
-                  Most buildings carry no surveyed height — Planetiler estimates one, so expect a
-                  uniform box outside well-mapped cities, not true relief.
+                  {buildingsAuto
+                    ? 'Auto: buildings show in 3D/3D+ for the area you’re viewing. Tick packages to pick your own set.'
+                    : 'Manual: your set stays put as you pan — hit AUTO to follow the view again.'}
                 </div>
               </>
             )}
@@ -3923,11 +4058,6 @@ export default function TakMap({
         </div>
       )}
 
-      <MapStudioPanel
-        open={studioOpen}
-        map={styleLoaded ? mapRef.current : null}
-        onClose={() => setStudioOpen(false)}
-      />
 
       {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
 

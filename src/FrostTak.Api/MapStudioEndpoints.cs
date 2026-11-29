@@ -119,7 +119,11 @@ public static class MapStudioEndpoints
                     name = Path.GetFileNameWithoutExtension(f.Name),
                     sizeBytes = f.Length,
                     builtAt = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero),
-                });
+                    // [west, south, east, north] from MBTiles metadata — lets the
+                    // operator map auto-select the package(s) covering the view.
+                    bounds = ReadBounds(f.FullName),
+                })
+                .ToList();
             return Results.Ok(files);
         });
 
@@ -189,6 +193,35 @@ public static class MapStudioEndpoints
             await ctx.Response.Body.WriteAsync(data);
             return Results.Empty;
         });
+    }
+
+    // Read the [west, south, east, north] bounds from an MBTiles' metadata table.
+    private static double[]? ReadBounds(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM metadata WHERE name='bounds' LIMIT 1";
+            if (cmd.ExecuteScalar() is string s)
+            {
+                var parts = s.Split(',');
+                if (parts.Length == 4)
+                {
+                    var b = new double[4];
+                    var ok = true;
+                    for (var i = 0; i < 4; i++)
+                    {
+                        ok &= double.TryParse(parts[i], System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out b[i]);
+                    }
+                    if (ok) return b;
+                }
+            }
+        }
+        catch { /* missing/locked/old mbtiles — bounds unknown */ }
+        return null;
     }
 
     private static List<object> ReadJobs(string jobsDir)
