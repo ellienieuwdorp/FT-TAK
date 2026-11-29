@@ -257,19 +257,30 @@ public sealed class CotStreamConnection(
 
     private async Task RecordSelfAsync(CotEvent evt, CancellationToken ct)
     {
-        if (!evt.IsPresenceReport)
+        // Learn this connection's own device uid from its position reports. The
+        // uid is what the per-device channel overlay (mutes) and Marti <dest>
+        // matching key on, and it rides EVERY self-SA — but ATAK's first report
+        // after a (re)connect can omit <contact callsign>, and the callsign
+        // requirement of IsPresenceReport must NOT stop us learning the uid.
+        // Otherwise the device keeps routing on the user's grants-only base set
+        // and IGNORES its per-device channel mutes (e.g. an AIS/ADS-B deselect)
+        // until a fully-formed SA arrives — which for some ATAK builds is never.
+        if (CotType.IsPresence(evt.Type) && !string.IsNullOrEmpty(evt.Uid))
         {
-            return;
+            _selfUid = evt.Uid;
+            if (evt.Callsign is not null)
+            {
+                _selfCallsign = evt.Callsign;
+            }
         }
 
-        _selfCallsign = evt.Callsign;
-        _selfUid = evt.Uid;
-
-        // Persist the EUD↔certificate/user binding once per connection: a TLS
-        // link knows its client-cert serial and CN (CN == username by the
-        // enrollment invariant); a plaintext link only has an identity after a
-        // verified <auth> frame (recorded in HandleAuthAsync instead).
-        if (_bindingRecorded || bindingRecorder is null || (certSerial is null && identity is null))
+        // The EUD↔certificate/user binding (roster ownership) still needs the
+        // callsign (CN == username by the enrollment invariant) and a known
+        // identity, so gate the rest on a COMPLETE presence report: a TLS link
+        // knows its client-cert serial + CN; a plaintext link only has an
+        // identity after a verified <auth> frame (recorded in HandleAuthAsync).
+        if (!evt.IsPresenceReport || _bindingRecorded || bindingRecorder is null
+            || (certSerial is null && identity is null))
         {
             return;
         }
