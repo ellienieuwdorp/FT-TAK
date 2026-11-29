@@ -167,12 +167,17 @@ function applyTerrain(map, on) {
 function applyBuildings(map, names) {
   if (!map) return;
   if (!map.isStyleLoaded()) {
-    // NOT once('load'): on a refresh the load event has already fired by the
-    // time the restore (terrain re-apply leaves isStyleLoaded() transiently
-    // false) calls this, so once('load') would never run and buildings would
-    // silently never appear. 'idle' re-fires every time the map settles, so it
-    // reliably catches the next ready moment.
-    map.once('idle', () => applyBuildings(map, names));
+    // Apply as soon as the STYLE is ready — not once('load') (already fired by
+    // refresh-time, so it never runs) and not once('idle') (waits for ALL base
+    // + DEM tiles to settle, which is what made buildings crawl in after a
+    // refresh). 'styledata' fires the moment the style finishes, so the layer
+    // is added immediately and its tiles start fetching right away.
+    const onReady = () => {
+      if (!map.isStyleLoaded()) return;
+      map.off('styledata', onReady);
+      applyBuildings(map, names);
+    };
+    map.on('styledata', onReady);
     return;
   }
   const want = Array.isArray(names) ? names : [];
