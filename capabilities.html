@@ -130,6 +130,18 @@
   .gf-feed { border-top:1px solid var(--line); background:#04100e; font-family:'JetBrains Mono',monospace; font-size:12px; line-height:1.8; color:var(--muted); padding:10px 14px; min-height:66px; max-height:92px; overflow:hidden; }
   .gf-feed .enter { color:var(--amber); } .gf-feed .exit { color:var(--teal-2); } .gf-feed .ts { color:var(--muted-2); }
   .gf-hint { border-top:1px solid var(--line); padding:8px 14px; font-size:12.5px; color:var(--muted-2); }
+  /* live audit feed demo — simulated entries; all rows stay visible under reduced motion */
+  .audit-demo { border-radius:var(--radius); overflow:hidden; border:1px solid var(--line-2); background:#04100e; box-shadow:0 30px 80px -42px rgba(0,0,0,.9); }
+  .audit-demo[hidden] { display:none; }
+  .audit-head { display:flex; align-items:center; gap:8px; padding:11px 16px; border-bottom:1px solid var(--line); color:var(--muted-2); font-size:13px; font-family:'JetBrains Mono',monospace; background:var(--bg-2); }
+  .audit-head .dots { display:flex; gap:6px; margin-right:6px; }
+  .audit-head .dots i { width:10px; height:10px; border-radius:50%; background:#1d433d; }
+  .audit-badge { margin-left:auto; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); border:1px solid rgba(245,181,71,.4); border-radius:7px; padding:3px 8px; white-space:nowrap; }
+  .audit-rows { padding:16px; font-family:'JetBrains Mono',monospace; font-size:12.5px; line-height:1.5; display:grid; gap:10px; }
+  .arow { display:flex; gap:10px; flex-wrap:wrap; align-items:baseline; animation:arowIn 15s linear infinite backwards; }
+  .arow:nth-child(2){animation-delay:1.1s;} .arow:nth-child(3){animation-delay:2.2s;} .arow:nth-child(4){animation-delay:3.3s;} .arow:nth-child(5){animation-delay:4.4s;} .arow:nth-child(6){animation-delay:5.5s;}
+  .arow .ts { color:var(--muted-2); } .arow .actor { color:var(--text); min-width:72px; } .arow .act { color:var(--teal-bright); min-width:132px; } .arow .tgt { color:var(--muted); }
+  @keyframes arowIn { 0% { opacity:0; transform:translateY(8px); } 2.5% { opacity:1; transform:none; } 62% { opacity:1; transform:none; } 66%, 100% { opacity:0; transform:translateY(8px); } }
   /* comparison table */
   .table-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; margin-top:28px; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg-2); }
   .table-scroll:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
@@ -167,6 +179,7 @@
       <a href="#security">Security</a>
       <a href="#performance">Performance</a>
       <a href="index.html#plugins">Plugins</a>
+      <a href="contact.html">Contact</a>
       <a class="btn btn-ghost btn-sm ghl" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div>
@@ -245,11 +258,25 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Logins and logouts, channel toggles, mission changes, geofence crossings and admin mutations — all recorded with the resolved actor.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> A separate server-event feed (deletes, mission activity, alerts) streams to the web over SignalR with one-time REST backfill.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Device-profile pulls are audited too — you can see exactly which EUD fetched its profile and when.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The audit feed itself streams live to admins over SignalR — an admins-only channel, so new entries appear the moment they're written.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Retention sweeps keep the trail bounded; records age out on a schedule you control.</li>
         </ul>
         <div class="mini"><code>GET /api/audit</code><code>GET /api/events</code><code>actor · action · target</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/logs.png" width="1400" height="788" alt="FT-TAK live log and event view" loading="lazy" /></div>
+      <div>
+        <div class="shot reveal" id="auditFallback"><img src="assets/logs.png" width="1400" height="788" alt="FT-TAK live log and event view" loading="lazy" /></div>
+        <div class="audit-demo reveal" id="auditDemo" hidden>
+          <div class="audit-head"><span class="dots"><i></i><i></i><i></i></span> audit — live feed <span class="audit-badge">Simulated entries</span></div>
+          <div class="audit-rows" role="list" aria-label="Example audit entries (simulated)">
+            <div class="arow" role="listitem"><span class="ts">14:02:11Z</span><span class="actor">admin</span><span class="act">auth.login</span><span class="tgt">web console</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:02:48Z</span><span class="actor">admin</span><span class="act">eud.enroll</span><span class="tgt">CN=alpha · REAPER-2</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:03:15Z</span><span class="actor">REAPER-2</span><span class="act">eud.connect</span><span class="tgt">mTLS :8089</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:04:02Z</span><span class="actor">admin</span><span class="act">plugin.restart</span><span class="tgt">ais-vessels</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:05:37Z</span><span class="actor">admin</span><span class="act">network.update</span><span class="tgt">enrollment :8446</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:07:19Z</span><span class="actor">admin</span><span class="act">elevation.create</span><span class="tgt">glo30-ao1 · DTED2</span></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </section>
@@ -664,6 +691,13 @@
       }, { threshold: 0.45 });
       dio.observe(demo);
     }
+  })();
+
+  // Live audit feed demo — simulated entries. Reduced-motion or no-JS keeps the static screenshot.
+  (function(){
+    var demo = document.getElementById('auditDemo'), fallback = document.getElementById('auditFallback');
+    if (!demo || !fallback || !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    fallback.hidden = true; demo.hidden = false;
   })();
 
   if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {

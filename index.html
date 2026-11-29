@@ -218,6 +218,36 @@
   .ticks li { display: flex; gap: 11px; align-items: flex-start; color: var(--text); font-size: 15.5px; }
   .ticks li svg { flex-shrink: 0; margin-top: 4px; color: var(--teal-2); }
 
+  /* ---- timeline playback demo (simulated replay; reduced-motion shows the finished replay) ---- */
+  .tl-demo { position: relative; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line-2); background: var(--bg-2); box-shadow: 0 34px 90px -44px rgba(0,0,0,0.9); }
+  .tl-badge { position: absolute; top: 10px; left: 10px; z-index: 2; font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber); background: rgba(7,18,16,0.85); border: 1px solid rgba(245,181,71,0.4); border-radius: 7px; padding: 4px 9px; pointer-events: none; }
+  .tl-demo svg { display: block; width: 100%; height: auto; }
+  .tl-trail { fill: none; stroke: var(--teal-2); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: 0; animation: tlTrail 10s linear infinite; }
+  .tl-trail.b { stroke: var(--amber); stroke-width: 1.6; opacity: 0.55; }
+  .tl-trail.c { stroke: var(--teal-bright); stroke-width: 1.6; opacity: 0.45; }
+  @keyframes tlTrail { 0% { stroke-dashoffset: 100; } 85%, 100% { stroke-dashoffset: 0; } }
+  .tl-head { display: none; }
+  @supports (offset-path: path('M0 0 L1 1')) {
+    .tl-head { display: block; offset-rotate: auto; offset-distance: 100%; animation: tlHead 10s linear infinite; }
+  }
+  @keyframes tlHead { 0% { offset-distance: 0%; } 85%, 100% { offset-distance: 100%; } }
+  .tl-pop1 { animation: tlPop1 10s linear infinite; }
+  .tl-pop2 { animation: tlPop2 10s linear infinite; }
+  @keyframes tlPop1 { 0%, 34% { opacity: 0; } 38%, 100% { opacity: 1; } }
+  @keyframes tlPop2 { 0%, 57% { opacity: 0; } 61%, 100% { opacity: 1; } }
+  .tl-prog { transform-box: fill-box; transform-origin: left center; animation: tlProg 10s linear infinite; }
+  @keyframes tlProg { 0% { transform: scaleX(0); } 85%, 100% { transform: scaleX(1); } }
+  .tl-knob { animation: tlKnob 10s linear infinite; }
+  @keyframes tlKnob { 0% { transform: translateX(-420px); } 85%, 100% { transform: translateX(0); } }
+  .tl-l1 { opacity: 0; animation: tlL1 10s linear infinite; }
+  .tl-l2 { opacity: 0; animation: tlL2 10s linear infinite; }
+  .tl-l3 { opacity: 0; animation: tlL3 10s linear infinite; }
+  .tl-l4 { animation: tlL4 10s linear infinite; }
+  @keyframes tlL1 { 0%, 20.9% { opacity: 1; } 21%, 100% { opacity: 0; } }
+  @keyframes tlL2 { 0%, 20.9% { opacity: 0; } 21%, 41.9% { opacity: 1; } 42%, 100% { opacity: 0; } }
+  @keyframes tlL3 { 0%, 41.9% { opacity: 0; } 42%, 63.9% { opacity: 1; } 64%, 100% { opacity: 0; } }
+  @keyframes tlL4 { 0%, 63.9% { opacity: 0; } 64%, 100% { opacity: 1; } }
+
   /* ---- gallery ---- */
   .gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
   @media (max-width: 880px) { .gallery { grid-template-columns: repeat(2, 1fr); } }
@@ -311,6 +341,7 @@
       <a href="capabilities.html#performance">Performance</a>
       <a href="#plugins">Plugins</a>
       <a href="#start">Get started</a>
+      <a href="contact.html">Contact</a>
       <a class="btn btn-ghost btn-sm ghl" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div>
@@ -491,6 +522,56 @@
   </div>
 </section>
 
+<section class="section" id="timeline" style="padding-top:0;">
+  <div class="wrap">
+    <div class="showcase">
+      <div class="txt">
+        <h3>Rewind the operation.</h3>
+        <p>The operator map records the common picture as it happens — so you can scrub every track and marker back through time. Debrief a sortie, reconstruct an incident, or answer &ldquo;what happened while I was away?&rdquo; without leaving the map.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Scrub and play controls on the operator map — drag to any moment, then let it run</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Replays full track histories, even at ADS-B / AIS contact density</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Markers and chat are part of the record — they land back on the map where and when they happened</li>
+        </ul>
+      </div>
+      <div class="tl-demo reveal">
+        <div class="tl-badge">Simulated replay</div>
+        <svg viewBox="0 0 560 360" role="img" aria-label="Simulated timeline replay: three recorded tracks redraw across a dark mini-map while the scrubber playhead advances from 14:02Z to 14:12Z, with a marker and a chat message appearing mid-replay">
+          <g aria-hidden="true">
+            <defs>
+              <pattern id="tlGrid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#122824" stroke-width="1"/></pattern>
+            </defs>
+            <rect width="560" height="300" fill="#081513"/>
+            <rect width="560" height="300" fill="url(#tlGrid)"/>
+            <path d="M0 262 C 70 248, 118 270, 182 252 C 244 234, 262 196, 330 190 C 398 184, 442 214, 506 198 L560 188 L560 300 L0 300 Z" fill="#0a1b18" stroke="#1f453f" stroke-width="1.4"/>
+            <!-- recorded tracks redraw with the scrubber -->
+            <path class="tl-trail c" pathLength="100" d="M 118 84 C 180 96 238 86 300 102 C 352 115 402 106 446 120"/>
+            <path class="tl-trail b" pathLength="100" d="M 492 252 C 430 240 384 252 332 266 C 290 277 238 272 196 282"/>
+            <path class="tl-trail" pathLength="100" d="M 56 248 C 140 236 172 172 252 156 C 332 140 362 96 470 64"/>
+            <g class="tl-head" style="offset-path:path('M 118 84 C 180 96 238 86 300 102 C 352 115 402 106 446 120')"><circle r="3.2" fill="#1fc1b9"/></g>
+            <g class="tl-head" style="offset-path:path('M 492 252 C 430 240 384 252 332 266 C 290 277 238 272 196 282')"><rect x="-3" y="-3" width="6" height="6" fill="#f5b547" transform="rotate(45)"/></g>
+            <g class="tl-head" style="offset-path:path('M 56 248 C 140 236 172 172 252 156 C 332 140 362 96 470 64')"><rect x="-4.5" y="-4.5" width="9" height="9" fill="#3fd9d0" transform="rotate(45)"/></g>
+            <!-- marker and chat land back on the timeline -->
+            <g class="tl-pop1"><path d="M252 148 l7 8 -7 8 -7 -8 Z" fill="none" stroke="#f5b547" stroke-width="1.8"/><text x="265" y="160" font-family="'JetBrains Mono',monospace" font-size="10" fill="#8faba6">WPT-7</text></g>
+            <g class="tl-pop2"><rect x="300" y="226" width="64" height="20" rx="5" fill="rgba(7,18,16,0.9)" stroke="#1f453f"/><text x="332" y="240" text-anchor="middle" font-family="'JetBrains Mono',monospace" font-size="10" fill="#8faba6">GeoChat</text></g>
+            <!-- scrubber -->
+            <rect y="300" width="560" height="60" fill="#04100e"/>
+            <line x1="0" y1="300" x2="560" y2="300" stroke="#15302c"/>
+            <path d="M26 322 L26 338 L40 330 Z" fill="#1fc1b9"/>
+            <rect x="52" y="328" width="420" height="3" rx="1.5" fill="#1f453f"/>
+            <rect class="tl-prog" x="52" y="328" width="420" height="3" rx="1.5" fill="#00928f"/>
+            <circle class="tl-knob" cx="472" cy="329.5" r="6" fill="#3fd9d0" stroke="#071210" stroke-width="2"/>
+            <text class="tl-l1" x="548" y="334" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" fill="#1fc1b9">14:02:15Z</text>
+            <text class="tl-l2" x="548" y="334" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" fill="#1fc1b9">14:05:30Z</text>
+            <text class="tl-l3" x="548" y="334" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" fill="#1fc1b9">14:08:45Z</text>
+            <text class="tl-l4" x="548" y="334" text-anchor="end" font-family="'JetBrains Mono',monospace" font-size="12" fill="#1fc1b9">14:12:00Z</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="section" id="console" style="padding-top:20px;">
   <div class="wrap">
     <p class="eyebrow">Admin console</p>
@@ -619,7 +700,7 @@
     <div class="cols">
       <div><h5>Project</h5><a href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener">GitHub repository</a><a href="https://github.com/mattronix/FT-TAK/blob/main/FEATURES.md" target="_blank" rel="noopener">Feature list</a><a href="https://github.com/mattronix/FT-TAK/blob/main/README.md" target="_blank" rel="noopener">README</a></div>
       <div><h5>Docs</h5><a href="https://github.com/mattronix/FT-TAK/blob/main/docs/admin/README.md" target="_blank" rel="noopener">Admin console guide</a><a href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener">Plugins</a><a href="https://github.com/mattronix/FT-TAK/blob/main/DESIGN.md" target="_blank" rel="noopener">Architecture</a></div>
-      <div><h5>Ecosystem</h5><a href="https://github.com/mattronix/opentak-onboarding-portal" target="_blank" rel="noopener">Onboarding portal</a><a href="https://frosttechnologies.eu" target="_blank" rel="noopener">Frost Technologies</a></div>
+      <div><h5>Ecosystem</h5><a href="https://github.com/mattronix/opentak-onboarding-portal" target="_blank" rel="noopener">Onboarding portal</a><a href="https://frosttechnologies.eu" target="_blank" rel="noopener">Frost Technologies</a></div><div><h5>Contact</h5><a href="contact.html">Contact page</a><a href="mailto:info@frosttechnologies.eu">info@frosttechnologies.eu</a></div>
     </div>
     <div class="legal">FT-TAK is wire-compatible with ATAK, iTAK, WinTAK, TAKAware, TAKX, CloudTAK and PyTAK. ATAK and TAK are projects of the TAK Product Center; FT-TAK is an independent, compatible implementation and is not affiliated with or endorsed by the TAK Product Center or the U.S. Government. © Frost Technologies.</div>
   </div>
