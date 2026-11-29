@@ -13,7 +13,9 @@
 // v2: v1 cached frames saved before the fticon migration lacked `icon` and
 // re-rendered as 2525 squares BEHIND the live glyph pins (the "dot/square still
 // showing" duplicates). Bumping the key discards every stale v1 entry once.
-const KEY = 'fttak.trackcache.v2';
+// v3: v2 frames predate the course/speed fields — they would render 3D models
+// pointing north until the feed re-emits, so discard them the same way.
+const KEY = 'fttak.trackcache.v3';
 const MAX_AGE_MS = 15 * 60 * 1000; // > AIS default stale (10 min); old frames drop
 const MAX_BYTES = 3_500_000; // stay well inside the ~5MB localStorage quota
 export const SAVE_INTERVAL_MS = 15_000;

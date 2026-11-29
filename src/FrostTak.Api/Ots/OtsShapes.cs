@@ -175,6 +175,7 @@ public static class OtsShapes
         ["data_packages"] = null,
         ["device"] = e.Device,
         ["last_event_time"] = OtsJson.Iso8601Z(e.LastSeen),
+        ["last_ip"] = e.LastIp,
         ["last_point"] = null,
         ["last_status"] = LastStatus(e, onlineSince),
         ["os"] = e.Os,

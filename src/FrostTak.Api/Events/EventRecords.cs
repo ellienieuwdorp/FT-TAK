@@ -27,4 +27,6 @@ public sealed record AuditRecord(
     string Action,        // e.g. user.create, plugin.toggle, mission.delete
     string Target,        // the thing acted on
     string? Detail,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    string? Ip = null,     // source address (XFF-resolved for web, socket for TAK)
+    string? Client = null); // acting client: "web", device uid/callsign, "tak-client"

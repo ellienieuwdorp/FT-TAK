@@ -33,7 +33,9 @@ public sealed record CotFrameDto(
     IReadOnlyCollection<string>? Channels = null,
     double? EllipseMajor = null,
     double? EllipseMinor = null,
-    double? EllipseAngle = null)
+    double? EllipseAngle = null,
+    double? Course = null,
+    double? Speed = null)
 {
     /// <summary>Project with the channels the sender published into (for the web channel filter).</summary>
     public static CotFrameDto From(CotEvent e, IReadOnlyCollection<string>? channels) =>
@@ -48,6 +50,8 @@ public sealed record CotFrameDto(
         string? iconsetPath = null;
         string? icon = null;
         string? iconColor = null;
+        double? course = null;
+        double? speed = null;
 
         if (!string.IsNullOrEmpty(e.DetailXml))
         {
@@ -94,6 +98,10 @@ public sealed record CotFrameDto(
                 // with an optional colour override.
                 icon = (string?)detail.Element("fticon")?.Attribute("value");
                 iconColor = (string?)detail.Element("fticon")?.Attribute("color");
+                // Motion vector (degrees true / m/s) — orients 3D models.
+                var track = detail.Element("track");
+                course = ParseDouble(track?.Attribute("course"));
+                speed = ParseDouble(track?.Attribute("speed"));
             }
             catch (System.Xml.XmlException)
             {
@@ -124,6 +132,8 @@ public sealed record CotFrameDto(
             EllipseMajor = ellipseMajor,
             EllipseMinor = ellipseMinor,
             EllipseAngle = ellipseAngle,
+            Course = course,
+            Speed = speed,
         };
     }
 

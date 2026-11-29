@@ -11,7 +11,7 @@ namespace FrostTak.Application.Ports;
 public interface IEudBindingRecorder
 {
     /// <summary>Bind a device uid to the account that authenticated it.</summary>
-    Task RecordUserEudAsync(string username, string eudUid, CancellationToken ct);
+    Task RecordUserEudAsync(string username, string eudUid, CancellationToken ct, string? remoteIp = null);
 
     /// <summary>
     /// Bind a device uid to the client certificate it presented (matched by
@@ -22,5 +22,5 @@ public interface IEudBindingRecorder
     /// </summary>
     Task RecordCertEudAsync(
         string certSerial, string? commonName, string eudUid, CancellationToken ct,
-        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null);
+        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? remoteIp = null);
 }

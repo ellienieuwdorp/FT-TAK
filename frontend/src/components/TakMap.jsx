@@ -25,6 +25,7 @@ import {
   getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
   getGeofences, updateGeofence, deleteGeofence,
   getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayUrl,
+  getVideos, deleteVideo,
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
 import MapSettings from './MapSettings.jsx';
@@ -32,6 +33,7 @@ import MapLegend from './MapLegend.jsx';
 import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
 import ElevationTool from './ElevationTool.jsx';
+import VideoTool from './VideoTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -57,6 +59,7 @@ import {
 } from '../format.js';
 
 const EMERGENCY_RED = '#ef4444';
+const VIDEO_BLUE = '#38bdf8';
 
 // Base maps — all key-free. "Dark" is OpenStreetMap darkened with raster paint
 // (so it matches the control-surface theme without a paid dark-tile key),
@@ -73,6 +76,11 @@ const tileProxyUrl = (source) => `${window.location.origin}/api/tiles/${source}/
 // on — 2D operators pay nothing. Terrarium-encoded, via the caching proxy.
 const TERRAIN_SOURCE = 'terrain-dem';
 const TERRAIN_EXAGGERATION = 1.4; // makes real relief read like the recon view without caricaturing it
+
+// Map view modes, in cycle order: flat map → 3D terrain (air/sea tracks render
+// as instanced 3D models, see models3d.js) → 3D+ (EUD members and plain
+// markers model too). '3d'/'3dplus' both keep real terrain on.
+const MAP_MODES = ['2d', '3d', '3dplus'];
 
 const SOURCES = {
   osm: {
@@ -226,6 +234,8 @@ function savedView() {
         bearing: Number.isFinite(v.bearing) ? v.bearing : 0,
         pitch: Number.isFinite(v.pitch) ? v.pitch : 0,
         terrain: v.terrain === true,
+        // Back-compat: views saved before 3D+ carry only the terrain boolean.
+        mode: MAP_MODES.includes(v.mode) ? v.mode : (v.terrain === true ? '3d' : '2d'),
       };
     }
   } catch {
@@ -317,12 +327,20 @@ class BasemapControl {
 }
 
 /**
- * Explicit 2D/3D toggle. 3D turns on real terrain (imagery draped over the DEM)
- * and tilts to ~60° pitch so the relief reads; 2D removes terrain and animates
- * flat. "3D" is defined by whether terrain is active (not merely pitch), so the
- * label tracks the actual mode. Terrain state persists with the camera view.
+ * Explicit view-mode toggle cycling 2D → 3D → 3D+. 3D turns on real terrain
+ * (imagery draped over the DEM) and tilts to ~60° pitch so the relief reads;
+ * 3D+ keeps terrain and additionally renders tracks, members and markers as
+ * instanced 3D models (models3d.js); 2D removes terrain and animates flat.
+ * Mode state lives in TakMap (getMode/setMode — the reconcile routes frames by
+ * it) and persists with the camera view. The button label shows the NEXT mode
+ * in the cycle, matching the old 2-state behaviour.
  */
 class TerrainControl {
+  constructor({ getMode, setMode } = {}) {
+    this._getMode = getMode ?? (() => '2d');
+    this._setMode = setMode ?? (() => {});
+  }
+
   onAdd(map) {
     this._map = map;
     const el = document.createElement('div');
@@ -333,17 +351,18 @@ class TerrainControl {
       'padding:4px 10px;border:none;background:#15171b;color:#c3c9cf;font:600 11px/1 Lato,sans-serif;' +
       'letter-spacing:.5px;text-transform:uppercase;cursor:pointer;width:auto;height:auto';
     btn.onclick = () => {
-      const to3d = !this._map.getTerrain();
-      applyTerrain(this._map, to3d);
-      // Flat terrain reads as a plain map, so a tilt is what sells the 3D; drop
-      // back to nadir when leaving it. Bearing is left untouched either way.
-      this._map.easeTo({ pitch: to3d ? 60 : 0, duration: 500 });
+      const cur = this._getMode();
+      const next = MAP_MODES[(MAP_MODES.indexOf(cur) + 1) % MAP_MODES.length];
+      this._setMode(next); // terrain/pitch/persistence all happen in the setter
       this._paint();
     };
     this._btn = btn;
     this._onChange = () => this._paint();
     map.on('terrain', this._onChange);
     map.on('pitch', this._onChange);
+    // 3D → 3D+ changes neither terrain nor pitch, so also repaint on the
+    // component's mode announcement (same window-event idiom as overlays).
+    window.addEventListener('fttak:mapmode', this._onChange);
     el.appendChild(btn);
     this._el = el;
     this._paint();
@@ -352,16 +371,23 @@ class TerrainControl {
 
   _paint() {
     if (!this._map || !this._btn) return;
-    const is3d = !!this._map.getTerrain();
-    this._btn.textContent = is3d ? '2D' : '3D';
-    this._btn.title = is3d ? 'Flatten view (2D)' : '3D terrain — drape the map over real elevation';
-    this._btn.style.background = is3d ? '#00928f' : '#15171b';
-    this._btn.style.color = is3d ? '#fff' : '#c3c9cf';
+    const mode = this._getMode();
+    // The label is the mode the click goes TO; the title explains it.
+    this._btn.textContent = { '2d': '3D', '3d': '3D+', '3dplus': '2D' }[mode] ?? '3D';
+    this._btn.title = {
+      '2d': '3D terrain — drape the map over real elevation',
+      '3d': '3D+ — also render tracks, units and markers as 3D models',
+      '3dplus': 'Flatten view (2D)',
+    }[mode] ?? '';
+    const active = mode !== '2d';
+    this._btn.style.background = active ? '#00928f' : '#15171b';
+    this._btn.style.color = active ? '#fff' : '#c3c9cf';
   }
 
   onRemove() {
     this._map?.off('terrain', this._onChange);
     this._map?.off('pitch', this._onChange);
+    window.removeEventListener('fttak:mapmode', this._onChange);
     this._el?.remove();
     this._map = null;
   }
@@ -607,6 +633,12 @@ const LOD_ZOOM = 8;
 // ceiling, not an operator preference — a slider would just be a footgun.
 const MAX_DOM_PINS = 400;
 
+// 3D-model instance budget (3D/3D+ modes). Matrix rebuilds for a few thousand
+// instances are cheap, but unbounded fleets are not — past this cap the
+// nearest tracks keep their models and the remainder demotes to GPU dots,
+// exactly like the MAX_DOM_PINS overflow. Hardcoded for the same reason.
+const MAX_MODELS = 2000;
+
 // Multi-select ceiling. Box/lasso also sweeps the GPU track layer now, so one
 // drag over a fleet can net thousands of dots — and every bulk action
 // (Broadcast / Send / Delete / Add-to-mission) issues one request per uid.
@@ -622,6 +654,10 @@ const DOT_LAYER_FILTER = [
   'any',
   ['<', ['zoom'], LOD_ZOOM],
   ['==', ['coalesce', ['get', 'icon'], 'dot'], 'dot'],
+  // Frames rendered as 3D models must stay IN the layer — their dot goes
+  // invisible via circle-opacity, but queryRenderedFeatures (box/lasso
+  // selection) only sees features the filter lets through.
+  ['==', ['coalesce', ['get', 'modeled'], 0], 1],
 ];
 
 /** True for air/sea atoms — the feed-driven, high-cardinality CoT. */
@@ -629,25 +665,48 @@ function isTrackFrame(f) {
   return /^a-.-[AS]/.test(String(f?.type ?? ''));
 }
 
-/** Build the track source's GeoJSON (one Point feature per track). */
-function toTrackData(trackFrames, includeGlyphs = false) {
+/** Valid aircraft HAE, metres: rejects the 9999999 CoT "no value" sentinel and
+ *  implausible junk. Shared by the model altitude (airAlt in the reconcile) and
+ *  the GL label readout so the altitude label appears for exactly the
+ *  altitudes the 3D model honours (including on-ground 0 m / slightly
+ *  below-ellipsoid fixes). */
+function isValidHae(hae) {
+  return Number.isFinite(hae) && hae > -500 && hae < 30000;
+}
+
+/** Build the track source's GeoJSON (one Point feature per track).
+ *  modeledUids marks frames rendered as 3D models: they keep their feature
+ *  (labels + picking live here) but the dot itself goes invisible via the
+ *  'modeled' property's circle-opacity case. */
+function toTrackData(trackFrames, includeGlyphs = false, modeledUids = null) {
   const features = [];
   for (const f of trackFrames ?? []) {
     if (!validPoint(f.lat, f.lon)) continue;
+    const modeled = modeledUids?.has(f.uid) === true;
     // Any non-dot icon (vessel/aircraft/symbol) is drawn as a DOM marker — never
     // also as a GPU dot, so picking an icon never leaves a dot behind it.
-    // Exception: below LOD_ZOOM (includeGlyphs) those frames ARE the GPU dots —
-    // the layer filter still hides them once zoomed back past the threshold.
-    if (!includeGlyphs && f.icon && f.icon !== 'dot') continue;
+    // Exceptions: below LOD_ZOOM (includeGlyphs) those frames ARE the GPU dots —
+    // the layer filter still hides them once zoomed back past the threshold —
+    // and modeled frames always keep their (invisible) feature.
+    if (!includeGlyphs && !modeled && f.icon && f.icon !== 'dot') continue;
+    const air = /^a-.-A/.test(String(f.type ?? ''));
+    let label = f.callsign || f.uid;
+    // Modeled air tracks lost their DOM pin's altitude readout — keep it on
+    // the GL label instead (same validity predicate as the model altitude).
+    const hae = Number(f.hae);
+    if (modeled && air && isValidHae(hae)) {
+      label = `${label}  ${altitudeFt(hae).toLocaleString()}ft`;
+    }
     features.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [Number(f.lon), Number(f.lat)] },
       properties: {
         uid: f.uid,
-        label: f.callsign || f.uid,
+        label,
         color: f.iconColor || affiliationColor(f.affiliation),
-        air: /^a-.-A/.test(String(f.type ?? '')) ? 1 : 0,
+        air: air ? 1 : 0,
         icon: f.icon || 'dot',
+        modeled: modeled ? 1 : 0,
       },
     });
   }
@@ -696,7 +755,11 @@ function ensureTrackLayers(map) {
       'circle-color': ['get', 'color'],
       'circle-stroke-color': '#0b0d10',
       'circle-stroke-width': 1,
-      'circle-opacity': 0.9,
+      // Modeled frames (3D/3D+) keep their feature for labels + picking, but
+      // the dot itself must vanish — opacity, NOT a filter: filtered features
+      // disappear from queryRenderedFeatures and selection would break.
+      'circle-opacity': ['case', ['==', ['coalesce', ['get', 'modeled'], 0], 1], 0, 0.9],
+      'circle-stroke-opacity': ['case', ['==', ['coalesce', ['get', 'modeled'], 0], 1], 0, 1],
     },
   });
   map.addLayer({
@@ -729,6 +792,37 @@ function ensureTrackLayers(map) {
 /** Flatten members + point markers into a uniform list of plottable pins.
  *  ctx carries emergency context: { alertUids, casevacByUid } so CasEvac and
  *  active-alert CoT render as distinct, manageable markers. */
+/** Popup detail payload for an EUD member — shared by the DOM pin popup and
+ *  the dot/model-layer click popup (modeled objects have no DOM pin). */
+function memberDetail(m) {
+  const color = isStale(m.lastSeen)
+    ? STANDBY_COLOR
+    : teamColor(m.teamName, m.affiliation ?? 'Friendly');
+  return {
+    callsign: m.callsign || m.uid,
+    line1: `${m.teamName || 'NO TEAM'} · ${m.teamRole || 'TEAM MEMBER'}`,
+    line2: m.platform || 'EUD',
+    coord: coord(m.lastPoint?.lat, m.lastPoint?.lon),
+    time: dateTime(m.lastSeen),
+    color,
+    aff: 'FRIENDLY',
+  };
+}
+
+/** Popup detail payload for a generic CoT frame (feed track / operator
+ *  marker) — shared by the DOM pin popup and the dot/model-layer click popup. */
+function frameDetail(c) {
+  return {
+    callsign: c.callsign || c.uid,
+    line1: c.type || '—',
+    line2: c.teamName ? `${c.teamName} · ${c.teamRole || ''}` : '',
+    coord: coord(c.lat, c.lon),
+    time: dateTime(c.time),
+    color: affiliationColor(c.affiliation),
+    aff: affiliationLabel(c.affiliation),
+  };
+}
+
 function toPins(members, pointFrames, ctx = {}) {
   const { alertUids, casevacByUid } = ctx;
   const pins = [];
@@ -753,15 +847,7 @@ function toPins(members, pointFrames, ctx = {}) {
       sidc: null,
       label: m.callsign || m.uid,
       stale,
-      detail: {
-        callsign: m.callsign || m.uid,
-        line1: `${m.teamName || 'NO TEAM'} · ${m.teamRole || 'TEAM MEMBER'}`,
-        line2: m.platform || 'EUD',
-        coord: coord(lat, lon),
-        time: dateTime(m.lastSeen),
-        color,
-        aff: 'FRIENDLY',
-      },
+      detail: memberDetail(m),
     });
   }
   for (const c of pointFrames ?? []) {
@@ -826,6 +912,34 @@ function toPins(members, pointFrames, ctx = {}) {
       continue;
     }
 
+    // Video feed (b-i-v) — a camera-glyph pin. Watch/edit live in the
+    // VideoTool; the context menu addresses it by uid over the window bus.
+    if (String(c.type ?? '') === 'b-i-v') {
+      pins.push({
+        id: `c:${c.uid}`,
+        uid: c.uid,
+        type: c.type,
+        lat: Number(c.lat),
+        lon: Number(c.lon),
+        kind: 'video',
+        color: VIDEO_BLUE,
+        sidc: null,
+        icon: 'video',
+        label: c.callsign || 'Video feed',
+        stale: c.stale === true,
+        detail: {
+          callsign: c.callsign || 'Video feed',
+          line1: 'VIDEO FEED',
+          line2: '',
+          coord: coord(c.lat, c.lon),
+          time: dateTime(c.time),
+          color: VIDEO_BLUE,
+          aff: 'VIDEO',
+        },
+      });
+      continue;
+    }
+
     pins.push({
       id: `c:${c.uid}`,
       uid: c.uid,
@@ -846,15 +960,7 @@ function toPins(members, pointFrames, ctx = {}) {
       hae: Number(c.hae) || 0,
       label: c.callsign || c.type || c.uid,
       stale: c.stale === true,
-      detail: {
-        callsign: c.callsign || c.uid,
-        line1: c.type || '—',
-        line2: c.teamName ? `${c.teamName} · ${c.teamRole || ''}` : '',
-        coord: coord(c.lat, c.lon),
-        time: dateTime(c.time),
-        color: affiliationColor(c.affiliation),
-        aff: affiliationLabel(c.affiliation),
-      },
+      detail: frameDetail(c),
     });
   }
   return pins;
@@ -869,6 +975,8 @@ const FEED_SVG = {
     '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M20 21c-1.39 0-2.78-.47-4-1.32-2.44 1.71-5.56 1.71-8 0C6.78 20.53 5.39 21 4 21H2v2h2c1.38 0 2.74-.35 4-.99 2.52 1.29 5.48 1.29 8 0 1.26.65 2.62.99 4 .99h2v-2h-2zM3.95 19H4c1.6 0 3.02-.88 4-2 .98 1.12 2.4 2 4 2s3.02-.88 4-2c.98 1.12 2.4 2 4 2h.05l1.89-6.68c.08-.26.06-.54-.06-.78s-.34-.42-.6-.5L20 10.62V6c0-1.1-.9-2-2-2h-3V1H9v3H6c-1.1 0-2 .9-2 2v4.62l-1.29.42c-.26.08-.48.26-.6.5s-.15.52-.06.78L3.95 19zM6 6h12v3.97L12 8 6 9.97V6z"/></svg>',
   aircraft:
     '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg>',
+  video:
+    '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>',
 };
 
 function buildMarkerEl(pin) {
@@ -1233,6 +1341,61 @@ export default function TakMap({
   const [offlineLayers, setOfflineLayers] = useState([]); // server MBTiles, usable offline
   const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
   const [terrainOn, setTerrainOn] = useState(() => savedView()?.terrain === true); // 3D terrain mode
+  // View mode ('2d' | '3d' | '3dplus'): a saved view wins, else the
+  // defaultMapMode map setting. The ref mirrors state for the once-registered
+  // map handlers (TerrainControl, moveend persist, load restore).
+  const [viewMode, setViewMode] = useState(() => {
+    const saved = savedView();
+    if (saved) return saved.mode;
+    const d = getSettings().defaultMapMode;
+    return MAP_MODES.includes(d) ? d : '2d';
+  });
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const modelLayerRef = useRef(null); // models3d.js handle, lazy-loaded on first 3D
+  const modelJsonRef = useRef(''); // serialised instances, to skip no-op updates
+  // Live data mirrors for the once-registered map click/contextmenu handlers:
+  // modeled 3D objects and GPU dots have no DOM pin, so those handlers resolve
+  // a dot-layer hit's uid against the current props through these refs.
+  const membersPropRef = useRef(members);
+  membersPropRef.current = members;
+  const markersPropRef = useRef(markers);
+  markersPropRef.current = markers;
+  // Ground-elevation memo for the model lane: getElevationForLngLatZoom per
+  // instance per reconcile tick is the hot path (up to MAX_MODELS calls every
+  // 400 ms CoT batch / timeline scrub). Keyed by rounded lat/lon + tileZoom;
+  // cleared when DEM tiles finish loading (elevations may have changed).
+  const elevCacheRef = useRef(new Map());
+  const [modelsReady, setModelsReady] = useState(false); // model layer attached
+  // The one mode setter: terrain + pitch + persistence + announcement. Kept in
+  // a ref (reassigned every render) so the once-created TerrainControl and the
+  // map's load/terrain handlers always call the live closure.
+  const setMapModeRef = useRef(null);
+  setMapModeRef.current = (mode) => {
+    if (!MAP_MODES.includes(mode) || mode === viewModeRef.current) return;
+    const wasOn = viewModeRef.current !== '2d';
+    const on = mode !== '2d';
+    viewModeRef.current = mode; // callers before the re-render read the new mode
+    setViewMode(mode);
+    const m = mapRef.current;
+    if (m && on !== wasOn) {
+      applyTerrain(m, on);
+      // Flat terrain reads as a plain map, so a tilt is what sells the 3D; drop
+      // back to nadir when leaving it. Bearing is left untouched either way.
+      m.easeTo({ pitch: on ? 60 : 0, duration: 500 });
+    }
+    // Persist now: 3D → 3D+ moves no camera, so moveend never fires for it.
+    // The full pose is written (savedView rejects a camera-less entry).
+    try {
+      const v = JSON.parse(localStorage.getItem(VIEW_KEY)) || {};
+      const c = m?.getCenter();
+      const pose = c
+        ? { lng: c.lng, lat: c.lat, zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }
+        : {};
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ ...v, ...pose, mode, terrain: on }));
+    } catch { /* storage unavailable — mode stays session-local */ }
+    window.dispatchEvent(new CustomEvent('fttak:mapmode', { detail: { mode } }));
+  };
 
   // Data-package overlays: the roster's show-on-map toggle announces a
   // package's geolocated items on window; all shown packages share one teal
@@ -1353,14 +1516,15 @@ export default function TakMap({
   };
 
   /** Clamp a menu anchor so the panel stays inside the map viewport (the
-   *  layered menu — object section + map section — can reach ~300px tall). */
+   *  layered menu — object section + map section — can reach ~440px tall;
+   *  .map-menu also carries a max-height + scroll as the backstop). */
   const clampMenu = (m) => {
     const box = mapRef.current?.getContainer();
     if (!box) return m;
     return {
       ...m,
       x: Math.min(Math.max(m.x, 8), Math.max(8, box.clientWidth - 212)),
-      y: Math.min(Math.max(m.y, 8), Math.max(8, box.clientHeight - (m.object ? 300 : 110))),
+      y: Math.min(Math.max(m.y, 8), Math.max(8, box.clientHeight - (m.object ? 440 : 230))),
     };
   };
   // Menu payload is layered: { x, y, lat, lon, object } — lat/lon are always
@@ -1379,7 +1543,7 @@ export default function TakMap({
     let object;
     if (p.kind === 'shape') {
       object = { kind: 'shape', uid: p.uid, label: p.label };
-    } else if (p.kind === 'casevac' || p.kind === 'alert') {
+    } else if (p.kind === 'casevac' || p.kind === 'alert' || p.kind === 'video') {
       object = { kind: p.kind, uid: p.uid, label: p.label, lat: p.lat, lon: p.lon };
     } else {
       // Never offer edit/delete on live EUD self-position pins: roster
@@ -1441,7 +1605,13 @@ export default function TakMap({
       new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
       'top-left'
     );
-    map.addControl(new TerrainControl(), 'top-left');
+    map.addControl(
+      new TerrainControl({
+        getMode: () => viewModeRef.current,
+        setMode: (m) => setMapModeRef.current?.(m),
+      }),
+      'top-left'
+    );
 
     // Scale bar (bottom-left). Clicking it cycles the unit on the fly:
     // metric → imperial → nautical. The chosen unit persists per browser.
@@ -1479,6 +1649,38 @@ export default function TakMap({
         ? map.queryRenderedFeatures(e.point, { layers: fenceLayers })
         : [];
       const fence = fenceHits.find((h) => h.properties?.id != null);
+      // Modeled 3D objects and GPU track dots have no DOM pin to intercept the
+      // right-click — hit-test the dot layer (modeled frames keep an invisible
+      // but pickable circle there) and resolve the uid to the live frame or
+      // member so the full pin menu opens instead of the empty-map one.
+      let dotObject = null;
+      if (!shape && !fence && map.getLayer('tak-tracks-dot')) {
+        let dot = null;
+        try {
+          dot = map
+            .queryRenderedFeatures(e.point, { layers: ['tak-tracks-dot'] })
+            .find((h) => h.properties?.uid) ?? null;
+        } catch { /* layer mid-style-swap — empty-map menu this once */ }
+        if (dot) {
+          const uid = dot.properties.uid;
+          const member = (membersPropRef.current ?? []).find((m) => m.uid === uid);
+          const frame = member ? null : (markersPropRef.current ?? []).find((f) => f.uid === uid);
+          // Same EUD guard as the pin menu: never offer edit/delete on live
+          // member self-positions.
+          const isEud = !!member || String(frame?.type ?? '').startsWith('a-f-G-U');
+          const lat = Number(member ? member.lastPoint?.lat : frame?.lat);
+          const lon = Number(member ? member.lastPoint?.lon : frame?.lon);
+          dotObject = {
+            kind: 'pin',
+            uid,
+            label: member?.callsign || frame?.callsign || dot.properties.label || uid,
+            type: member?.type ?? frame?.type ?? null,
+            lat: Number.isFinite(lat) ? lat : e.lngLat.lat,
+            lon: Number.isFinite(lon) ? lon : e.lngLat.lng,
+            deletable: !isEud,
+          };
+        }
+      }
       openMenuRef.current?.({
         x: e.point.x,
         y: e.point.y,
@@ -1493,9 +1695,41 @@ export default function TakMap({
                 label: fence.properties.name,
                 active: fence.properties.active === true || fence.properties.active === 'true',
               }
-            : null,
+            : dotObject,
       });
     });
+
+    // Detail popup for dot-layer objects: modeled 3D tracks/members/markers and
+    // plain GPU dots have no DOM pin, so a plain click hit-tests the layer
+    // (modeled frames keep an invisible, pickable circle) and opens the same
+    // popup content their 2D pin would. One at a time; closes on the next map
+    // click like any maplibre popup.
+    let dotPopup = null;
+    const openDotPopup = (e) => {
+      dotPopup?.remove();
+      dotPopup = null;
+      if (!map.getLayer('tak-tracks-dot')) return;
+      let hit = null;
+      try {
+        hit = map
+          .queryRenderedFeatures(e.point, { layers: ['tak-tracks-dot'] })
+          .find((h) => h.properties?.uid) ?? null;
+      } catch { /* layer mid-style-swap */ }
+      if (!hit) return;
+      const uid = hit.properties.uid;
+      const member = (membersPropRef.current ?? []).find((m) => m.uid === uid);
+      const frame = member ? null : (markersPropRef.current ?? []).find((f) => f.uid === uid);
+      const detail = member ? memberDetail(member) : frame ? frameDetail(frame) : null;
+      if (!detail) return;
+      dotPopup = new maplibregl.Popup({
+        offset: 12,
+        closeButton: false,
+        className: 'tak-popup',
+      })
+        .setLngLat(hit.geometry.coordinates)
+        .setHTML(popupHtml(detail))
+        .addTo(map);
+    };
 
     map.on('click', (e) => {
       // Relocate mode wins over placement: one click moves the marker.
@@ -1506,7 +1740,10 @@ export default function TakMap({
         return;
       }
 
-      if (!addModeRef.current) return;
+      if (!addModeRef.current) {
+        openDotPopup(e); // no-op without a dot/model hit
+        return;
+      }
       // Keep the placement form on-screen: clamp the anchor so the panel
       // (≈240×250) never slides off the right/bottom edge of the map.
       const box = map.getContainer();
@@ -1584,6 +1821,7 @@ export default function TakMap({
               bearing: map.getBearing(),
               pitch: map.getPitch(),
               terrain: !!map.getTerrain(),
+              mode: viewModeRef.current,
             })
           );
         } catch {
@@ -1602,9 +1840,13 @@ export default function TakMap({
       if (trackDataRef.current) {
         map.getSource(TRACK_SOURCE).setData(trackDataRef.current);
       }
-      // Restore 3D terrain if the operator left the map in it last session (the
-      // pitch itself is already restored from the saved camera).
-      if (view?.terrain) applyTerrain(map, true);
+      // Restore the view mode the operator left the map in (the pitch itself is
+      // already restored from the saved camera). A fresh browser may start in
+      // the defaultMapMode setting — no saved pitch then, so tilt into it.
+      if (viewModeRef.current !== '2d') {
+        applyTerrain(map, true);
+        if (!view) map.easeTo({ pitch: 60, duration: 500 });
+      }
       map.resize();
       if (onReady) onReady(map);
 
@@ -1785,6 +2027,9 @@ export default function TakMap({
       shapeJsonRef.current = '';
       trackDataRef.current = null;
       trackJsonRef.current = '';
+      modelLayerRef.current = null; // died with the map's GL context
+      modelJsonRef.current = '';
+      setModelsReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2106,6 +2351,86 @@ export default function TakMap({
     };
   }, [mapReady, settings.renderDistanceKm]);
 
+  // Lazy 3D-model layer: three.js only downloads when a 3D mode first
+  // activates, so 2D-only operators never fetch the chunk. The custom layer
+  // inserts beneath the track labels (callsigns draw above models) and stays
+  // for the map's life — leaving 3D just renders zero instances. There are no
+  // basemap setStyle swaps in this map (base layers toggle via visibility), so
+  // the layer never needs re-adding.
+  useEffect(() => {
+    if (viewMode === '2d' || modelLayerRef.current || !mapReady) return undefined;
+    let gone = false;
+    import('../models3d.js')
+      .then((mod) => {
+        if (gone) return;
+        const map = mapRef.current;
+        if (!map) return;
+        const attach = () => {
+          if (gone || !mapRef.current || modelLayerRef.current) return;
+          try {
+            ensureTrackLayers(map); // the label layer is the insertion anchor
+            const handle = mod.createModelLayer(map);
+            map.addLayer(handle.layer, 'tak-tracks-label');
+            modelLayerRef.current = handle;
+            setModelsReady(true);
+          } catch (err) {
+            console.warn('3D model layer failed — tracks stay pins/dots', err);
+          }
+        };
+        if (loadedRef.current) attach();
+        else map.once('load', attach);
+      })
+      .catch((err) => console.warn('3D models module failed to load', err));
+    return () => { gone = true; };
+  }, [viewMode, mapReady]);
+
+  // Ground-elevation staleness: models placed before their DEM tile loaded sit
+  // at 0 m (sea level inside the terrain) and the modelJson diff-guard means
+  // nothing corrects them on a quiet/static scene. When DEM tiles finish
+  // loading while a 3D mode is active, drop the elevation memo and bump the
+  // reconcile (debounced — tile batches fire sourcedata repeatedly).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map || viewMode === '2d') return undefined;
+    let timer = null;
+    const onData = (e) => {
+      if (e.sourceId !== TERRAIN_SOURCE || !e.isSourceLoaded) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        elevCacheRef.current.clear(); // re-sample against the fresh DEM
+        setViewEpoch((v) => v + 1);
+      }, 250);
+    };
+    map.on('sourcedata', onData);
+    return () => {
+      if (timer) clearTimeout(timer);
+      map.off('sourcedata', onData);
+    };
+  }, [mapReady, viewMode]);
+
+  // Keep the Layers panel's 3D-terrain checkbox in sync with the map's mode
+  // button (both drive the same map.setTerrain), via the 'terrain' event it
+  // also uses. If any path drops terrain while a 3D mode is active, the mode
+  // follows it back to 2D (the setter is idempotent, so no loop). Lives up
+  // here because every hook must sit ABOVE the failed early-return below —
+  // after a WebGL init failure React would otherwise see fewer hooks and
+  // crash the whole component instead of rendering the MAP UNAVAILABLE notice.
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!mapReady || !m) return undefined;
+    const sync = () => {
+      const on = !!m.getTerrain();
+      setTerrainOn(on);
+      // Only after load: before it, a restored 3D mode simply hasn't had
+      // applyTerrain run yet — forcing 2D here would cancel the restore.
+      if (!on && loadedRef.current && viewModeRef.current !== '2d') setMapModeRef.current?.('2d');
+    };
+    m.on('terrain', sync);
+    sync();
+    return () => m.off('terrain', sync);
+  }, [mapReady]);
+
   // Reconcile shapes + pins on every data change. Updates are diffed against
   // what is already on the map: the GeoJSON source only gets setData() when
   // the shape data really changed, and a marker's DOM/popup is only rebuilt
@@ -2144,9 +2469,140 @@ export default function TakMap({
     let zoom = null;
     try { zoom = map.getZoom(); } catch { /* map torn down mid-style-swap */ }
     const lowLod = Number.isFinite(zoom) && zoom < LOD_ZOOM;
-    const domTrack = (f) => !lowLod && (isAirType(f.type) || glyphIcon(f));
+
+    // ---- 3D model lane ----
+    // In 3D/3D+ above LOD_ZOOM, air + sea tracks render as instanced GL models
+    // (models3d.js) instead of DOM pins. Their frames STAY in TRACK_SOURCE —
+    // flagged 'modeled' so the dot goes invisible — which keeps the GL labels
+    // and box/lasso picking working unchanged. In 3D+ EUD members and plain
+    // operator markers model too; CasEvac/alert/emergency pins always stay DOM.
+    // A uid is model+label, or pin, or dot — never two of those.
+    const use3d = viewMode !== '2d' && modelsReady && !lowLod;
+    const use3dPlus = use3d && viewMode === '3dplus';
+    const modeledUids = new Set();
+    const modelInstances = [];
+    if (use3d) {
+      const exag = map.getTerrain() ? TERRAIN_EXAGGERATION : 1;
+      // Absolute ground height, metres. getElevationForLngLatZoom already
+      // multiplies the DEM by the exaggeration; map.queryTerrainElevation is
+      // NOT usable here — in maplibre 4.7.1 it is relative to the camera
+      // centre's elevation, so models would bob as the camera pans.
+      // Memoized per rounded lat/lon + tileZoom (elevCacheRef — cleared when
+      // DEM tiles finish loading): the raw call allocates a tile ID and
+      // samples the DEM, and this runs up to MAX_MODELS times per reconcile
+      // tick. One LngLat instance is mutated and reused across the loop.
+      const elevLL = new maplibregl.LngLat(0, 0);
+      const elevCache = elevCacheRef.current;
+      const groundAlt = (lat, lon) => {
+        try {
+          const t = map.terrain;
+          if (!t) return 0;
+          const tz = map.transform.tileZoom;
+          const key = `${lat.toFixed(5)},${lon.toFixed(5)},${tz}`;
+          const hit = elevCache.get(key);
+          if (hit !== undefined) return hit;
+          elevLL.lng = lon;
+          elevLL.lat = lat;
+          const v = t.getElevationForLngLatZoom(elevLL, tz) || 0;
+          if (elevCache.size > 8000) elevCache.clear(); // unbounded feed guard
+          elevCache.set(key, v);
+          return v;
+        } catch { return 0; /* DEM tile not loaded yet — the sourcedata bump re-runs this */ }
+      };
+      // Air altitude: hae metres × the active exaggeration so planes sit
+      // consistently above the draped (exaggerated) ground, and never below
+      // it. 9999999 is the CoT "no value" sentinel and anything past ~30 km is
+      // garbage — those terrain-clamp instead of spiking into orbit.
+      const airAlt = (f, lat, lon) => {
+        const hae = Number(f.hae);
+        const ground = groundAlt(lat, lon);
+        return isValidHae(hae) ? Math.max(hae * exag, ground) : ground;
+      };
+      const courseOf = (f) => {
+        const c = Number(f.course);
+        return Number.isFinite(c) ? c : null; // null → no rotation (north)
+      };
+      // Members + plain markers (3D+) first — few, and they have no GPU dot
+      // fallback — then feed tracks nearest-first up to the budget; the track
+      // remainder demotes to GPU dots exactly like the MAX_DOM_PINS overflow.
+      if (use3dPlus) {
+        for (const m of members ?? []) {
+          if (modelInstances.length >= MAX_MODELS) break;
+          const lat = Number(m.lastPoint?.lat);
+          const lon = Number(m.lastPoint?.lon);
+          if (!validPoint(lat, lon)) continue;
+          const memberStale = isStale(m.lastSeen);
+          modeledUids.add(m.uid);
+          modelInstances.push({
+            kind: 'person',
+            lat,
+            lon,
+            alt: groundAlt(lat, lon),
+            course: null, // presence frames carry no heading
+            color: memberStale ? STANDBY_COLOR : teamColor(m.teamName, m.affiliation ?? 'Friendly'),
+          });
+        }
+        for (const f of frames) {
+          if (modelInstances.length >= MAX_MODELS) break;
+          if (isShapeFrame(f) || isTrackFrame(f)) continue;
+          // Emergencies keep their unmistakable DOM treatment.
+          if (isCasevacType(f.type) || isAlertType(f.type) || (alertUids && alertUids.has(f.uid))) continue;
+          const lat = Number(f.lat);
+          const lon = Number(f.lon);
+          if (!validPoint(lat, lon)) continue;
+          modeledUids.add(f.uid);
+          modelInstances.push({
+            kind: 'marker',
+            lat,
+            lon,
+            alt: groundAlt(lat, lon),
+            course: null,
+            color: f.iconColor || affiliationColor(f.affiliation),
+          });
+        }
+      }
+      let modelCands = frames.filter(
+        (f) => !isShapeFrame(f) && isTrackFrame(f) && validPoint(f.lat, f.lon));
+      const room = Math.max(0, MAX_MODELS - modelInstances.length);
+      if (modelCands.length > room) {
+        let cLat = 0, cLon = 0;
+        try {
+          const c = map.getCenter();
+          cLat = Number(c.lat);
+          cLon = Number(c.lng);
+        } catch { /* centre unavailable mid-style-swap — rank from 0,0 */ }
+        const d2 = (f) => {
+          const a = Number(f.lat) - cLat;
+          const b = Number(f.lon) - cLon;
+          return a * a + b * b;
+        };
+        modelCands = modelCands.sort((x, y) => d2(x) - d2(y)).slice(0, room);
+      }
+      for (const f of modelCands) {
+        const lat = Number(f.lat);
+        const lon = Number(f.lon);
+        const air = isAirType(f.type);
+        modeledUids.add(f.uid);
+        // Stale contacts go standby-grey, matching the DOM pins' stale
+        // treatment — a stale ADS-B/AIS contact must not read as live in 3D.
+        const stale = f.stale === true;
+        modelInstances.push({
+          kind: air ? 'aircraft' : 'vessel',
+          lat,
+          lon,
+          alt: air ? airAlt(f, lat, lon) : groundAlt(lat, lon),
+          course: courseOf(f),
+          color: stale ? STANDBY_COLOR : (f.iconColor || affiliationColor(f.affiliation)),
+        });
+      }
+    }
+
+    // In 3D no track frame is ever a DOM pin — modeled ones are GL models,
+    // the overflow stays GPU dots.
+    const domTrack = (f) => !lowLod && !use3d && (isAirType(f.type) || glyphIcon(f));
     let trackFrames = frames.filter((f) => !isShapeFrame(f) && isTrackFrame(f) && !domTrack(f));
-    let pointFrames = frames.filter((f) => !isShapeFrame(f) && (!isTrackFrame(f) || domTrack(f)));
+    let pointFrames = frames.filter(
+      (f) => !isShapeFrame(f) && (!isTrackFrame(f) || domTrack(f)) && !modeledUids.has(f.uid));
     // Render-distance cull: DOM pins outside the current view plus the
     // operator's Render distance margin (km beyond each edge, default 20) are
     // not built at all, so pans still reveal neighbours without a pop-in beat.
@@ -2266,8 +2722,46 @@ export default function TakMap({
 
     // Dense track feeds → GPU layer. setData on a GeoJSON source is cheap even
     // for thousands of points; no per-track DOM churn. Glyph frames are included
-    // when they're meant to render as dots: low zoom, or overflow demotion.
-    const trackData = toTrackData(trackFrames, lowLod || overflowDots);
+    // when they're meant to render as dots: low zoom, overflow demotion, or 3D
+    // mode (where model-budget overflow falls back to dots at any zoom).
+    const trackData = toTrackData(trackFrames, lowLod || overflowDots || use3d, modeledUids);
+    // Modeled members/markers (3D+) also get an invisible, pickable feature so
+    // the GL label layer names them and box/lasso still finds them.
+    if (use3dPlus) {
+      for (const m of members ?? []) {
+        if (!modeledUids.has(m.uid)) continue;
+        trackData.features.push({
+          type: 'Feature',
+          geometry: {
+            type: 'Point',
+            coordinates: [Number(m.lastPoint.lon), Number(m.lastPoint.lat)],
+          },
+          properties: {
+            uid: m.uid,
+            label: m.callsign || m.uid,
+            color: isStale(m.lastSeen) ? STANDBY_COLOR : teamColor(m.teamName, m.affiliation ?? 'Friendly'),
+            air: 0,
+            icon: 'dot',
+            modeled: 1,
+          },
+        });
+      }
+      for (const f of frames) {
+        if (isTrackFrame(f) || !modeledUids.has(f.uid)) continue;
+        trackData.features.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [Number(f.lon), Number(f.lat)] },
+          properties: {
+            uid: f.uid,
+            label: f.callsign || f.type || f.uid,
+            color: f.iconColor || affiliationColor(f.affiliation),
+            air: 0,
+            icon: 'dot',
+            modeled: 1,
+          },
+        });
+      }
+    }
     const trackJson = JSON.stringify(trackData);
     if (trackJson !== trackJsonRef.current) {
       trackJsonRef.current = trackJson;
@@ -2279,18 +2773,35 @@ export default function TakMap({
     }
     // The dot layer's static filter hides icon!=dot frames above LOD_ZOOM, so
     // overflow-demoted glyph tracks would vanish: clear the filter while any
-    // demotions last and restore the baked expression when they end. The ref
-    // skips redundant setFilter calls on every reconcile tick.
-    if (loadedRef.current && dotFilterClearedRef.current !== overflowDots) {
+    // demotions last and restore the baked expression when they end. 3D mode
+    // clears it too — glyph tracks past the model budget must render as dots
+    // (the modeled ones stay invisible via the opacity case regardless). The
+    // ref skips redundant setFilter calls on every reconcile tick.
+    const dotsForGlyphs = overflowDots || use3d;
+    if (loadedRef.current && dotFilterClearedRef.current !== dotsForGlyphs) {
       try {
         ensureTrackLayers(map);
-        map.setFilter('tak-tracks-dot', overflowDots ? null : DOT_LAYER_FILTER);
-        dotFilterClearedRef.current = overflowDots;
+        map.setFilter('tak-tracks-dot', dotsForGlyphs ? null : DOT_LAYER_FILTER);
+        dotFilterClearedRef.current = dotsForGlyphs;
       } catch { /* layer unavailable mid-style-swap — retry next reconcile */ }
     }
 
+    // Push the instance set to the 3D layer, skipping JSON-identical frames so
+    // timeline scrubs over unchanged data don't thrash the instance matrices.
+    if (modelLayerRef.current) {
+      const msf = markerSizeFactor();
+      const modelJson = JSON.stringify([modelInstances, msf]);
+      if (modelJson !== modelJsonRef.current) {
+        modelJsonRef.current = modelJson;
+        modelLayerRef.current.update(modelInstances, { sizeFactor: msf });
+      }
+    }
+
     const casevacByUid = new Map((casevacs ?? []).map((r) => [r.uid, r]));
-    const pins = [...toPins(members, pointFrames, { alertUids, casevacByUid }), ...labels];
+    // 3D+ members render as models (invisible dot feature carries their label);
+    // their DOM pin would double-render, so they skip the pin path entirely.
+    const pinMembers = use3dPlus ? (members ?? []).filter((m) => !modeledUids.has(m.uid)) : members;
+    const pins = [...toPins(pinMembers, pointFrames, { alertUids, casevacByUid }), ...labels];
     // Flag pins belonging to an active emergency alert for the pulsing-red
     // treatment (included in the signature so the class survives rebuilds).
     if (alertUids && alertUids.size > 0) {
@@ -2397,7 +2908,7 @@ export default function TakMap({
 
     // Lift any air tracks (new or moved) to their current altitude projection.
     applyAltitudeRef.current?.();
-  }, [members, markers, settings.fillOpacity, settings.renderDistanceKm, shapeOverrides, hiddenUids, alertUids, casevacs, viewBounds, viewEpoch]);
+  }, [members, markers, settings.fillOpacity, settings.renderDistanceKm, settings.markerSize, shapeOverrides, hiddenUids, alertUids, casevacs, viewBounds, viewEpoch, viewMode, modelsReady]);
 
   // Bulk-action feedback auto-clears. Every hook must sit ABOVE the failed
   // early-return below, or the skipped hooks crash React ("rendered fewer
@@ -2537,6 +3048,35 @@ export default function TakMap({
     fencesChanged();
   };
 
+  // Video feed actions. The VideoTool owns the player and the right-side
+  // editor; the menu addresses it by uid over the window-event bus (same
+  // decoupling as 'fttak:create-at').
+  const menuWatchVideo = () => {
+    const o = menu.object;
+    setMenu(null);
+    window.dispatchEvent(new CustomEvent('fttak:video-watch', { detail: { uid: o.uid } }));
+  };
+
+  const menuEditVideo = () => {
+    const o = menu.object;
+    setMenu(null);
+    window.dispatchEvent(new CustomEvent('fttak:video-edit', { detail: { uid: o.uid } }));
+  };
+
+  const menuDeleteVideo = async () => {
+    const o = menu.object;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete video feed ${o.label || o.uid}?`)) return;
+    setMenu(null);
+    // The pin only carries the CoT uid — resolve it to the stream record.
+    const list = await getVideos();
+    const v = Array.isArray(list) ? list.find((x) => x.uid === o.uid) : null;
+    if (v) {
+      await deleteVideo(v.id);
+      window.dispatchEvent(new CustomEvent('fttak:videos-changed'));
+    }
+  };
+
   const setShapeOpacity = (uid, pct) => {
     setShapeOverrides((prev) => {
       const next = { ...prev, [uid]: pct };
@@ -2672,26 +3212,14 @@ export default function TakMap({
   };
 
   // 3D terrain is a global VIEW MODE (imagery draped over real elevation), not
-  // an overlay — toggle setTerrain directly, mirroring the map's TerrainControl
-  // button. Persistence is automatic: easeTo fires moveend, which writes the
-  // terrain flag into the saved view.
+  // an overlay — route through the single mode setter so the map button, this
+  // checkbox, the model layer and persistence all stay consistent. Turning
+  // terrain off always drops back to 2D; turning it on keeps 3D+ if active.
   const setTerrain3d = (on) => {
-    const m = mapRef.current;
-    applyTerrain(m, on);
-    m?.easeTo({ pitch: on ? 60 : 0, duration: 500 });
-    setTerrainOn(on);
+    setMapModeRef.current?.(on ? (viewModeRef.current === '3dplus' ? '3dplus' : '3d') : '2d');
   };
-
-  // Keep the panel's 3D-terrain checkbox in sync with the map's 2D/3D button
-  // (both drive the same map.setTerrain), via the 'terrain' event it also uses.
-  useEffect(() => {
-    const m = mapRef.current;
-    if (!mapReady || !m) return undefined;
-    const sync = () => setTerrainOn(!!m.getTerrain());
-    m.on('terrain', sync);
-    sync();
-    return () => m.off('terrain', sync);
-  }, [mapReady]);
+  // (The 'terrain'-event sync effect that backs this checkbox lives above the
+  // failed early-return with the other hooks — see the hooks-order rule there.)
 
   // Overlay rows (Layers panel): checkbox toggles visibility, slider sets
   // raster opacity; both persist and apply to the live layer immediately.
@@ -2746,6 +3274,10 @@ export default function TakMap({
       if (!p?.uid) continue;
       pinUids.add(p.uid);
       if (!selected.has(p.uid)) continue;
+      // Video pins are backed by a VideoStream record — bulk-deleting just the
+      // CoT would leave the feed claiming "on map"; manage them via the feed
+      // menu (Delete feed) instead, like EUDs are excluded here.
+      if (p.kind === 'video') continue;
       const isEud = p.kind === 'member' || String(p.type ?? '').startsWith('a-f-G-U');
       if (!isEud) out.add(p.uid);
     }
@@ -2847,6 +3379,11 @@ export default function TakMap({
         <MapDrawTools map={mapReady ? mapRef.current : null} />
         <FocusAreaTool map={mapReady ? mapRef.current : null} />
         <ElevationTool map={mapReady ? mapRef.current : null} />
+        <VideoTool
+          map={mapReady ? mapRef.current : null}
+          missionNames={missionNames}
+          onMissionsChanged={onMissionsChanged}
+        />
         <div className="map-rail__sep" />
         <button
           type="button"
@@ -2991,8 +3528,25 @@ export default function TakMap({
               <span style={{ flex: 1 }} />
               <span className="layer-opt__tag">elevation</span>
             </div>
+            <div className={`layer-src ${viewMode === '3dplus' ? 'layer-src--on' : ''}`}>
+              <input
+                type="checkbox"
+                checked={viewMode === '3dplus'}
+                onChange={() => setMapModeRef.current?.(viewMode === '3dplus' ? '3d' : '3dplus')}
+                aria-label="Toggle 3D models for all objects (3D+)"
+              />
+              <span
+                className="layer-src__name"
+                title="Render units and markers as 3D models too (enables 3D terrain)"
+              >
+                3D Models (3D+)
+              </span>
+              <span style={{ flex: 1 }} />
+              <span className="layer-opt__tag">3D+</span>
+            </div>
             <div className="layers-panel__hint">
               Drapes any base map over real elevation. Pairs with satellite or topo.
+              In 3D, aircraft and vessels render as 3D models; 3D+ models units and markers too.
             </div>
           </div>
 
@@ -3149,6 +3703,9 @@ export default function TakMap({
                       setMoveFor({ uid: menu.object.uid, label: menu.object.label || menu.object.uid });
                       setAddMode(false);
                       setMenu(null);
+                      // Tell other tools a map-click mode is armed, so e.g. the
+                      // video editor's "Pick on map" doesn't also eat the click.
+                      window.dispatchEvent(new CustomEvent('fttak:map-mode-armed'));
                     }}
                   >
                     ✥ Move
@@ -3203,6 +3760,28 @@ export default function TakMap({
                 onClick={menuCancelAlert}
               >
                 Cancel alert
+              </button>
+            </>
+          )}
+          {menu.object?.kind === 'video' && (
+            <>
+              <div className="map-menu__head">VIDEO · {menu.object.label || menu.object.uid}</div>
+              <button type="button" className="map-menu__item" onClick={menuWatchVideo}>
+                ▶ Watch
+              </button>
+              <button type="button" className="map-menu__item" onClick={menuCenterHere}>
+                Center here
+              </button>
+              {sendActions}
+              <button type="button" className="map-menu__item" onClick={menuEditVideo}>
+                Edit feed…
+              </button>
+              <button
+                type="button"
+                className="map-menu__item map-menu__item--danger"
+                onClick={menuDeleteVideo}
+              >
+                Delete feed
               </button>
             </>
           )}
@@ -3301,6 +3880,18 @@ export default function TakMap({
             }}
           >
             Draw ellipse here
+          </button>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent('fttak:create-at', {
+                detail: { kind: 'video', lat: menu.lat, lon: menu.lon },
+              }));
+              setMenu(null);
+            }}
+          >
+            Place video feed here
           </button>
           <button type="button" className="map-menu__item" onClick={menuCopyCoords}>
             Copy coordinates

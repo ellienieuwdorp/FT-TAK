@@ -199,6 +199,37 @@ public static class CotFactory
     }
 
     /// <summary>
+    /// A video feed (<c>b-i-v</c>): a point event whose <c>__video</c> /
+    /// <c>ConnectionEntry</c> detail makes ATAK register the feed in its video
+    /// manager — the same shape ATAK devices use to share feeds with each other.
+    /// The ConnectionEntry attributes mirror the <c>/Marti/vcm</c> feed elements
+    /// 1:1 (path carries a leading slash, roverPort -1 when unset).
+    /// </summary>
+    public static string BuildVideoFeed(
+        string uid, string alias, double lat, double lon, string url,
+        string protocol, string address, int port, string path,
+        int? roverPort, bool rtspReliable, int networkTimeout, int bufferTime,
+        DateTimeOffset now, TimeSpan? staleAfter = null)
+    {
+        var t = Iso(now);
+        var s = Iso(now + (staleAfter ?? TimeSpan.FromHours(24)));
+        var p = "/" + path.TrimStart('/');
+        return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"b-i-v\" how=\"h-g-i-g-o\" " +
+               $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
+               $"<point lat=\"{N(lat)}\" lon=\"{N(lon)}\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
+               "<detail>" +
+               $"<contact callsign=\"{X(alias)}\"/>" +
+               $"<__video uid=\"{X(uid)}\" url=\"{X(url)}\">" +
+               $"<ConnectionEntry networkTimeout=\"{networkTimeout}\" uid=\"{X(uid)}\" path=\"{X(p)}\" " +
+               $"protocol=\"{X(protocol)}\" bufferTime=\"{bufferTime}\" address=\"{X(address)}\" " +
+               $"port=\"{port}\" roverPort=\"{roverPort ?? -1}\" rtspReliable=\"{(rtspReliable ? "1" : "0")}\" " +
+               $"ignoreEmbeddedKLV=\"false\" alias=\"{X(alias)}\"/>" +
+               "</__video>" +
+               "<archive/>" +
+               "</detail></event>";
+    }
+
+    /// <summary>
     /// A delete tasking (<c>t-x-d-d</c> + <c>__forcedelete</c>): ATAK removes the
     /// referenced UID from its map on receipt.
     /// </summary>

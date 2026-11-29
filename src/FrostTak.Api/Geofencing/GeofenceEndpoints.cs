@@ -149,8 +149,26 @@ public static class GeofenceEndpoints
         });
 
         // --- event + audit read APIs ---
-        api.MapGet("/events", (int? limit, EventLog log) => Results.Ok(log.Recent(limit ?? 200)));
-        api.MapGet("/audit", (int? limit, AuditLog log) => Results.Ok(log.Recent(limit ?? 200)));
+        // ?q= searches the WHOLE retained ring (newest-first), not just the
+        // requested page — the feeds cap at 1000 records, so this is cheap.
+        api.MapGet("/events", (int? limit, string? q, EventLog log) =>
+            string.IsNullOrWhiteSpace(q)
+                ? Results.Ok(log.Recent(limit ?? 200))
+                : Results.Ok(log.Recent(int.MaxValue)
+                    .Where(e => Matches(q, e.Kind, e.Severity, e.Title, e.Detail, e.Uid))
+                    .Take(limit ?? 200).ToList()));
+        api.MapGet("/audit", (int? limit, string? q, AuditLog log) =>
+            string.IsNullOrWhiteSpace(q)
+                ? Results.Ok(log.Recent(limit ?? 200))
+                : Results.Ok(log.Recent(int.MaxValue)
+                    .Where(a => Matches(q, a.Actor, a.Action, a.Target, a.Detail, a.Ip, a.Client))
+                    .Take(limit ?? 200).ToList()));
+    }
+
+    private static bool Matches(string needle, params string?[] hay)
+    {
+        var n = needle.Trim();
+        return hay.Any(h => h?.Contains(n, StringComparison.OrdinalIgnoreCase) == true);
     }
 
     private static List<string> Clean(List<string>? v) =>

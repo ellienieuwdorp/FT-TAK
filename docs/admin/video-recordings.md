@@ -41,9 +41,11 @@ files as `video/mp4` with HTTP range requests enabled, so a client that can
 send the bearer token (or an API key header) can seek without downloading the
 whole file.
 
-The page is read-only — there is no upload, rename, or delete here. Files
-appear when something (typically MediaMTX) writes them into
-`<data-dir>/videos/recordings`, and disappear when they are removed from disk.
+Files appear when something (typically MediaMTX) writes them into
+`<data-dir>/videos/recordings`. Rows offer **Download** (authenticated
+object-URL download) and **Delete** (removes the file from disk, with a
+confirmation prompt); there is no upload or rename. The operator map's Video
+tool has a matching Recordings tab with the same play/download/delete actions.
 
 ## API
 
@@ -51,10 +53,12 @@ appear when something (typically MediaMTX) writes them into
 | --- | --- | --- |
 | GET | `/api/videos/recordings` | List stored recordings, newest-first: `[{ name, path, sizeBytes, recordedAt }]`. `path` is relative to the recordings directory; returns `[]` when the directory does not exist. |
 | GET | `/api/videos/recordings/{path}` | Serve one recording as `video/mp4` with range-request support. The path is contained to the recordings directory (traversal attempts and missing files get 404). |
+| DELETE | `/api/videos/recordings/{path}` | Delete one recording from disk (same containment guard). Returns `{ deleted }` and records an audit entry. |
 
-Both endpoints require a valid bearer token or `ftk_` API key. They are
-readable by any authenticated user, not only administrators — only the console
-navigation places the page under the admin area.
+All three endpoints require a valid bearer token or `ftk_` API key. They are
+available to any authenticated user, not only administrators — only the console
+navigation places the page under the admin area (video is an operator surface,
+like markers and missions).
 
 ## Related
 

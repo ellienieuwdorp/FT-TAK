@@ -77,8 +77,8 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ✅ [Geofences](docs/admin/geofences.md) — server-side regions with crossing events + TAK alert broadcast
 - ✅ [Alerts](docs/admin/alerts.md) — live emergency-beacon board with server-side cancel
 - ✅ [CasEvac](docs/admin/casevac.md) — 9-line MEDEVAC list/detail/create/delete
-- ✅ [Video Streams](docs/admin/video-streams.md) — RTSP/RTMP/HLS feed registry → ATAK video manager, browser preview
-- ✅ [Video Recordings](docs/admin/video-recordings.md) — browse and play server-side recordings
+- ✅ [Video Streams](docs/admin/video-streams.md) — RTSP/RTMP/HLS feed registry → ATAK video manager, edit/position/active toggle, browser preview
+- ✅ [Video Recordings](docs/admin/video-recordings.md) — browse, play, download, and delete server-side recordings
 - ✅ [Schedules](docs/admin/schedules.md) — recurring maintenance jobs with run-now
 - ✅ [Settings](docs/admin/settings.md) — hostname, cert lifetime, retention, server-wide map defaults
 
@@ -147,7 +147,9 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ⬜ Server config step (bind addresses, external hostname) + download connection data package
 
 ## Media & integrations
-- ✅ Video streams: register RTSP/RTMP/HLS/HTTPS feeds → ATAK video manager (`/Marti/vcm`), inline browser preview; recordings playback ([docs](docs/admin/video-streams.md))
+- ✅ Video streams: register/edit RTSP/RTMP/HLS/HTTPS feeds → ATAK video manager (`/Marti/vcm`, including ATAK-published feeds and `__video` CoT ingestion), inline browser preview; recordings playback/download/delete ([docs](docs/admin/video-streams.md))
+- ✅ Operator map video tool: left-rail feed/recordings panel with HLS player (hls.js), right-docked feed editor, "Place video feed here" context-menu item, camera (`b-i-v`) map markers with Watch/Broadcast/Send-to/Add-to-mission/Edit/Delete menu, roster Video tab; feeds broadcast to all, to a contact, into channels, or into missions
+- ✅ Mission restore-to-map: deleting a marker keeps it in its missions; "Removed from map" rows + `/api/missions/{name}/restore` re-ingest the stored or attach-time-snapshotted CoT
 - ⬜ Embedded media server (MediaMTX) for ingest/restream
 - ✅ Meshtastic channel registry: share-URL decode, PSK generator ([docs](docs/admin/meshtastic.md))
 - ⬜ Meshtastic live bridge (mesh ↔ CoT traffic)

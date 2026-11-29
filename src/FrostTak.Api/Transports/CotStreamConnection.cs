@@ -36,7 +36,8 @@ public sealed class CotStreamConnection(
     DateTimeOffset? certNotBefore = null,
     DateTimeOffset? certNotAfter = null,
     FrostTak.Api.Security.IEudOwnership? ownership = null,
-    FrostTak.Application.Cot.FocusAreaState? focusArea = null)
+    FrostTak.Application.Cot.FocusAreaState? focusArea = null,
+    string? remoteIp = null)
 {
     private const int MaxXmlFrameBytes = 512 * 1024;
     private static readonly byte[] EventEnd = "</event>"u8.ToArray();
@@ -274,11 +275,11 @@ public sealed class CotStreamConnection(
         {
             if (certSerial is not null)
             {
-                await bindingRecorder.RecordCertEudAsync(certSerial, identity, evt.Uid, ct, certNotBefore, certNotAfter);
+                await bindingRecorder.RecordCertEudAsync(certSerial, identity, evt.Uid, ct, certNotBefore, certNotAfter, remoteIp);
             }
             else
             {
-                await bindingRecorder.RecordUserEudAsync(identity!, evt.Uid, ct);
+                await bindingRecorder.RecordUserEudAsync(identity!, evt.Uid, ct, remoteIp);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -456,7 +457,7 @@ public sealed class CotStreamConnection(
             {
                 try
                 {
-                    await bindingRecorder.RecordUserEudAsync(username, uid, ct);
+                    await bindingRecorder.RecordUserEudAsync(username, uid, ct, remoteIp);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

@@ -120,6 +120,12 @@ export default function Devices() {
       },
     },
     {
+      key: 'ip',
+      header: 'IP',
+      // last connection source — only the OTS roster rows carry it
+      render: (e) => <span className="data-table__mono">{otsByUid.get(e.uid)?.last_ip ?? '—'}</span>,
+    },
+    {
       key: 'team',
       header: 'Team',
       render: (e) => (e.teamName ? `${e.teamName} · ${e.teamRole || '—'}` : '—'),

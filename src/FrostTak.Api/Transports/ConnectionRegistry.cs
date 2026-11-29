@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace FrostTak.Api.Transports;
 
 /// <summary>Live-connection metadata used to target a device for disconnect.</summary>
-public sealed record LiveConnection(string Id, string? CertSerial, string? CommonName, DateTimeOffset ConnectedAt);
+public sealed record LiveConnection(string Id, string? CertSerial, string? CommonName, DateTimeOffset ConnectedAt, string? RemoteIp = null);
 
 /// <summary>
 /// Registry of currently-open TAK streaming connections. Each listener registers
@@ -14,7 +14,7 @@ public sealed record LiveConnection(string Id, string? CertSerial, string? Commo
 /// </summary>
 public interface IConnectionRegistry
 {
-    IDisposable Register(string id, string? certSerial, string? commonName, CancellationTokenSource cts);
+    IDisposable Register(string id, string? certSerial, string? commonName, CancellationTokenSource cts, string? remoteIp = null);
 
     /// <summary>Force-close every live connection presenting the given cert serial. Returns the count.</summary>
     int DisconnectBySerial(string serial);
@@ -31,9 +31,9 @@ public sealed class ConnectionRegistry : IConnectionRegistry
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new();
 
-    public IDisposable Register(string id, string? certSerial, string? commonName, CancellationTokenSource cts)
+    public IDisposable Register(string id, string? certSerial, string? commonName, CancellationTokenSource cts, string? remoteIp = null)
     {
-        var entry = new Entry(new LiveConnection(id, Normalize(certSerial), commonName, DateTimeOffset.UtcNow), cts);
+        var entry = new Entry(new LiveConnection(id, Normalize(certSerial), commonName, DateTimeOffset.UtcNow, remoteIp), cts);
         _entries[id] = entry;
         return new Handle(this, id);
     }

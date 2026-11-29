@@ -259,6 +259,7 @@ public sealed class StoredEud
     // leaves them untouched so an upsert cannot erase an owner binding.
     public string? Username { get; set; }
     public string? PhoneNumber { get; set; }
+    public string? LastIp { get; set; }
     public double Lat { get; set; }
     public double Lon { get; set; }
     public double Hae { get; set; }

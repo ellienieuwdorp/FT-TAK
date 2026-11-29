@@ -1,6 +1,8 @@
 using FrostTak.Api.Realtime;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
+using FrostTak.Application.Cot;
+using FrostTak.Application.Cqrs;
 using FrostTak.Application.Options;
 using FrostTak.Application.Ports;
 
@@ -73,13 +75,27 @@ public static class MissionWebEndpoints
                 return Results.NotFound(new { error = "mission not found" });
             }
 
+            // Items whose uid no longer resolves (deleted from the map) are kept
+            // by the mission on purpose; list them separately so the UI can
+            // offer "restore to map" instead of silently showing fewer rows.
             var mapItems = new List<object>();
+            var missing = new List<object>();
             foreach (var entry in missionData.UidsFor(name))
             {
                 var evt = await store.GetLatestByUidAsync(entry.Uid, ct);
                 if (evt is not null)
                 {
                     mapItems.Add(CotFrameDto.From(evt));
+                }
+                else
+                {
+                    missing.Add(new
+                    {
+                        uid = entry.Uid,
+                        addedAt = entry.AddedAt,
+                        creatorUid = entry.CreatorUid,
+                        restorable = missionData.CotSnapshotFor(entry.Uid) is not null,
+                    });
                 }
             }
 
@@ -133,10 +149,11 @@ public static class MissionWebEndpoints
                 name = mission.Name,
                 description = mission.Description,
                 mapItems,
+                missing,
                 photos,
                 files,
                 log,
-                counts = new { mapItems = mapItems.Count, photos = photos.Count, files = files.Count },
+                counts = new { mapItems = mapItems.Count, missing = missing.Count, photos = photos.Count, files = files.Count },
             });
         });
 
@@ -163,6 +180,8 @@ public static class MissionWebEndpoints
                 {
                     missionData.RecordChange(new MissionChangeEntry(
                         "ADD_CONTENT", mission.Name, mission.Id, clock.UtcNow, "web", uid, null));
+                    var latest = await cotStore.GetLatestByUidAsync(uid, ct);
+                    missionData.SnapshotCot(uid, latest?.RawXml, latest?.Channels);
                     await MissionChangeBroadcaster.PushAsync(
                         broker, cotStore, clock, mission, "ADD_CONTENT", uid, "web", ct);
                     added++;
@@ -170,6 +189,85 @@ public static class MissionWebEndpoints
             }
 
             return Results.Ok(new { added });
+        });
+
+        // Re-populate the map from the mission: re-ingest each item's CoT (live
+        // store copy when present, else the attach-time snapshot) with fresh
+        // timestamps. Deleting a marker from the map keeps it in the mission —
+        // this is the way back. Body uids narrow the restore; empty = all items.
+        api.MapPost("/missions/{name}/restore", async (
+            string name, MissionRestoreRequest? req,
+            IAdminStore<Domain.Missions.Mission> missions,
+            MissionDataService missionData, ISystemClock clock,
+            Application.Ports.ICotStore cotStore,
+            ICommandHandler<IngestCotCommand, IngestResult> ingest,
+            CancellationToken ct) =>
+        {
+            var mission = (await missions.ListAsync(ct))
+                .FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (mission is null)
+            {
+                return Results.NotFound(new { error = "mission not found" });
+            }
+
+            var wanted = (req?.Uids ?? [])
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .ToHashSet(StringComparer.Ordinal);
+
+            var restored = 0;
+            var unrestorable = new List<string>();
+            var skipped = new List<string>();
+            foreach (var entry in missionData.UidsFor(mission.Name))
+            {
+                if (wanted.Count > 0 && !wanted.Contains(entry.Uid))
+                {
+                    continue;
+                }
+
+                var live = await cotStore.GetLatestByUidAsync(entry.Uid, ct);
+                var snapshot = live is null ? missionData.CotSnapshotFor(entry.Uid) : null;
+                var xml = live?.RawXml ?? snapshot?.Xml;
+                // Re-ingest with the ORIGINAL channels — null would republish a
+                // channel-scoped item on the public __ANON__ lane.
+                var channels = live is not null ? live.Channels : snapshot?.Channels;
+                if (xml is null)
+                {
+                    // Attached and deleted before snapshots existed — nothing
+                    // left to rebuild the item from.
+                    unrestorable.Add(entry.Uid);
+                    continue;
+                }
+
+                // Restore is for inert map items. Re-ingesting a presence
+                // report would forge the device as live-now at a stale
+                // position, and a b-a-* would re-raise an ended emergency.
+                var parsed = Domain.Cot.CotXmlParser.TryParse(xml);
+                if (parsed is null || parsed.IsPresenceReport
+                    || parsed.Type.StartsWith("b-a-", StringComparison.Ordinal))
+                {
+                    (parsed is null ? unrestorable : skipped).Add(entry.Uid);
+                    continue;
+                }
+
+                try
+                {
+                    var result = await ingest.HandleAsync(
+                        new IngestCotCommand(CotFactory.Retarget(xml, clock.UtcNow), "web:mission-restore", channels), ct);
+                    if (result.Accepted)
+                    {
+                        restored++;
+                        continue;
+                    }
+                }
+                catch (System.Xml.XmlException)
+                {
+                    // Corrupt snapshot — report it, keep restoring the rest.
+                }
+
+                unrestorable.Add(entry.Uid);
+            }
+
+            return Results.Ok(new { restored, unrestorable, skipped });
         });
 
         api.MapDelete("/missions/{name}/items/{uid}", async (
@@ -200,3 +298,5 @@ public static class MissionWebEndpoints
 }
 
 internal sealed record MissionItemsRequest(List<string>? Uids);
+
+internal sealed record MissionRestoreRequest(List<string>? Uids);

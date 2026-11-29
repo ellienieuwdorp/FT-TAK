@@ -82,6 +82,7 @@ public sealed class TakTlsListenerService(
     private async Task HandleConnectionAsync(TcpClient client, CancellationToken stoppingToken)
     {
         var remote = client.Client.RemoteEndPoint?.ToString() ?? "(unknown)";
+        var remoteIp = Security.ClientIp.FromAddress((client.Client.RemoteEndPoint as IPEndPoint)?.Address);
         var sourceId = $"tls:{remote}:{Guid.NewGuid():N}";
         SslStream? ssl = null;
         string? connectedCn = null; // set once the handshake completes → audited
@@ -107,12 +108,12 @@ public sealed class TakTlsListenerService(
                 var cn = clientCert?.GetNameInfo(X509NameType.SimpleName, false);
                 logger.LogInformation("TLS client connected {Source} cn={Cn}", sourceId, cn ?? "(none)");
                 connectedCn = cn ?? "(no cert)";
-                audit.Record(connectedCn, "eud.connect", remote, $"mTLS CoT :{options.Tls.Port}");
+                audit.Record(connectedCn, "eud.connect", remote, $"mTLS CoT :{options.Tls.Port}", remoteIp);
 
                 // Per-connection cancellation so a revoke/delete can force-close this
                 // exact session; registered with the client-cert serial + CN.
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                using var registration = registry.Register(sourceId, clientCert?.SerialNumber, cn, cts);
+                using var registration = registry.Register(sourceId, clientCert?.SerialNumber, cn, cts, remoteIp);
 
                 // mTLS: the client certificate is the identity — <auth> frames are
                 // still verified when sent, but never required. The cert CN is the
@@ -126,7 +127,7 @@ public sealed class TakTlsListenerService(
                     bindingRecorder: bindingRecorder, certSerial: clientCert?.SerialNumber,
                     certNotBefore: clientCert is null ? null : new DateTimeOffset(clientCert.NotBefore.ToUniversalTime()),
                     certNotAfter: clientCert is null ? null : new DateTimeOffset(clientCert.NotAfter.ToUniversalTime()),
-                    ownership: ownership, focusArea: focusArea);
+                    ownership: ownership, focusArea: focusArea, remoteIp: remoteIp);
                 await connection.RunAsync(cts.Token);
             }
         }
@@ -148,7 +149,7 @@ public sealed class TakTlsListenerService(
             logger.LogInformation("TLS client disconnected {Source}", sourceId);
             if (connectedCn is not null)
             {
-                audit.Record(connectedCn, "eud.disconnect", remote, $"mTLS CoT :{options.Tls.Port}");
+                audit.Record(connectedCn, "eud.disconnect", remote, $"mTLS CoT :{options.Tls.Port}", remoteIp);
             }
         }
     }

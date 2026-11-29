@@ -13,6 +13,14 @@ const BASEMAP_OPTIONS = [
   { value: 'satellite', label: 'Satellite' },
 ];
 
+// 2D / 3D terrain / 3D+ (terrain + 3D models for every object). Used when the
+// browser has no saved view yet — the in-map 2D/3D/3D+ button wins after that.
+const MAP_MODE_OPTIONS = [
+  { value: '2d', label: '2D' },
+  { value: '3d', label: '3D terrain' },
+  { value: '3dplus', label: '3D+ (terrain + 3D models)' },
+];
+
 export default function MapSettings() {
   const [open, setOpen] = useState(false);
   const settings = useSettings();
@@ -54,6 +62,12 @@ export default function MapSettings() {
             value={settings.basemap}
             onChange={(v) => saveSettings({ basemap: v })}
             options={BASEMAP_OPTIONS}
+          />
+          <SelectField
+            label="Default view mode"
+            value={settings.defaultMapMode}
+            onChange={(v) => saveSettings({ defaultMapMode: v })}
+            options={MAP_MODE_OPTIONS}
           />
           <label className="field">
             <span className="field__label">Shape fill opacity · {settings.fillOpacity}%</span>

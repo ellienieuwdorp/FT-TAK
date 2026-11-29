@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { sendChat, getNotes, createNote, updateNote, deleteNote } from '../api.js';
+import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit, getMyChannels, setMyChannel } from '../api.js';
 import { initial, relativeTime } from '../format.js';
 
 // A grab handle on the panel's top edge: drag up to grow, down to shrink. The
@@ -44,6 +44,61 @@ function useVerticalResize(storageKey, initialHeight) {
   }, []);
 
   return [height, onGrab];
+}
+
+// Debounced whole-log search for a feed tab. Empty query → results is null and
+// the caller renders the live-fed prop list as before; non-empty → the server
+// searches its whole retained ring and we render that snapshot instead
+// (live-append is effectively paused until the query is cleared).
+function useFeedSearch(fetcher) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState(null);
+  const q = query.trim();
+  useEffect(() => {
+    if (!q) {
+      setResults(null);
+      return undefined;
+    }
+    let alive = true;
+    setResults(null); // retyping drops the previous snapshot while fetching
+    const t = setTimeout(async () => {
+      // 1000 covers the server's whole retained ring (Recent clamps to Cap);
+      // null (fetch failure) still resolves so the hint can't spin forever.
+      const r = await fetcher(1000, q);
+      if (alive) setResults(r ?? []);
+    }, 350);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q, fetcher]);
+  return { query, setQuery, active: q !== '', results: q ? results : null };
+}
+
+// The search box atop the COT EVENTS / AUDIT scroll areas. Escape clears.
+function FeedSearch({ search, placeholder }) {
+  return (
+    <div style={{ padding: '6px 8px 2px' }}>
+      <input
+        className="field__input"
+        type="search"
+        placeholder={placeholder}
+        value={search.query}
+        onChange={(e) => search.setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') search.setQuery('');
+        }}
+        style={{ width: '100%' }}
+      />
+      {search.active && (
+        <div style={{ padding: '4px 2px 0', fontSize: 10, letterSpacing: '.4px', color: 'var(--ink-muted)' }}>
+          {search.results == null
+            ? 'searching whole log…'
+            : `${search.results.length}${search.results.length >= 1000 ? '+' : ''} match${search.results.length === 1 ? '' : 'es'} in the whole log · Esc clears`}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // Coordinates inside chat text ("52.3779, 11.8214" or "lat 52.37, lon 11.82"
@@ -159,6 +214,141 @@ function FeedRow({ icon, severity, title, detail, meta, onClick, onContextMenu, 
       </div>
       {actions}
       <span className="feed-row__time">{meta}</span>
+    </div>
+  );
+}
+
+// CHANNELS tab: tune in/out of your own channels. Lists the caller's effective
+// grants (direct ∪ group — the same set the device channel selector sees); the
+// IN / OUT toggles flip the same per-USER mute flags ATAK's selector writes,
+// so tuning out here also stops delivery to your devices (and a device-side
+// deselect shows up here). Loaded when the tab opens, refreshed after each
+// toggle — no polling.
+function ChannelsTab() {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(null); // channel name while a toggle is in flight
+  const [error, setError] = useState(null);
+
+  const load = async () => {
+    const d = await getMyChannels();
+    if (d) setData(d);
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggle = async (c, dir, next) => {
+    setBusy(c.channel);
+    setError(null);
+    const res = await setMyChannel(c.channel, dir === 'in' ? { in: next } : { out: next });
+    if (!res.ok) setError(res.body?.error || 'Toggle failed — check the link and try again.');
+    await load(); // light refresh either way: show what the server actually holds
+    setBusy(null);
+  };
+
+  const chip = (text) => (
+    <span
+      style={{
+        fontSize: 9,
+        letterSpacing: '.5px',
+        textTransform: 'uppercase',
+        border: '1px solid var(--line, rgba(128,128,128,.35))',
+        borderRadius: 999,
+        padding: '1px 7px',
+        color: 'var(--ink-muted)',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {text}
+    </span>
+  );
+
+  return (
+    <div className="comms__body comms__body--feed">
+      {error && (
+        <div className="comms__send-error" style={{ display: 'block', padding: '6px 10px' }}>{error}</div>
+      )}
+      {data == null ? (
+        <div className="comms__empty">
+          <div className="comms__empty-title">Channels</div>
+          Loading your channels…
+        </div>
+      ) : (
+        <>
+          {(data.channels ?? []).map((c) => {
+            const isAnon = c.channel === '__ANON__';
+            const tunedIn = c.canIn && !c.mutedIn;
+            const tunedOut = c.canOut && !c.mutedOut;
+            const rowBusy = busy === c.channel;
+            return (
+              <div
+                key={c.channel}
+                className="feed-row feed-row--info"
+                style={{ alignItems: 'center', opacity: rowBusy ? 0.55 : 1 }}
+              >
+                <span className="feed-row__icon" aria-hidden>{isAnon ? '◎' : '#'}</span>
+                <div className="feed-row__body">
+                  <div className="feed-row__title" style={{ fontFamily: 'var(--font-mono, monospace)' }}>
+                    {c.channel}
+                  </div>
+                  <div className="feed-row__detail">
+                    {isAnon
+                      ? 'default broadcast lane — always on'
+                      : c.mutedIn
+                        ? 'muted — not receiving'
+                        : tunedOut
+                          ? 'tuned in'
+                          : 'not sending'}
+                  </div>
+                </div>
+                {chip(isAnon ? 'default' : c.source)}
+                {!isAnon && (
+                  <span style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
+                    <button
+                      type="button"
+                      className={`toggle-btn ${tunedIn ? 'toggle-btn--on' : 'toggle-btn--off'}`}
+                      disabled={rowBusy || !c.canIn}
+                      title={
+                        !c.canIn
+                          ? 'No receive grant on this channel'
+                          : tunedIn
+                            ? 'Receiving — click to tune out'
+                            : 'Muted — click to tune back in'
+                      }
+                      onClick={() => toggle(c, 'in', !tunedIn)}
+                    >
+                      IN
+                    </button>
+                    <button
+                      type="button"
+                      className={`toggle-btn ${tunedOut ? 'toggle-btn--on' : 'toggle-btn--off'}`}
+                      disabled={rowBusy || !c.canOut}
+                      title={
+                        !c.canOut
+                          ? 'No send grant on this channel'
+                          : tunedOut
+                            ? 'Sending — click to stop sending'
+                            : 'Not sending — click to resume'
+                      }
+                      onClick={() => toggle(c, 'out', !tunedOut)}
+                    >
+                      OUT
+                    </button>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          <div style={{ padding: '6px 10px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
+            Tuning out mutes the channel for your whole account — your devices stop
+            receiving it too, exactly like deselecting it in ATAK&apos;s channel list.
+            {data.anonFallback &&
+              ' A direction with no channel grants rides the default broadcast lane (__ANON__).'}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -279,6 +469,13 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
   const visibleEvents = events.filter((e) => !clearedIds.has(e.id));
   const clearEvents = () =>
     setClearedIds((prev) => new Set([...prev, ...events.map((e) => e.id)]));
+
+  // Whole-log search overlays: the live prop lists stay untouched; a non-empty
+  // query swaps in a server-side search snapshot instead.
+  const eventSearch = useFeedSearch(getEvents);
+  const auditSearch = useFeedSearch(getAudit);
+  const shownEvents = eventSearch.active ? eventSearch.results ?? [] : visibleEvents;
+  const shownAudits = auditSearch.active ? auditSearch.results ?? [] : audits;
 
   // Right-click menu on an event row ("Ask Claude", go-to). Same dismissal
   // pattern as the roster's member menu: click-away / Escape.
@@ -428,6 +625,14 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
         >
           Audit
         </button>
+        <button
+          type="button"
+          className={`comms__tab ${tab === 'channels' ? 'comms__tab--active' : ''}`}
+          onClick={() => setTab('channels')}
+          title="Tune in/out of your channels — same per-user state as the ATAK channel selector"
+        >
+          Channels
+        </button>
         <span className="comms__spacer" />
         <button
           type="button"
@@ -461,7 +666,8 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
 
       {tab === 'events' && (
         <div className="comms__body comms__body--feed">
-          {visibleEvents.length > 0 && (
+          <FeedSearch search={eventSearch} placeholder="Search the whole event log…" />
+          {!eventSearch.active && visibleEvents.length > 0 && (
             <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '2px 6px' }}>
               <button
                 type="button"
@@ -473,13 +679,22 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
               </button>
             </div>
           )}
-          {visibleEvents.length === 0 ? (
-            <div className="comms__empty">
-              <div className="comms__empty-title">No events</div>
-              Geofence crossings, object deletions, mission changes and emergencies appear here as they happen.
-            </div>
+          {shownEvents.length === 0 ? (
+            // While a search is in flight the hint above already says so.
+            (!eventSearch.active || eventSearch.results != null) && (
+              <div className="comms__empty">
+                {eventSearch.active ? (
+                  <div className="comms__empty-title">No matching events</div>
+                ) : (
+                  <>
+                    <div className="comms__empty-title">No events</div>
+                    Geofence crossings, object deletions, mission changes and emergencies appear here as they happen.
+                  </>
+                )}
+              </div>
+            )
           ) : (
-            visibleEvents.map((e) => (
+            shownEvents.map((e) => (
               <FeedRow
                 key={e.id}
                 icon={EVENT_ICON[e.kind] ?? '•'}
@@ -519,25 +734,36 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
 
       {tab === 'audit' && (
         <div className="comms__body comms__body--feed">
-          {audits.length === 0 ? (
-            <div className="comms__empty">
-              <div className="comms__empty-title">No audit entries</div>
-              Administrative actions — user, plugin, mission, channel, certificate and settings changes — are logged here.
-            </div>
+          <FeedSearch search={auditSearch} placeholder="Search the whole audit log…" />
+          {shownAudits.length === 0 ? (
+            (!auditSearch.active || auditSearch.results != null) && (
+              <div className="comms__empty">
+                {auditSearch.active ? (
+                  <div className="comms__empty-title">No matching audit entries</div>
+                ) : (
+                  <>
+                    <div className="comms__empty-title">No audit entries</div>
+                    Administrative actions — user, plugin, mission, channel, certificate and settings changes — are logged here.
+                  </>
+                )}
+              </div>
+            )
           ) : (
-            audits.map((a) => (
+            shownAudits.map((a) => (
               <FeedRow
                 key={a.id}
                 icon="❏"
                 severity="info"
                 title={`${a.actor} · ${a.action}`}
-                detail={a.detail ? `${a.target} — ${a.detail}` : a.target}
+                detail={`${a.target ?? ''}${a.detail ? ` — ${a.detail}` : ''}${a.ip ? ` · ip ${a.ip}` : ''}${a.client && a.client !== 'web' ? ` · ${a.client}` : ''}`}
                 meta={relativeTime(a.at)}
               />
             ))
           )}
         </div>
       )}
+
+      {tab === 'channels' && <ChannelsTab />}
 
       {tab === 'chat' && (
       <div className="comms__body" ref={bodyRef}>

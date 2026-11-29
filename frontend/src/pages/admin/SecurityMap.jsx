@@ -308,6 +308,11 @@ export default function SecurityMap() {
     { key: 'uid', header: 'UID', render: (e) => eudLink(e.uid) },
     { key: 'platform', header: 'Platform', render: (e) => e.platform || '—' },
     { key: 'status', header: 'Status', render: statusChip },
+    {
+      key: 'ip',
+      header: 'IP',
+      render: (e) => <span className="data-table__mono">{e.last_ip ?? '—'}</span>,
+    },
     { key: 'seen', header: 'Last Seen', render: (e) => relativeTime(e.last_event_time) },
     {
       key: 'cert',
@@ -361,6 +366,12 @@ export default function SecurityMap() {
             title={u.username}
             actions={
               <>
+                <span
+                  style={{ fontSize: 11, color: 'var(--ink-muted)' }}
+                  title={`Last login IP: ${u.last_login_ip ?? '—'}`}
+                >
+                  Login IP <span className="data-table__mono">{u.current_login_ip ?? '—'}</span>
+                </span>
                 <span className="chip chip--brand">{roleOf(u)}</span>
                 <span className={`chip ${u.active ? 'chip--ok' : 'chip--off'}`}>
                   {u.active ? 'active' : 'disabled'}
@@ -443,6 +454,11 @@ export default function SecurityMap() {
         },
       },
       { key: 'status', header: 'Status', render: statusChip },
+      {
+        key: 'ip',
+        header: 'IP',
+        render: (e) => <span className="data-table__mono">{e.last_ip ?? '—'}</span>,
+      },
       { key: 'owner', header: 'Owner', render: (e) => userLink(e.username) },
       {
         key: 'cert',

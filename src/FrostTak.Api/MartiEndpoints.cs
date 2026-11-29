@@ -89,8 +89,11 @@ public static class MartiEndpoints
                 // login could mint a certificate for any CN (impersonation).
                 if (!string.Equals(signed.CommonName, enroller.Username, StringComparison.OrdinalIgnoreCase))
                 {
-                    audit.Record(enroller.Username, "eud.enroll.denied", request.Query["clientUid"].ToString(),
-                        $"CSR CN '{signed.CommonName}' does not match the authenticated user");
+                    var deniedUid = request.Query["clientUid"].ToString();
+                    audit.Record(enroller.Username, "eud.enroll.denied", deniedUid,
+                        $"CSR CN '{signed.CommonName}' does not match the authenticated user",
+                        Security.ClientIp.From(request.HttpContext),
+                        string.IsNullOrWhiteSpace(deniedUid) ? null : deniedUid);
                     return Results.Json(new
                     {
                         success = false,
@@ -113,7 +116,9 @@ public static class MartiEndpoints
                 var clientUid = request.Query["clientUid"].ToString();
                 audit.Record(enroller.Username, "eud.enroll",
                     string.IsNullOrWhiteSpace(clientUid) ? signed.CommonName : clientUid,
-                    $"certificate issued, CN={signed.CommonName}, expires {signed.NotAfter:yyyy-MM-dd}");
+                    $"certificate issued, CN={signed.CommonName}, expires {signed.NotAfter:yyyy-MM-dd}",
+                    Security.ClientIp.From(request.HttpContext),
+                    string.IsNullOrWhiteSpace(clientUid) ? null : clientUid);
 
                 var caBody = StripPem(ca.CaPem());
                 var signedBody = StripPem(signed.Pem);
@@ -373,6 +378,16 @@ public static class MartiEndpoints
                 username, clientUid ?? "-",
                 string.Join(", ", entries.Select(e => $"{e.Name}/{e.Direction}={(e.Active ? "on" : "OFF")}")),
                 changed ? "refreshed" : "unchanged");
+            if (changed)
+            {
+                // A device-side channel deselect mutes the whole USER — the web
+                // map goes silent on that channel too, so make it auditable.
+                var audit = ctx.RequestServices.GetRequiredService<Events.AuditLog>();
+                audit.Record(username, "channel.toggle", clientUid ?? username,
+                    string.Join(", ", entries.Select(e => $"{e.Name}/{e.Direction}={(e.Active ? "on" : "off")}")),
+                    Security.ClientIp.From(ctx), clientUid);
+            }
+
             return Results.Content("");
         });
 
@@ -496,6 +511,14 @@ public static class MartiEndpoints
                 username, clientUid ?? "-", string.Join(',', bits.OrderBy(b => b)),
                 string.Join(", ", names.Where(n => bits.Contains(bitByName[n]))),
                 changed ? "refreshed" : "unchanged");
+            if (changed)
+            {
+                var audit = ctx.RequestServices.GetRequiredService<Events.AuditLog>();
+                audit.Record(username, "channel.toggle", clientUid ?? username,
+                    $"active [{string.Join(", ", names.Where(n => bits.Contains(bitByName[n])))}], inactive [{string.Join(", ", names.Where(n => !bits.Contains(bitByName[n])))}]",
+                    Security.ClientIp.From(ctx), clientUid);
+            }
+
             return Results.Content("");
         });
 
@@ -955,6 +978,10 @@ public static class MartiEndpoints
             {
                 missionData.RecordChange(new MissionChangeEntry(
                     "ADD_CONTENT", mission.Name, mission.Id, clock.UtcNow, creatorUid, uid, null));
+                // Attach-time snapshot: lets the web "restore to map" rebuild the
+                // item even after its uid is deleted from the CoT store.
+                var latest = await cotStore.GetLatestByUidAsync(uid, ct);
+                missionData.SnapshotCot(uid, latest?.RawXml, latest?.Channels);
                 await MissionChangeBroadcaster.PushAsync(
                     broker, cotStore, clock, mission, "ADD_CONTENT", uid, creatorUid, ct);
             }
@@ -1198,9 +1225,11 @@ public static class MartiEndpoints
     /// One direction of a caller's channel membership: whether it is currently
     /// active (not muted by the device) and the per-user subscription row that
     /// carries the mute flag — null when the grant is inherited from a group
-    /// (Access Control GroupChannel), which has no per-user row.
+    /// (Access Control GroupChannel), which has no per-user row. Internal so
+    /// the web self-service tuner (/api/channels/mine) shares the exact same
+    /// grant assembly and toggle semantics as the device selector.
     /// </summary>
-    private sealed record ChannelGrant(bool Active, Domain.Access.UserChannel? Row);
+    internal sealed record ChannelGrant(bool Active, Domain.Access.UserChannel? Row);
 
     /// <summary>
     /// Identity allowed to MUTATE the channel selection: the mTLS client-cert
@@ -1258,9 +1287,11 @@ public static class MartiEndpoints
     /// inherited ONLY from a group gets a MUTE-MIRROR row: CanIn/CanOut stay
     /// false (the row grants nothing of its own and dies with the group grant),
     /// only the mute flags carry the device's deselect — muting the shared
-    /// GroupChannel instead would silence every member.
+    /// GroupChannel instead would silence every member. Shared by the Marti
+    /// device selector and the web tuner (ChannelEndpoints /channels/mine) so
+    /// the two surfaces can never drift semantically.
     /// </summary>
-    private static async Task<bool> ApplyToggleAsync(
+    internal static async Task<bool> ApplyToggleAsync(
         IAdminStore<Domain.Access.UserChannel> subs, string username,
         string name, string direction, bool active,
         Dictionary<string, ChannelGrant> publish, Dictionary<string, ChannelGrant> receive,
@@ -1348,7 +1379,7 @@ public static class MartiEndpoints
     /// both false) when one exists, so toggles update it instead of stacking
     /// new rows. Mirrors with no live grant behind them are ignored entirely.
     /// </summary>
-    private static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive)>
+    internal static async Task<(Dictionary<string, ChannelGrant> Publish, Dictionary<string, ChannelGrant> Receive)>
         LoadChannelGrantsAsync(
             string? username,
             IAdminStore<Domain.Access.UserChannel> subs,

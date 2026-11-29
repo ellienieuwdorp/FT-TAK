@@ -100,11 +100,11 @@ public sealed class AuditLog(FtTakOptions options, ISystemClock clock, IHubConte
         }
     }
 
-    public void Record(string actor, string action, string target, string? detail = null)
+    public void Record(string actor, string action, string target, string? detail = null, string? ip = null, string? client = null)
     {
         var rec = new AuditRecord(
             Guid.NewGuid().ToString("N"), string.IsNullOrWhiteSpace(actor) ? "system" : actor,
-            action, target, detail, clock.UtcNow);
+            action, target, detail, clock.UtcNow, ip, client);
 
         lock (_gate)
         {

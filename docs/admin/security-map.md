@@ -26,6 +26,11 @@ user, device or certificate is connected to.
   Certificates, Unowned EUDs, Unbound Certs, Revoked Live) double as filters —
   e.g. *Unbound Certs* shows certificates never used by a device, *Revoked
   Live* shows certificates revoked but not yet expired.
+- **See source IPs.** EUD tables (here and on the EUDs page) carry an IP
+  column with each device's last connection source, and every user panel shows
+  the account's current login IP (last login IP on hover). The audit feed's
+  login, enrollment, connect and channel-toggle entries also record the source
+  `ip` and acting `client`.
 - **Audit the unowned.** The *By User* pivot ends with an "Unowned" panel
   listing every EUD and certificate with no owning account — things that can
   reach the server without tracing back to a person. Rows without an owner are

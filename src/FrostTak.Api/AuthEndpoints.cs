@@ -17,7 +17,7 @@ public static class AuthEndpoints
         var api = app.MapGroup("/api");
 
         api.MapPost("/auth/login", async (
-            LoginRequest req, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock,
+            LoginRequest req, HttpContext ctx, IAdminStore<User> users, IAdminStore<AuthToken> tokens, ISystemClock clock,
             Events.AuditLog audit, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Username) || string.IsNullOrEmpty(req.Password))
@@ -29,14 +29,24 @@ public static class AuthEndpoints
             var user = all.FirstOrDefault(u =>
                 string.Equals(u.Username, req.Username.Trim(), StringComparison.OrdinalIgnoreCase));
 
+            var ip = Security.ClientIp.From(ctx);
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(req.Password, user.PasswordHash))
             {
-                audit.Record(req.Username.Trim(), "auth.login.failed", "web login", "invalid credentials");
+                audit.Record(req.Username.Trim(), "auth.login.failed", "web login", "invalid credentials", ip, "web");
                 return Results.Json(new { error = "invalid username or password" }, statusCode: 401);
             }
 
-            audit.Record(user.Username, "auth.login", "web login", $"role {user.Role}");
+            audit.Record(user.Username, "auth.login", "web login", $"role {user.Role}", ip, "web");
+
+            // Flask-Security "trackable" parity with the OTS login path, so the
+            // Security Map's login-IP columns work however the user signs in.
+            user.LastLoginAt = user.CurrentLoginAt ?? clock.UtcNow;
+            user.LastLoginIp = user.CurrentLoginIp;
+            user.CurrentLoginAt = clock.UtcNow;
+            user.CurrentLoginIp = ip;
+            user.LoginCount++;
+            await users.UpdateAsync(user, ct);
 
             var token = new AuthToken
             {
@@ -63,7 +73,7 @@ public static class AuthEndpoints
             {
                 if (ctx.Items["username"] is string who && who.Length > 0)
                 {
-                    audit.Record(who, "auth.logout", "web login", null);
+                    audit.Record(who, "auth.logout", "web login", null, Security.ClientIp.From(ctx), "web");
                 }
 
                 await tokens.DeleteAsync(token, ct);
@@ -85,15 +95,16 @@ public static class AuthEndpoints
 
             var user = (await users.ListAsync(ct))
                 .FirstOrDefault(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
+            var ip = Security.ClientIp.From(request.HttpContext);
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(password, user.PasswordHash))
             {
                 audit.Record(string.IsNullOrWhiteSpace(username) ? "(unknown)" : username,
-                    "auth.login.failed", "oauth token", "bad credentials");
+                    "auth.login.failed", "oauth token", "bad credentials", ip, "tak-client");
                 return Results.Json(new { error = "invalid_grant", error_description = "Bad credentials" }, statusCode: 400);
             }
 
-            audit.Record(user.Username, "auth.login", "oauth token", $"role {user.Role}");
+            audit.Record(user.Username, "auth.login", "oauth token", $"role {user.Role}", ip, "tak-client");
 
             var token = new AuthToken
             {

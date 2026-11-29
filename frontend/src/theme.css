@@ -1791,6 +1791,10 @@ body {
   border-radius: 4px;
   backdrop-filter: blur(10px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  /* Object menus (video: head + 7 rows + the map section) outgrow small
+     viewports — scroll instead of rendering rows off-map. */
+  max-height: min(480px, calc(100% - 16px));
+  overflow-y: auto;
 }
 
 .map-menu__head {
@@ -4784,4 +4788,161 @@ body {
 
 .mtabs__icon {
   font-size: 18px;
+}
+
+/* ---- operator map video tool ------------------------------------------- */
+/* Left panel beside the rail (feeds/recordings); the editor docks RIGHT,
+   beside the roster sidebar (336px + gutter). The player floats next to the
+   list so a feed can play while browsing. */
+
+.video-tool__panel {
+  position: absolute;
+  top: 12px;
+  left: 60px;
+  z-index: 20;
+  width: 336px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  background: var(--surface-float, #11191f);
+  border: 1px solid var(--border-panel, #26303a);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.video-tool__panel--player {
+  width: 380px;
+}
+
+.video-tool__editor {
+  position: absolute;
+  top: 12px;
+  right: 352px; /* clear the roster sidebar */
+  z-index: 20;
+  width: 300px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  background: var(--surface-float, #11191f);
+  border: 1px solid var(--border-panel, #26303a);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 1100px) {
+  .video-tool__editor { right: 58px; } /* collapsed roster */
+}
+
+.video-tool__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.video-tool__head strong { font-size: 14px; }
+
+.video-tool__tabs { display: flex; gap: 4px; }
+
+.video-tool__tab--on {
+  color: var(--accent, #35c3b0);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.video-tool__body { display: grid; gap: 6px; }
+
+.video-tool__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-panel, #26303a);
+  border-radius: 8px;
+}
+
+.video-tool__rowmain {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.video-tool__name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-tool__idle { color: var(--ink-muted); font-weight: 400; }
+
+.video-tool__meta { font-size: 11px; color: var(--ink-muted); }
+
+.video-tool__rowactions { display: flex; gap: 2px; }
+
+.video-tool__row .video-tool__player { flex-basis: 100%; }
+
+.video-tool__hint { font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
+
+.video-tool__player {
+  width: 100%;
+  max-height: 300px;
+  background: #000;
+  border: 1px solid var(--border-panel, #26303a);
+  border-radius: 6px;
+  display: block;
+}
+
+.video-tool__err { font-size: 12px; color: #ef4444; margin-top: 6px; }
+
+.video-tool__grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.video-tool__pos {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.video-tool__pos .field__input { flex: 1; min-width: 0; }
+
+.video-tool__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.video-tool__adv summary {
+  font-size: 12px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  margin: 4px 0;
+}
+
+.video-tool__feedback { font-size: 12px; margin-top: 4px; }
+
+.video-tool__share {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-panel, #26303a);
+  display: grid;
+  gap: 6px;
+}
+
+.video-tool__sharehead {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--ink-muted);
 }

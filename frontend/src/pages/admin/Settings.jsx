@@ -23,6 +23,15 @@ const MAP_DEFAULT_CONTROLS = {
       { value: 'satellite', label: 'Satellite' },
     ],
   },
+  defaultMapMode: {
+    label: 'Default view mode',
+    control: 'select',
+    options: [
+      { value: '2d', label: '2D' },
+      { value: '3d', label: '3D terrain' },
+      { value: '3dplus', label: '3D+ (terrain + 3D models)' },
+    ],
+  },
   fillOpacity: { label: 'Shape fill opacity', control: 'range', min: 10, max: 100, step: 5, unit: '%' },
   markerSize: { label: 'Object size', control: 'range', min: 50, max: 200, step: 10, unit: '%' },
   labelSize: { label: 'Label size', control: 'range', min: 50, max: 200, step: 10, unit: '%' },

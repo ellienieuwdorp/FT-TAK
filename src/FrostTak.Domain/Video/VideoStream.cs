@@ -37,6 +37,14 @@ public sealed class VideoStream
 
     public bool Active { get; set; } = true;
 
+    /// <summary>
+    /// Optional map position of the camera. A positioned, active feed is also
+    /// published as a <c>b-i-v</c> CoT marker (web map pin + ATAK map item).
+    /// </summary>
+    public double? Lat { get; set; }
+
+    public double? Lon { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>The full playback URL, assembled from the parts.</summary>

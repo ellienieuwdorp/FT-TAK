@@ -18,6 +18,7 @@ const PREFIX = 'fttak.settings.';
 
 export const SETTING_DEFAULTS = {
   basemap: 'street', // fallback basemap when the user hasn't switched in-map
+  defaultMapMode: '2d', // view mode on first load: '2d' | '3d' | '3dplus' (a saved view wins)
   fillOpacity: 20, // default shape fill opacity, percent (10-100)
   markerSize: 100, // map object (pin/dot) size factor, percent (50-200)
   labelSize: 100, // map label text size factor, percent (50-200)

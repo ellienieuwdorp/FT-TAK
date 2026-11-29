@@ -157,14 +157,15 @@ export function injectCot(xml) {
 /** Chat history: [{ uid, senderUid, senderCallsign, room, text, sentAt }], newest last. */
 // ---- events + audit + geofences -------------------------------------------
 
-/** COT EVENTS feed (geofence crossings, deletes, mission lifecycle, alerts), newest first. */
-export function getEvents(limit = 200) {
-  return getJson(`/events?limit=${limit}`);
+/** COT EVENTS feed (geofence crossings, deletes, mission lifecycle, alerts), newest first.
+ * Optional q: case-insensitive search over the whole retained log. */
+export function getEvents(limit = 200, q) {
+  return getJson(`/events?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
 }
 
-/** AUDIT feed (admin/system actions), newest first. */
-export function getAudit(limit = 200) {
-  return getJson(`/audit?limit=${limit}`);
+/** AUDIT feed (admin/system actions), newest first. Optional q as getEvents. */
+export function getAudit(limit = 200, q) {
+  return getJson(`/audit?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
 }
 
 /** Configured geofences. */
@@ -319,8 +320,10 @@ export function getMissionItems(name) {
 
 /**
  * ATAK-style mission detail: { name, description, mapItems:[CoT frames],
- * photos:[{hash,name,size,mime,submittedAt}], files:[…], log:[{type, actor,
- * action, target, timestamp}] (newest first), counts:{mapItems,photos,files} }.
+ * missing:[{uid,addedAt,creatorUid,restorable}] (attached items whose uid no
+ * longer resolves — deleted from the map), photos:[{hash,name,size,mime,
+ * submittedAt}], files:[…], log:[{type, actor, action, target, timestamp}]
+ * (newest first), counts:{mapItems,missing,photos,files} }.
  */
 export function getMissionDetail(name) {
   return getJson(`/missions/${encodeURIComponent(name)}/detail`);
@@ -337,6 +340,15 @@ export function removeMissionItem(name, uid) {
     'DELETE',
     `/missions/${encodeURIComponent(name)}/items/${encodeURIComponent(uid)}`
   );
+}
+
+/**
+ * Re-populate the map from a mission: re-ingest each item's CoT (live copy or
+ * attach-time snapshot) with fresh timestamps. uids narrow the restore; empty
+ * = all items. Returns { restored, unrestorable: [uid] }.
+ */
+export function restoreMissionItems(name, uids = []) {
+  return sendJson('POST', `/missions/${encodeURIComponent(name)}/restore`, { uids });
 }
 
 export function deleteMission(id) {
@@ -929,6 +941,21 @@ export function deleteChannel(name) {
   return sendJson('DELETE', `/channels/${encodeURIComponent(name)}`);
 }
 
+/** The CALLER's effective channels (direct grants ∪ group grants), any
+ * signed-in user: { anonFallback, channels: [{ channel, canIn, canOut,
+ * mutedIn, mutedOut, source: 'direct'|'group' }] }. Tuned-in = canIn && !mutedIn. */
+export function getMyChannels() {
+  return getJson('/channels/mine');
+}
+
+/** Tune the caller in/out of one of their channels per direction:
+ * { in: bool?, out: bool? } — in=false mutes receiving, out=false mutes
+ * sending. These are the same per-USER mute flags the device channel selector
+ * writes, so a web tune-out silences the user's devices too (and vice versa). */
+export function setMyChannel(channel, dirs) {
+  return sendJson('PUT', `/channels/mine/${encodeURIComponent(channel)}`, dirs);
+}
+
 /** Full subscription matrix: [{ username, channel, canIn, canOut }]. */
 export function getChannelSubscriptions() {
   return getJson('/channels/subscriptions');
@@ -1013,7 +1040,7 @@ export function getHistory({ from, to, uid, limit } = {}) {
 
 // ---- video streams + recordings -------------------------------------------
 
-/** [{ id, uid, alias, protocol, address, port, path, roverPort, rtspReliable, active, url, createdAt }]. */
+/** [{ id, uid, alias, protocol, address, port, path, roverPort, rtspReliable, networkTimeout, bufferTime, active, lat, lon, url, createdAt }]. */
 export function getVideos() {
   return getJson('/videos');
 }
@@ -1023,8 +1050,29 @@ export function createVideo(body) {
   return sendJson('POST', '/videos', body);
 }
 
+/**
+ * Edit a stream in place (null/absent fields keep their value; clearPosition
+ * takes it off the map). A positioned, active feed re-issues its CoT marker.
+ */
+export function updateVideo(id, body) {
+  return sendJson('PUT', `/videos/${encodeURIComponent(id)}`, body);
+}
+
 export function deleteVideo(id) {
   return sendJson('DELETE', `/videos/${encodeURIComponent(id)}`);
+}
+
+/**
+ * Share a feed over CoT: {} = every TAK client, { callsign } = one contact,
+ * { channels: [...] } = those channels only. Returns { uid, sentTo }.
+ */
+export function sendVideo(id, body = {}) {
+  return sendJson('POST', `/videos/${encodeURIComponent(id)}/send`, body);
+}
+
+/** Attach a feed to a mission (name or id). Returns { mission, uid, added }. */
+export function addVideoToMission(id, mission) {
+  return sendJson('POST', `/videos/${encodeURIComponent(id)}/mission`, { mission });
 }
 
 /** [{ name, path, sizeBytes, recordedAt }]. */
@@ -1036,6 +1084,17 @@ export function getVideoRecordings() {
 export function fetchRecordingBlob(path) {
   const encoded = String(path).split('/').map(encodeURIComponent).join('/');
   return fetchBlob(`/videos/recordings/${encoded}`);
+}
+
+export function deleteVideoRecording(path) {
+  const encoded = String(path).split('/').map(encodeURIComponent).join('/');
+  return sendJson('DELETE', `/videos/recordings/${encoded}`);
+}
+
+/** Download a recording with auth (object-URL anchor). */
+export function downloadVideoRecording(path, filename) {
+  const encoded = String(path).split('/').map(encodeURIComponent).join('/');
+  return downloadPath(`/videos/recordings/${encoded}`, filename || path.split('/').pop());
 }
 
 // ---- plugins --------------------------------------------------------------

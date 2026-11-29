@@ -37,15 +37,41 @@ out enrollment packages) or when the database needs taming.
   event" preserves the most recent event per UID so static markers survive
   trimming. The panel shows when the last sweep ran and how many rows it
   deleted; **Clean up now** runs a sweep immediately.
-- **Set operator map defaults** — default basemap, shape fill opacity, object
-  and label size, track-label zoom, render distance, callsign labels, standby
-  devices. These are server-wide defaults for the map's gear panel: every
-  browser uses them for any setting its user has not changed locally, and a
-  local change always wins on that browser. Applies on the next page load; no
-  restart.
+- **Set operator map defaults** — default basemap, default view mode (2D / 3D
+  terrain / 3D+, see below), shape fill opacity, object and label size,
+  track-label zoom, render distance, callsign labels, standby devices. These
+  are server-wide defaults for the map's gear panel: every browser uses them
+  for any setting its user has not changed locally, and a local change always
+  wins on that browser. Applies on the next page load; no restart.
 - **See the configured ports** (read-only): web HTTP, CoT TLS stream,
   plaintext CoT, certificate enrollment, and the secure Marti API. Edit them
   on the [Network](./network.md) page.
+
+## Operator map view modes (2D / 3D / 3D+)
+
+The operator map has three view modes, cycled by the button under the zoom
+controls (the label always shows the *next* mode in the cycle) or toggled from
+the Layers panel's Terrain group:
+
+- **2D** — the flat map. Nothing 3D is downloaded or rendered.
+- **3D** — real terrain: the base map drapes over elevation tiles and the
+  camera tilts. Aircraft and vessel tracks (ADS-B, AIS, any air/sea CoT)
+  render as 3D models at their reported altitude and heading — aircraft fly at
+  their true height above the terrain; vessels sit on the surface. Zoomed out
+  past the map's level-of-detail threshold, tracks fall back to the usual GPU
+  dots; very large fleets keep the nearest ~2000 as models and the rest as
+  dots. Labels, click selection and box/lasso select keep working on modeled
+  tracks.
+- **3D+** — everything 3D: EUD team members and operator-placed markers render
+  as 3D models too. CasEvac and emergency-alert pins always keep their
+  unmistakable flat markers.
+
+The chosen mode persists per browser with the camera view. **Default view
+mode** in the map defaults (above) sets what a browser that has never used the
+map starts in. The 3D model renderer is fetched on first use, so operators who
+stay in 2D never download it; terrain tiles come through the same caching
+proxy as the base maps (see [Offline Maps](./offline-maps.md) to pre-seed the
+`terrarium` elevation source for disconnected use).
 
 ## How changes persist
 

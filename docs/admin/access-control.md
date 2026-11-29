@@ -47,6 +47,28 @@ So the moment you grant a user (or one of their groups) OUT on any channel,
 their traffic stops reaching `__ANON__` listeners; the page shows
 "Default broadcast (`__ANON__`)" for users with no grants at all.
 
+## Self-service tuning (web map → Comms → Channels)
+
+Operators don't need an admin to mute a noisy channel: the **Channels** tab in
+the web map's comms panel lists the caller's own effective channels (direct
+grants ∪ group grants) with **IN** (receive) and **OUT** (send) toggles.
+Tuning a direction off sets a **per-user mute flag** on the grant — it never
+changes the grant itself, so an admin's assignments stay intact and a group
+channel is only silenced for that one user (a mute-mirror row), never for the
+whole group.
+
+These are exactly the mute flags ATAK's channel selector writes: tuning out on
+the web also stops delivery to the user's **devices**, and deselecting a
+channel on a device shows up (and can be undone) on the web. The `__ANON__`
+default broadcast lane is always on and cannot be tuned out. Every toggle is
+written to the [audit log](./logs.md) as `channel.toggle` with the per-direction
+summary, source IP, and client (`web` or the device uid).
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/channels/mine` | The caller's effective channels: `{ anonFallback, channels: [{ channel, canIn, canOut, mutedIn, mutedOut, source: "direct"\|"group" }] }`. Any signed-in user. |
+| PUT | `/api/channels/mine/{channel}` | Tune the caller per direction: `{ "in": bool?, "out": bool? }` — `in: false` mutes receiving, `out: false` mutes sending. 404 for a channel the caller holds no grant in. Any signed-in user (never admin-gated — it only edits the caller's own flags). |
+
 ## API
 
 | Method | Path | Description |

@@ -55,6 +55,12 @@ certAuthority.EnsureCreated();
 certAuthority.EnsureServerCertCovers(CaSettings.Default, [options.BaseHostname]);
 builder.Services.AddSingleton(certAuthority);
 
+// Video stream registry: ONE repository instance shared by the endpoints and
+// the CoT projection — JsonFileRepository's write lock is per-instance, so two
+// instances over the same file would race whole-file rewrites and lose updates.
+builder.Services.AddSingleton(new FrostTak.Infrastructure.Persistence.JsonFileRepository<FrostTak.Domain.Video.VideoStream>(
+    Path.Combine(dataDir, "videos", "streams.json")));
+
 // Optional publicly trusted HTTPS cert (e.g. Let's Encrypt): when configured,
 // ONLY the certificate-enrollment endpoint (:8446) presents it, so a device
 // can enroll without importing a truststore first. Every other TLS surface

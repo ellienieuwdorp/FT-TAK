@@ -96,6 +96,145 @@ public static class ChannelEndpoints
             return Results.Ok(new { deleted = name });
         });
 
+        // The CALLER's effective channel set — direct user_channels grants
+        // UNION group-derived grants, assembled by the exact same helper the
+        // Marti groups handlers use (MartiEndpoints.LoadChannelGrantsAsync),
+        // so the web tuner and the device channel selector can never disagree
+        // about what the user holds. Any signed-in user; admins see their OWN
+        // grants like everyone else (the role adds no feed visibility).
+        api.MapGet("/channels/mine", async (
+            HttpContext ctx,
+            IAdminStore<UserChannel> subs,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            CancellationToken ct) =>
+        {
+            if (ctx.Items["username"] is not string username || username.Length == 0)
+            {
+                return Results.StatusCode(401);
+            }
+
+            var (publish, receive) = await MartiEndpoints.LoadChannelGrantsAsync(
+                username, subs, groupMembers, groupChannels, ct);
+
+            // Per-direction __ANON__ fallback, same rule as Marti groups/all
+            // and the routing table: a direction with NO assigned channels
+            // rides the unscoped broadcast lane instead.
+            var anonFallback = publish.Count == 0 || receive.Count == 0;
+            if (publish.Count == 0)
+            {
+                publish[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(true, null);
+            }
+
+            if (receive.Count == 0)
+            {
+                receive[ChannelRoutingService.Anon] = new MartiEndpoints.ChannelGrant(true, null);
+            }
+
+            var channels = publish.Keys.Union(receive.Keys, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .Select(n =>
+                {
+                    publish.TryGetValue(n, out var p);
+                    receive.TryGetValue(n, out var r);
+                    var row = r?.Row ?? p?.Row;
+                    // A row that GRANTS something is a direct subscription; a
+                    // row with both Can flags off is only the mute-mirror of a
+                    // group grant. The __ANON__ fallback (no row) is the
+                    // user's own unscoped lane, not a group inheritance.
+                    var direct = string.Equals(n, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase)
+                                 || (row is not null && (row.CanIn || row.CanOut));
+                    return new
+                    {
+                        channel = n,
+                        canIn = r is not null,
+                        canOut = p is not null,
+                        mutedIn = r is not null && !r.Active,
+                        mutedOut = p is not null && !p.Active,
+                        source = direct ? "direct" : "group",
+                    };
+                })
+                .ToList();
+
+            return Results.Ok(new { anonFallback, channels });
+        });
+
+        // Self-service tuning: flip the CALLER's own per-direction mute flags
+        // on a channel they hold (directly or via a group). Toggles go through
+        // the exact ApplyToggleAsync the Marti device selector uses — including
+        // the mute-mirror row a group-derived grant gets — so web and device
+        // state are one and the same: tuning out here silences delivery to the
+        // user's devices too, and vice versa. Web "in" = receiving = Marti
+        // direction OUT (MutedIn); web "out" = sending = Marti direction IN
+        // (MutedOut). NOT admin-gated (AuthMiddleware exempts /channels/mine
+        // from the channel admin-write prefix): it only ever edits the
+        // caller's own rows.
+        api.MapPut("/channels/mine/{channel}", async (
+            string channel, TuneRequest? req, HttpContext ctx,
+            IAdminStore<UserChannel> subs,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
+        {
+            if (ctx.Items["username"] is not string username || username.Length == 0)
+            {
+                return Results.StatusCode(401);
+            }
+
+            if (req is null || (req.In is null && req.Out is null))
+            {
+                return Results.BadRequest(new { error = "at least one of in/out is required" });
+            }
+
+            var (publish, receive) = await MartiEndpoints.LoadChannelGrantsAsync(
+                username, subs, groupMembers, groupChannels, ct);
+
+            // Membership gate, same rule as the Marti selector: a channel the
+            // caller holds in NEITHER direction is rejected outright (no
+            // probing), a held channel's unheld direction is skipped. __ANON__
+            // counts as held per direction only while that direction has no
+            // assigned channels (the fallback it would actually route on).
+            bool Holds(Dictionary<string, MartiEndpoints.ChannelGrant> side) =>
+                side.ContainsKey(channel)
+                || (string.Equals(channel, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase)
+                    && side.Count == 0);
+
+            var holdsReceive = Holds(receive);
+            var holdsPublish = Holds(publish);
+            if (!holdsReceive && !holdsPublish)
+            {
+                return Results.Json(new { error = $"no grant in channel {channel}" }, statusCode: 404);
+            }
+
+            var applied = new List<string>();
+            var changed = false;
+            if (req.In is bool tuneIn && holdsReceive)
+            {
+                changed |= await MartiEndpoints.ApplyToggleAsync(
+                    subs, username, channel, "OUT", tuneIn, publish, receive, ct);
+                applied.Add($"{channel}/IN={(tuneIn ? "on" : "off")}");
+            }
+
+            if (req.Out is bool tuneOut && holdsPublish)
+            {
+                changed |= await MartiEndpoints.ApplyToggleAsync(
+                    subs, username, channel, "IN", tuneOut, publish, receive, ct);
+                applied.Add($"{channel}/OUT={(tuneOut ? "on" : "off")}");
+            }
+
+            if (changed)
+            {
+                // Routing refresh re-resolves the live web map feed too
+                // (WebChannelScope recomputes on RefreshAsync), and a tune-out
+                // affects every surface of this USER — make it auditable.
+                await routing.RefreshAsync(ct);
+                audit.Record(username, "channel.toggle", username, string.Join(", ", applied),
+                    Security.ClientIp.From(ctx), "web");
+            }
+
+            return Results.Ok(new { channel, applied, changed });
+        });
+
         // A user's channel subscriptions (what they receive-from / send-to).
         api.MapGet("/users/{username}/channels", async (
             string username, IAdminStore<UserChannel> subs, CancellationToken ct) =>
@@ -105,8 +244,8 @@ public static class ChannelEndpoints
 
         // Assign / update a subscription. canIn/canOut both false removes it.
         api.MapPut("/users/{username}/channels/{channel}", async (
-            string username, string channel, ChannelSubRequest req,
-            IAdminStore<UserChannel> subs, IChannelRouting routing, CancellationToken ct) =>
+            string username, string channel, ChannelSubRequest req, HttpContext ctx,
+            IAdminStore<UserChannel> subs, IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
         {
             var all = await subs.ListAsync(ct);
             var existing = all.FirstOrDefault(s =>
@@ -149,11 +288,15 @@ public static class ChannelEndpoints
             }
 
             await routing.RefreshAsync(ct);
+            audit.Record(ctx.Items["username"] as string ?? "system", "channel.assign", $"{username}:{channel}",
+                !canIn && !canOut ? "grant removed" : $"in={canIn} out={canOut} (device mutes cleared)",
+                Security.ClientIp.From(ctx), "web");
             return Results.Ok(new { username, channel, canIn, canOut });
         });
 
         api.MapDelete("/users/{username}/channels/{channel}", async (
-            string username, string channel, IAdminStore<UserChannel> subs, IChannelRouting routing, CancellationToken ct) =>
+            string username, string channel, HttpContext ctx,
+            IAdminStore<UserChannel> subs, IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
         {
             foreach (var s in (await subs.ListAsync(ct)).Where(s =>
                          string.Equals(s.Username, username, StringComparison.OrdinalIgnoreCase) &&
@@ -163,6 +306,8 @@ public static class ChannelEndpoints
             }
 
             await routing.RefreshAsync(ct);
+            audit.Record(ctx.Items["username"] as string ?? "system", "channel.assign", $"{username}:{channel}",
+                "grant removed", Security.ClientIp.From(ctx), "web");
             return Results.Ok(new { removed = channel });
         });
 
@@ -330,3 +475,7 @@ public static class ChannelEndpoints
 internal sealed record ChannelRequest(string? Name, string? Description);
 
 internal sealed record ChannelSubRequest(bool? CanIn, bool? CanOut);
+
+/// <summary>Body of PUT /api/channels/mine/{channel}: web-facing directions —
+/// "in" = receiving (MutedIn), "out" = sending (MutedOut); null = leave as is.</summary>
+internal sealed record TuneRequest(bool? In, bool? Out);

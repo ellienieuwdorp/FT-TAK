@@ -2,15 +2,18 @@
 // gated, so each player fetches the file as an authenticated blob and plays it
 // from an object URL (revoked on unmount). Blobs are loaded on demand (one
 // click per row) rather than all at once, to avoid pulling every file eagerly.
-//   GET /api/videos/recordings
-//   GET /api/videos/recordings/{path}   (range-enabled video/mp4, bearer)
+//   GET    /api/videos/recordings
+//   GET    /api/videos/recordings/{path}   (range-enabled video/mp4, bearer)
+//   DELETE /api/videos/recordings/{path}
 
 import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
-import { getVideoRecordings, fetchRecordingBlob } from '../../api.js';
+import {
+  getVideoRecordings, fetchRecordingBlob, deleteVideoRecording, downloadVideoRecording,
+} from '../../api.js';
 import { dateTime, humanBytes } from '../../format.js';
 
-function RecordingRow({ rec }) {
+function RecordingRow({ rec, onDeleted }) {
   const [url, setUrl] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -40,11 +43,32 @@ function RecordingRow({ rec }) {
             {humanBytes(rec.sizeBytes)} · {dateTime(rec.recordedAt)}
           </div>
         </div>
-        {!url && (
-          <button type="button" className="btn btn--ghost btn--sm" onClick={loadPlayer} disabled={loading}>
-            {loading ? 'Loading…' : 'Load player'}
+        <div style={{ display: 'flex', gap: 8 }}>
+          {!url && (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={loadPlayer} disabled={loading}>
+              {loading ? 'Loading…' : 'Load player'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => downloadVideoRecording(rec.path, rec.name)}
+          >
+            Download
           </button>
-        )}
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={async () => {
+              // eslint-disable-next-line no-alert
+              if (!window.confirm(`Delete recording ${rec.name || rec.path}?`)) return;
+              await deleteVideoRecording(rec.path);
+              onDeleted();
+            }}
+          >
+            Delete
+          </button>
+        </div>
       </div>
       {url && (
         <video className="video-player" src={url} controls>
@@ -59,10 +83,13 @@ function RecordingRow({ rec }) {
 export default function VideoRecordings() {
   const [recordings, setRecordings] = useState(null);
 
-  useEffect(() => {
+  const load = () =>
     getVideoRecordings().then((r) => {
       if (r) setRecordings(r);
     });
+
+  useEffect(() => {
+    load();
   }, []);
 
   return (
@@ -80,7 +107,7 @@ export default function VideoRecordings() {
         ) : (
           <div className="recordings">
             {recordings.map((rec) => (
-              <RecordingRow key={rec.path} rec={rec} />
+              <RecordingRow key={rec.path} rec={rec} onDeleted={load} />
             ))}
           </div>
         )}

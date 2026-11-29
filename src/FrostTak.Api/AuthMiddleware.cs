@@ -103,6 +103,18 @@ public static class AuthMiddleware
         }
 
         var path = ctx.Request.Path.Value ?? "";
+
+        // Self-service channel tuning (/api/channels/mine…) mutates only the
+        // CALLER's own per-user mute flags — authenticated is the right bar
+        // there, not administrator, so it is exempt from the /api/channels
+        // admin-write prefix. The handler resolves the user from the token;
+        // it can never touch anyone else's grants.
+        if (path.Equals("/api/channels/mine", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/channels/mine/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         return AdminWritePrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
     }
 

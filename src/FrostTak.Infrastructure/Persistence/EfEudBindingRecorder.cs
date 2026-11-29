@@ -14,16 +14,16 @@ namespace FrostTak.Infrastructure.Persistence;
 public sealed class EfEudBindingRecorder(IDbContextFactory<TakDbContext> factory, ISystemClock clock)
     : IEudBindingRecorder
 {
-    public async Task RecordUserEudAsync(string username, string eudUid, CancellationToken ct)
+    public async Task RecordUserEudAsync(string username, string eudUid, CancellationToken ct, string? remoteIp = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        BindEud(db, await db.Euds.FirstOrDefaultAsync(e => e.Uid == eudUid, ct), eudUid, username);
+        BindEud(db, await db.Euds.FirstOrDefaultAsync(e => e.Uid == eudUid, ct), eudUid, username, remoteIp);
         await db.SaveChangesAsync(ct);
     }
 
     public async Task RecordCertEudAsync(
         string certSerial, string? commonName, string eudUid, CancellationToken ct,
-        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null)
+        DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? remoteIp = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -56,21 +56,25 @@ public sealed class EfEudBindingRecorder(IDbContextFactory<TakDbContext> factory
 
         if (commonName is not null)
         {
-            BindEud(db, await db.Euds.FirstOrDefaultAsync(e => e.Uid == eudUid, ct), eudUid, commonName);
+            BindEud(db, await db.Euds.FirstOrDefaultAsync(e => e.Uid == eudUid, ct), eudUid, commonName, remoteIp);
         }
 
         await db.SaveChangesAsync(ct);
     }
 
-    private void BindEud(TakDbContext db, StoredEud? row, string eudUid, string username)
+    private void BindEud(TakDbContext db, StoredEud? row, string eudUid, string username, string? remoteIp = null)
     {
         if (row is null)
         {
-            db.Euds.Add(new StoredEud { Uid = eudUid, Username = username, LastSeen = clock.UtcNow });
+            db.Euds.Add(new StoredEud { Uid = eudUid, Username = username, LastSeen = clock.UtcNow, LastIp = remoteIp });
         }
         else
         {
             row.Username = username;
+            if (remoteIp is not null)
+            {
+                row.LastIp = remoteIp;
+            }
         }
     }
 

@@ -34,6 +34,10 @@ import {
   getImageOverlays,
   updateImageOverlay,
   deleteImageOverlay,
+  restoreMissionItems,
+  getVideos,
+  deleteVideo,
+  sendVideo,
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
@@ -401,12 +405,23 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
   // mapItems come from the detail payload; fall back to the lighter item list
   // (and the overview count) while the first detail fetch is in flight.
   const mapItems = detail?.mapItems ?? items ?? null;
+  const missing = detail?.missing ?? [];
   const photos = detail?.photos ?? [];
   const files = detail?.files ?? [];
   const log = detail?.log ?? [];
   const nMap = detail?.counts?.mapItems ?? mapItems?.length ?? m.itemCount ?? 0;
   const nPhotos = detail?.counts?.photos ?? photos.length;
   const nFiles = detail?.counts?.files ?? files.length;
+
+  // Deleting a marker from the map keeps it in the mission (by design) — these
+  // are the way back: re-ingest the stored/snapshotted CoT server-side.
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (uids) => {
+    setRestoring(true);
+    const res = await restoreMissionItems(m.name, uids);
+    setRestoring(false);
+    if (res.ok) onChanged?.();
+  };
 
   return (
     <div className="mission">
@@ -567,6 +582,45 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
                 </>
               );
             })()
+          )}
+
+          {/* Items the mission kept after their marker was deleted from the
+              map — restorable individually or all at once. */}
+          {missing.length > 0 && (
+            <>
+              <div className="mission__cat-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ flex: 1 }}>Removed from map ({missing.length})</span>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={restoring || missing.every((x) => !x.restorable)}
+                  title="Re-add every removed item to the map (web + ATAK)"
+                  onClick={() => restore(missing.filter((x) => x.restorable).map((x) => x.uid))}
+                >
+                  {restoring ? 'Restoring…' : '⊕ Restore all'}
+                </button>
+              </div>
+              {missing.map((x) => (
+                <div key={x.uid} className="mission__item">
+                  <div className="member__main">
+                    <div className="member__name" title={x.uid}>{x.uid}</div>
+                    <div className="member__meta">
+                      <span>{x.restorable ? `added ${relativeTime(x.addedAt)}` : 'no stored copy to restore'}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="obj-btn"
+                    disabled={restoring || !x.restorable}
+                    title={x.restorable ? 'Restore to map' : 'No stored copy — removed before snapshots existed'}
+                    aria-label={`Restore ${x.uid} to the map`}
+                    onClick={() => restore([x.uid])}
+                  >
+                    ⊕
+                  </button>
+                </div>
+              ))}
+            </>
           )}
 
           {/* Image overlays that came with this mission's package import —
@@ -910,6 +964,43 @@ export default function Roster({
     if (pkgShown.has(p.id)) await togglePkgOnMap(p); // pull its items off the map
     await deleteDataPackage(p.id);
     reloadPackages();
+  };
+
+  // VIDEO tab: the server's registered feeds (same records as Admin → Video
+  // Streams and the map's Video tool). Mutations anywhere announce themselves
+  // on 'fttak:videos-changed'; watch/edit requests go the other way, addressed
+  // by uid, and the map's VideoTool opens its player/editor.
+  const [videos, setVideos] = useState(null);
+  const [videoFeedback, setVideoFeedback] = useState(null); // { id, ok, label }
+  useEffect(() => {
+    const load = () => getVideos().then((l) => Array.isArray(l) && setVideos(l));
+    load();
+    window.addEventListener('fttak:videos-changed', load);
+    return () => window.removeEventListener('fttak:videos-changed', load);
+  }, []);
+
+  // Feeds also appear server-side with no web mutation to announce it
+  // (ATAK-shared __video CoT, /Marti/vcm posts) — poll while the tab is open,
+  // mirroring the missions 10s cadence.
+  useEffect(() => {
+    if (tab !== 'video') return undefined;
+    const t = setInterval(() => {
+      getVideos().then((l) => Array.isArray(l) && setVideos(l));
+    }, 10000);
+    return () => clearInterval(t);
+  }, [tab]);
+
+  const broadcastVideoRow = async (v) => {
+    const res = await sendVideo(v.id);
+    setVideoFeedback({ id: v.id, ok: res.ok, label: res.ok ? 'SENT' : 'FAILED' });
+    setTimeout(() => setVideoFeedback((f) => (f?.id === v.id ? null : f)), 1500);
+  };
+
+  const removeVideoRow = async (v) => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete video feed ${v.alias}?`)) return;
+    await deleteVideo(v.id);
+    window.dispatchEvent(new CustomEvent('fttak:videos-changed'));
   };
 
   // OVERLAYS tab: imported KMZ GroundOverlay images. Enabled/opacity/name are
@@ -1414,6 +1505,7 @@ export default function Roster({
     { id: 'geofences', label: 'Fences', count: geofences.length },
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
+    { id: 'video', label: 'Video', count: videos?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
     ...(activeAlerts.length > 0
@@ -1871,6 +1963,103 @@ export default function Roster({
               </div>
             ) : (
               imgOverlays.map((o) => renderOvlRow(o))
+            )}
+          </>
+        ) : tab === 'video' ? (
+          <>
+            <div className="roster__section-head">Video Feeds · Server</div>
+            {videos == null ? (
+              <div className="roster__empty">Loading feeds…</div>
+            ) : videos.length === 0 ? (
+              <div className="roster__empty">
+                No video feeds. Open the map's Video tool (▶ in the left rail)
+                or right-click the map → “Place video feed here”.
+              </div>
+            ) : (
+              videos.map((v) => (
+                <div key={v.id} className="member">
+                  <span className="member__avatar">▶</span>
+                  <div className="member__main">
+                    <div className="member__name">{v.alias}</div>
+                    <div className="member__meta">
+                      <span>{String(v.protocol || '').toUpperCase()}</span>
+                      {v.active === false && (
+                        <>
+                          <span className="member__sep">•</span>
+                          <span>IDLE</span>
+                        </>
+                      )}
+                      {v.lat != null && (
+                        <>
+                          <span className="member__sep">•</span>
+                          <span>ON MAP</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="obj-actions">
+                    {videoFeedback && videoFeedback.id === v.id ? (
+                      <span className={`obj-feedback ${videoFeedback.ok ? '' : 'obj-feedback--fail'}`}>
+                        {videoFeedback.label}
+                      </span>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="obj-btn"
+                          title="Watch (opens the map's video player)"
+                          aria-label={`Watch ${v.alias}`}
+                          onClick={() => window.dispatchEvent(
+                            new CustomEvent('fttak:video-watch', { detail: { uid: v.uid } })
+                          )}
+                        >
+                          ▶
+                        </button>
+                        {v.lat != null && (
+                          <button
+                            type="button"
+                            className="obj-btn"
+                            title="Go to on map"
+                            aria-label={`Go to ${v.alias}`}
+                            onClick={() => onGoTo?.({ lat: v.lat, lon: v.lon })}
+                          >
+                            ⌖
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="obj-btn"
+                          title="Broadcast to every TAK client"
+                          aria-label={`Broadcast ${v.alias}`}
+                          onClick={() => broadcastVideoRow(v)}
+                        >
+                          ⇡
+                        </button>
+                        <button
+                          type="button"
+                          className="obj-btn"
+                          title="Edit (opens the map's video editor)"
+                          aria-label={`Edit ${v.alias}`}
+                          onClick={() => window.dispatchEvent(
+                            new CustomEvent('fttak:video-edit', { detail: { uid: v.uid } })
+                          )}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          className="obj-btn obj-btn--danger"
+                          title="Delete feed"
+                          aria-label={`Delete ${v.alias}`}
+                          onClick={() => removeVideoRow(v)}
+                        >
+                          ✕
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))
             )}
           </>
         ) : tab === 'channels' ? (

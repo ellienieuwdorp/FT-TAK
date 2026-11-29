@@ -71,24 +71,25 @@ public sealed class TakTcpListenerService(
     private async Task HandleConnectionAsync(TcpClient client, CancellationToken stoppingToken)
     {
         var remote = client.Client.RemoteEndPoint?.ToString() ?? "(unknown)";
+        var remoteIp = Security.ClientIp.FromAddress((client.Client.RemoteEndPoint as IPEndPoint)?.Address);
         var sourceId = $"tcp:{remote}:{Guid.NewGuid():N}";
         logger.LogInformation("Client connected {Source}", sourceId);
         // Plaintext carries no cert identity — audit by endpoint; an <auth>
         // username (if any) is verified later inside the stream.
-        audit.Record("(tcp client)", "eud.connect", remote, $"plain CoT :{options.Tcp.Port}");
+        audit.Record("(tcp client)", "eud.connect", remote, $"plain CoT :{options.Tcp.Port}", remoteIp);
         try
         {
             using (client)
             {
                 client.NoDelay = true;
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-                using var registration = registry.Register(sourceId, null, null, cts);
+                using var registration = registry.Register(sourceId, null, null, cts, remoteIp);
                 // Plaintext has no cert identity, so it routes as __ANON__ unless
                 // an <auth> username is presented (bound to channels like a cert CN).
                 var connection = new CotStreamConnection(
                     client.GetStream(), sourceId, ingest, broker, codec, logger, options.Tcp.EnableProtobuf,
                     authVerifier, options.Tcp.RequireAuth, missionRouting, channelRouting, identity: null,
-                    bindingRecorder: bindingRecorder, focusArea: focusArea);
+                    bindingRecorder: bindingRecorder, focusArea: focusArea, remoteIp: remoteIp);
                 await connection.RunAsync(cts.Token);
             }
         }
@@ -103,7 +104,7 @@ public sealed class TakTcpListenerService(
         finally
         {
             logger.LogInformation("Client disconnected {Source}", sourceId);
-            audit.Record("(tcp client)", "eud.disconnect", remote, $"plain CoT :{options.Tcp.Port}");
+            audit.Record("(tcp client)", "eud.disconnect", remote, $"plain CoT :{options.Tcp.Port}", remoteIp);
         }
     }
 }

@@ -76,14 +76,15 @@ public static class OtsAuthEndpoints
                 ? all.FirstOrDefault(u => string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase))
                 : all.FirstOrDefault(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
 
+            var ip = Security.ClientIp.From(ctx);
             if (user is null || !user.Enabled || string.IsNullOrEmpty(user.PasswordHash)
                 || !PasswordHasher.Verify(fields.Password, user.PasswordHash))
             {
-                audit.Record(username ?? email ?? "(unknown)", "auth.login.failed", "ots login", "invalid credentials");
+                audit.Record(username ?? email ?? "(unknown)", "auth.login.failed", "ots login", "invalid credentials", ip, "web");
                 return LoginFailure(GenericAuthFailed);
             }
 
-            audit.Record(user.Username, "auth.login", "ots login", $"role {user.Role}");
+            audit.Record(user.Username, "auth.login", "ots login", $"role {user.Role}", ip, "web");
 
             var now = clock.UtcNow;
             var token = new AuthToken
@@ -101,7 +102,8 @@ public static class OtsAuthEndpoints
             user.LastLoginAt = user.CurrentLoginAt ?? now;
             user.LastLoginIp = user.CurrentLoginIp;
             user.CurrentLoginAt = now;
-            user.CurrentLoginIp = ctx.Connection.RemoteIpAddress?.ToString();
+            // XFF-resolved: the raw socket is nginx's address behind the proxy chain.
+            user.CurrentLoginIp = ip;
             user.LoginCount++;
             await users.UpdateAsync(user, ct);
 

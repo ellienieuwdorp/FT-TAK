@@ -21,6 +21,14 @@ public sealed record MissionUidEntry(
     string? CreatorUid);
 
 /// <summary>
+/// An attach-time copy of a mission item's CoT, kept so "restore to map" can
+/// rebuild the item after its uid is deleted from the CoT store. Channels are
+/// the sender's OUT channels at ingest — restore must re-ingest with them, or a
+/// channel-scoped item would be republished on the public __ANON__ lane.
+/// </summary>
+public sealed record CotSnapshot(string Xml, IReadOnlyCollection<string>? Channels);
+
+/// <summary>
 /// Disk-backed Data Sync state: the per-mission change journal and the set of
 /// associated map-item uids. JSON files under <c>{DataDir}/missions</c> — same
 /// zero-migration pattern as device profiles / update server.
@@ -32,6 +40,8 @@ public sealed class MissionDataService(FtTakOptions options)
 
     private readonly JsonFileRepository<MissionUidEntry> _uids =
         new(Path.Combine(options.DataDir, "missions", "uids.json"));
+
+    private readonly string _snapshotsDir = Path.Combine(options.DataDir, "missions", "cot-snapshots");
 
     public void RecordChange(MissionChangeEntry entry) => _changes.Add(entry);
 
@@ -96,4 +106,58 @@ public sealed class MissionDataService(FtTakOptions options)
         _uids.Remove(u => string.Equals(u.MissionName, missionName, StringComparison.OrdinalIgnoreCase));
         _changes.Remove(c => string.Equals(c.MissionName, missionName, StringComparison.OrdinalIgnoreCase));
     }
+
+    private readonly Lock _snapshotGate = new();
+
+    /// <summary>
+    /// Keep the item's CoT (XML + ingest channels) from attach time, so
+    /// "restore to map" still works after the live event is deleted from the
+    /// CoT store (deleting a marker from the map purges every revision of its
+    /// uid). Keyed by uid — the same uid is content-equal across missions —
+    /// hashed into the filename because uids are arbitrary strings. Snapshots
+    /// are tiny and never pruned; a re-attach refreshes them.
+    /// </summary>
+    public void SnapshotCot(string uid, string? rawXml, IReadOnlyCollection<string>? channels)
+    {
+        if (string.IsNullOrWhiteSpace(rawXml))
+        {
+            return;
+        }
+
+        var json = System.Text.Json.JsonSerializer.Serialize(new CotSnapshot(rawXml, channels));
+        lock (_snapshotGate)
+        {
+            Directory.CreateDirectory(_snapshotsDir);
+            File.WriteAllText(SnapshotPath(uid), json);
+        }
+    }
+
+    /// <summary>The attach-time snapshot for a uid, or null when never snapshotted.</summary>
+    public CotSnapshot? CotSnapshotFor(string uid)
+    {
+        string content;
+        lock (_snapshotGate)
+        {
+            var path = SnapshotPath(uid);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            content = File.ReadAllText(path);
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<CotSnapshot>(content);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null; // torn/corrupt snapshot — treat as absent
+        }
+    }
+
+    private string SnapshotPath(string uid) =>
+        Path.Combine(_snapshotsDir, Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(uid))) + ".json");
 }
