@@ -23,6 +23,9 @@ import { isStale, relativeTime } from '../../format.js';
 
 const subKey = (username, channel) => `${username}\n${channel}`;
 const muteKey = (username, deviceUid, channel) => `${username}\n${deviceUid}\n${channel}`;
+// Matches ChannelRoutingService.Anon server-side — the unscoped default
+// broadcast lane, not a real created Group row.
+const ChannelRoutingAnon = '__ANON__';
 
 /** IN/OUT toggle pair for one device/channel cell — mirrors Access Control's
  * InOutToggles, but reflects/writes the DEVICE overlay, not the user grant.
@@ -115,9 +118,16 @@ export default function Dispatch() {
 
   const channelNames = channels.map((c) => c.name);
 
-  // Effective channels a USER holds, direct ∪ group — identical rule to
-  // Access Control's effectiveFor, so Dispatch never disagrees about what a
-  // device's owner is authorised for.
+  // Effective channels a USER holds, direct ∪ group ∪ the __ANON__ routing
+  // fallback — the same rule ChannelRoutingService.RefreshAsync applies
+  // server-side: a direction (IN or OUT independently) with NO assigned
+  // channel at all rides the unscoped __ANON__ broadcast lane instead of
+  // going silent. Without modelling that here, a device whose owner holds no
+  // EXPLICIT grants anywhere got no rows at all — even though it was still
+  // actively routing on __ANON__ and an operator may need to exclude it from
+  // exactly that lane (the backend's Holds() check already accepts __ANON__
+  // on an otherwise-empty side, so the write path has supported this all
+  // along — only the read/render side was missing it).
   const effectiveFor = (username) => {
     const eff = new Map();
     const orIn = (channel, canIn, canOut) => {
@@ -132,6 +142,11 @@ export default function Dispatch() {
       for (const g of t.channels ?? []) {
         if (g.canIn || g.canOut) orIn(g.channel, g.canIn, g.canOut);
       }
+    }
+    const anyIn = [...eff.values()].some((g) => g.canIn);
+    const anyOut = [...eff.values()].some((g) => g.canOut);
+    if (!anyIn || !anyOut) {
+      orIn(ChannelRoutingAnon, !anyIn, !anyOut);
     }
     return eff;
   };
