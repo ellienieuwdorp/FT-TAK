@@ -83,6 +83,10 @@ services:
     build:
       context: .
       dockerfile: docker/mapbuilder.Dockerfile
+    # Same uid as the api (aspnet app user) so the shared job/package queue on
+    # ./.data/mapbuilder is writable by both — the api drops jobs, the sidecar
+    # reads them and writes packages the api serves.
+    user: "1654:1654"
     environment:
       MAPBUILDER_XMX: "${MAPBUILDER_XMX:-3g}"
     volumes:
