@@ -8,21 +8,25 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  getMe, getEuds, getAllChannels, getTeams, getChannelSubscriptions, setDeviceChannel,
+  getMe, getEuds, getOtsEuds, getAllChannels, getTeams, getChannelSubscriptions, setDeviceChannel,
+  getMyChannels, setMyChannel,
 } from '../api.js';
 import { isStale } from '../format.js';
 
 const subKey = (u, c) => `${u}\n${c}`;
 const muteKey = (u, d, c) => `${u}\n${d}\n${c}`;
 const ANON = '__ANON__';
+const WEB_UID = 'web';
 
 export default function MyDeviceChannels() {
   const [me, setMe] = useState(null);
   const [euds, setEuds] = useState([]);
+  const [ots, setOts] = useState([]);
   const [channels, setChannels] = useState([]);
   const [teams, setTeams] = useState([]);
   const [subs, setSubs] = useState(new Map()); // "user\nchannel" -> {canIn,canOut}
   const [mutes, setMutes] = useState(new Map()); // "user\ndevice\nchannel" -> {mutedIn,mutedOut}
+  const [web, setWeb] = useState(null); // getMyChannels() result for the browser session itself
   const [busyKey, setBusyKey] = useState(null);
   const [open, setOpen] = useState({}); // uid -> expanded
 
@@ -37,24 +41,52 @@ export default function MyDeviceChannels() {
     setMutes(mm);
   };
 
+  const loadWeb = async () => {
+    const d = await getMyChannels();
+    if (d) setWeb(d);
+  };
+
   useEffect(() => {
     let alive = true;
     getMe().then((m) => { if (alive) setMe(m); });
-    Promise.all([getEuds(true), getAllChannels(), getTeams()]).then(([e, c, t]) => {
+    Promise.all([getEuds(true), getOtsEuds(), getAllChannels(), getTeams()]).then(([e, o, c, t]) => {
       if (!alive) return;
       if (Array.isArray(e)) setEuds(e);
+      if (Array.isArray(o)) setOts(o);
       if (Array.isArray(c)) setChannels(c);
       if (Array.isArray(t)) setTeams(t);
     });
     loadMatrix();
-    const iv = setInterval(loadMatrix, 4000);
+    loadWeb();
+    const iv = setInterval(() => { loadMatrix(); loadWeb(); }, 4000);
     return () => { alive = false; clearInterval(iv); };
   }, []);
 
+  // The browser session uses the self-service web tuner (PUT /channels/mine),
+  // not the admin dispatch write — same mechanism as the tuner above this list.
+  const toggleWeb = async (channel, dir) => {
+    const row = (web?.channels ?? []).find((c) => c.channel === channel);
+    const tunedNow = dir === 'in' ? !!(row?.canIn && !row?.mutedIn) : !!(row?.canOut && !row?.mutedOut);
+    const key = `${WEB_UID}:${channel}:${dir}`;
+    setBusyKey(key);
+    await setMyChannel(channel, dir === 'in' ? { in: !tunedNow } : { out: !tunedNow });
+    await loadWeb();
+    setBusyKey(null);
+  };
+
   const myName = (me?.username || '').toLowerCase();
+  // Presence rows (getEuds) carry no ownership — join against the OTS-compat
+  // roster (getOtsEuds), which binds StoredEud.Username, same as Dispatch does.
+  const otsByUid = useMemo(() => {
+    const m = new Map();
+    for (const row of ots ?? []) m.set(row.uid, row);
+    return m;
+  }, [ots]);
   const myDevices = useMemo(
-    () => (euds ?? []).filter((e) => myName && (e.username || '').toLowerCase() === myName),
-    [euds, myName],
+    () => (euds ?? [])
+      .map((e) => ({ ...e, username: otsByUid.get(e.uid)?.username }))
+      .filter((e) => myName && (e.username || '').toLowerCase() === myName),
+    [euds, otsByUid, myName],
   );
 
   const channelNames = channels.map((c) => c.name);
@@ -92,13 +124,63 @@ export default function MyDeviceChannels() {
   };
 
   if (me && !myName) return <div className="roster__empty">Sign in to control your devices.</div>;
-  if (myDevices.length === 0) {
-    return <div className="roster__empty">No devices registered to you yet.</div>;
-  }
 
   return (
     <div className="mydev">
-      {myDevices.map((d) => {
+      {web && (
+        <div className="mydev__dev">
+          {(() => {
+            const rows = web.channels ?? [];
+            const isOpen = open[WEB_UID];
+            const tunedCount = rows.filter((c) => (c.canIn && !c.mutedIn) || (c.canOut && !c.mutedOut)).length;
+            return (
+              <>
+                <button type="button" className="mydev__head" onClick={() => setOpen((x) => ({ ...x, [WEB_UID]: !x[WEB_UID] }))}>
+                  <span className="mydev__dot mydev__dot--on" />
+                  <span className="mydev__name" title="This browser's session">This Browser</span>
+                  <span className="mydev__meta">{tunedCount}/{rows.length} ch</span>
+                  <span className="mydev__caret">{isOpen ? '▾' : '▸'}</span>
+                </button>
+                {isOpen && (
+                  <div className="mydev__chans">
+                    {rows.map((c) => {
+                      const tunedIn = c.canIn && !c.mutedIn;
+                      const tunedOut = c.canOut && !c.mutedOut;
+                      return (
+                        <div key={c.channel} className="mydev__row">
+                          <span className="mydev__ch">{c.channel === ANON ? 'Broadcast' : c.channel}</span>
+                          <span style={{ flex: 1 }} />
+                          <button
+                            type="button"
+                            className={`matrix__toggle ${tunedIn ? 'matrix__toggle--on' : ''}`}
+                            disabled={!c.canIn || busyKey === `${WEB_UID}:${c.channel}:in`}
+                            onClick={() => toggleWeb(c.channel, 'in')}
+                            title={!c.canIn ? 'No receive grant on this channel'
+                              : tunedIn ? 'Receiving — click to tune this browser OUT'
+                                : 'Tuned out — click to let this browser receive'}
+                          >IN</button>
+                          <button
+                            type="button"
+                            className={`matrix__toggle ${tunedOut ? 'matrix__toggle--on' : ''}`}
+                            disabled={!c.canOut || busyKey === `${WEB_UID}:${c.channel}:out`}
+                            onClick={() => toggleWeb(c.channel, 'out')}
+                            title={!c.canOut ? 'No send grant on this channel'
+                              : tunedOut ? 'Sending — click to tune this browser OUT'
+                                : 'Tuned out — click to let this browser send'}
+                          >OUT</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
+      {myDevices.length === 0 ? (
+        <div className="roster__empty" style={{ padding: '8px 10px' }}>No other devices registered to you yet.</div>
+      ) : myDevices.map((d) => {
         const eff = effectiveFor(d.username);
         const online = !isStale(d.lastSeen);
         const isOpen = open[d.uid];
