@@ -33,32 +33,37 @@ while true; do
     status running "$id" "\"generating\""
     mv "$job" "$job.processing" 2>/dev/null || true
 
+    # Planetiler infers the archive format from the --output extension, so the
+    # staging file must end in .mbtiles — build into the work dir, then move the
+    # finished archive into packages so the api never serves a partial.
+    mkdir -p "$WORK/$id"
+    tmpout="$WORK/$id/out.mbtiles"
+
     set +e
-    # Planetiler flags (verified against the pinned jar): --area downloads a
-    # Geofabrik extract; --bounds clips (needs a source area — planet when only
-    # a box is given); output path is --output (format inferred from .mbtiles).
+    # Flags verified against the pinned jar: --area downloads a Geofabrik
+    # extract; --bounds clips (needs a source area — planet when only a box).
     if [ -n "$area" ]; then
       java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area="$area" --download \
         --minzoom="$minz" --maxzoom="$maxz" \
         ${bounds:+--bounds="$bounds"} \
-        --output="$OUT/$name.mbtiles.tmp" \
-        --tmpdir="$WORK/$id" --force > "$log" 2>&1
+        --output="$tmpout" \
+        --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
       rc=$?
     elif [ -n "$bounds" ]; then
       java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area=planet --download --bounds="$bounds" \
         --minzoom="$minz" --maxzoom="$maxz" \
-        --output="$OUT/$name.mbtiles.tmp" \
-        --tmpdir="$WORK/$id" --force > "$log" 2>&1
+        --output="$tmpout" \
+        --tmpdir="$WORK/$id/pt" --force > "$log" 2>&1
       rc=$?
     else
       echo "job $id has neither area nor bounds" > "$log"; rc=2
     fi
     set -e
 
-    if [ "$rc" = 0 ] && [ -f "$OUT/$name.mbtiles.tmp" ]; then
-      mv "$OUT/$name.mbtiles.tmp" "$OUT/$name.mbtiles"
+    if [ "$rc" = 0 ] && [ -f "$tmpout" ]; then
+      mv "$tmpout" "$OUT/$name.mbtiles"
       status done "$id" "\"$name.mbtiles\""
     else
       rm -f "$OUT/$name.mbtiles.tmp"
