@@ -180,8 +180,10 @@ public sealed class MediaMtxSyncService(
                 settings.AutoPublish ? $"auto-published to {settings.Channel ?? "all"}" : "registered", null, "mediamtx");
         }
 
-        // Paths that went dark: deactivate the feed + drop its pin.
-        foreach (var v in repo.List().Where(v => v.Uid.StartsWith(Prefix, StringComparison.Ordinal) && v.Active).ToList())
+        // Paths that went dark: DELETE the auto-registered feed (self-cleaning
+        // list — it re-registers the moment it is live again) and drop its pin.
+        // Only mtx- feeds are managed here; operator-created feeds are untouched.
+        foreach (var v in repo.List().Where(v => v.Uid.StartsWith(Prefix, StringComparison.Ordinal)).ToList())
         {
             var pathName = v.Path.EndsWith(HlsSuffix, StringComparison.Ordinal)
                 ? v.Path[..^HlsSuffix.Length]
@@ -192,14 +194,12 @@ public sealed class MediaMtxSyncService(
             }
 
             repo.Remove(x => string.Equals(x.Uid, v.Uid, StringComparison.OrdinalIgnoreCase));
-            v.Active = false;
-            repo.Add(v);
             if (v.Lat is not null && v.Lon is not null)
             {
                 await ingest.HandleAsync(new IngestCotCommand(CotFactory.BuildDelete(v.Uid, clock.UtcNow), "mediamtx:sync"), ct);
             }
 
-            audit.Record("mediamtx", "video.offline", pathName, null, null, "mediamtx");
+            audit.Record("mediamtx", "video.offline", pathName, "removed (stream ended)", null, "mediamtx");
         }
     }
 }
