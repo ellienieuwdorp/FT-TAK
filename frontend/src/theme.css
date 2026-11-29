@@ -4940,6 +4940,23 @@ body {
 .studio-panel__note { font-size: 11px; color: var(--ink-muted, #8faba6); line-height: 1.5; margin: 8px 0 0; }
 .studio-panel__draw { margin-top: 6px; display: flex; gap: 6px; }
 
+/* Searchable region combobox: a text input that filters a themed dropdown and
+   still accepts any typed value (custom Geofabrik areas). */
+.studio-combo { position: relative; }
+.studio-combo__menu {
+  position: absolute; top: calc(100% + 3px); left: 0; right: 0; z-index: 30;
+  max-height: 260px; overflow-y: auto; padding: 4px;
+  background: var(--surface-panel, #0e1519); border: 1px solid var(--border-panel, #26303a);
+  border-radius: 8px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+.studio-combo__opt {
+  display: block; width: 100%; text-align: left; padding: 7px 10px; margin: 0;
+  background: none; border: 0; border-radius: 6px; cursor: pointer;
+  color: var(--ink-primary, #e9f3f1); font-size: 13px;
+}
+.studio-combo__opt:hover { background: rgba(40, 195, 184, 0.16); }
+.studio-combo__empty { padding: 8px 10px; color: var(--ink-muted, #8faba6); font-size: 12px; line-height: 1.4; }
+
 /* ---- Map Studio dual-sidebar (admin page, kept) ---- */
 .studio { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 @media (max-width: 960px) { .studio { grid-template-columns: 1fr; } }

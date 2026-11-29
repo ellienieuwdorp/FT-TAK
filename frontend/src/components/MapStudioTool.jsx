@@ -11,12 +11,23 @@ import {
   getMapPackages, deleteMapPackage,
 } from '../api.js';
 
-// Common Geofabrik slugs. "Custom region…" reveals a free-text field for the
-// rest (e.g. europe/portugal) — a clean dropdown beats the native datalist.
+// Common Geofabrik area slugs for the search box. The combobox also accepts any
+// typed value, so anything Geofabrik/Planetiler knows (e.g. "bremen",
+// "us/texas") works even if it isn't listed here.
 const REGION_PRESETS = [
-  'monaco', 'netherlands', 'belgium', 'luxembourg', 'great-britain', 'ireland',
-  'france', 'germany', 'switzerland', 'austria', 'italy', 'spain', 'portugal',
-  'us/california', 'us/new-york',
+  'monaco', 'netherlands', 'belgium', 'luxembourg', 'great-britain',
+  'ireland-and-northern-ireland', 'france', 'germany', 'switzerland', 'austria',
+  'italy', 'spain', 'portugal', 'denmark', 'norway', 'sweden', 'finland',
+  'iceland', 'poland', 'czech-republic', 'slovakia', 'hungary', 'romania',
+  'bulgaria', 'greece', 'croatia', 'slovenia', 'serbia', 'albania', 'estonia',
+  'latvia', 'lithuania', 'ukraine', 'malta', 'cyprus',
+  'canada', 'mexico', 'us/california', 'us/new-york', 'us/texas', 'us/florida',
+  'us/washington', 'brazil', 'argentina', 'chile', 'colombia',
+  'australia', 'new-zealand', 'japan', 'south-korea', 'india', 'indonesia',
+  'china', 'turkey', 'israel-and-palestine', 'south-africa', 'morocco', 'egypt',
+  'kenya', 'nigeria',
+  'africa', 'asia', 'australia-oceania', 'central-america', 'europe',
+  'north-america', 'south-america',
 ];
 
 const fmtBytes = (n) => {
@@ -33,7 +44,8 @@ export default function MapStudioTool({ open, map, onClose }) {
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
   const [form, setForm] = useState({ name: '', mode: 'region', area: 'monaco', bounds: '', minZoom: 0, maxZoom: 14 });
-  const [regionCustom, setRegionCustom] = useState(false);
+  const [regionText, setRegionText] = useState('monaco'); // the searchable region combobox input
+  const [regionMenu, setRegionMenu] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -154,6 +166,9 @@ export default function MapStudioTool({ open, map, onClose }) {
 
   if (!open) return null;
 
+  const rq = regionText.trim().toLowerCase();
+  const regionMatches = rq ? REGION_PRESETS.filter((r) => r.includes(rq)) : REGION_PRESETS;
+
   const rowMenu = (e, kind, item) => {
     e.preventDefault(); e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, kind, item });
@@ -180,21 +195,35 @@ export default function MapStudioTool({ open, map, onClose }) {
 
         {form.mode === 'region' ? (
           <label className="field"><span className="field__label">Geofabrik region</span>
-            <select
-              className="field__input"
-              value={regionCustom ? '__custom__' : form.area}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === '__custom__') { setRegionCustom(true); } else { setRegionCustom(false); set('area', v); }
-              }}
-            >
-              {REGION_PRESETS.map((r) => <option key={r} value={r}>{r}</option>)}
-              <option value="__custom__">Custom region…</option>
-            </select>
-            {regionCustom && (
-              <input className="field__input" style={{ marginTop: 6 }} value={form.area}
-                onChange={(e) => set('area', e.target.value)} placeholder="e.g. europe/portugal" />
-            )}
+            <div className="studio-combo">
+              <input
+                className="field__input"
+                value={regionText}
+                placeholder="search region… e.g. netherlands"
+                onFocus={() => setRegionMenu(true)}
+                onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
+                onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const first = regionMatches[0];
+                    if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
+                  } else if (e.key === 'Escape') { setRegionMenu(false); }
+                }}
+              />
+              {regionMenu && (
+                <div className="studio-combo__menu">
+                  {regionMatches.map((r) => (
+                    <button
+                      key={r} type="button" className="studio-combo__opt"
+                      onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
+                    >{r}</button>
+                  ))}
+                  {regionMatches.length === 0 && (
+                    <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
+                  )}
+                </div>
+              )}
+            </div>
           </label>
         ) : (
           <label className="field"><span className="field__label">Bounds (W,S,E,N)</span>
