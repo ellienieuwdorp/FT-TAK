@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import MyDeviceChannels from './MyDeviceChannels.jsx';
-import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit, getMyChannels, setMyChannel } from '../api.js';
+import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit } from '../api.js';
 import { initial, relativeTime } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 
@@ -222,145 +222,21 @@ function FeedRow({ icon, severity, title, detail, meta, onClick, onContextMenu, 
 
 // CHANNELS tab: tune in/out of your own channels. Lists the caller's effective
 // grants (direct ∪ group — the same set the device channel selector sees); the
-// IN / OUT toggles write the WEB view's own per-device mute overlay (shared by
-// every browser tab/session of this account). Devices tune independently via
-// ATAK's channel selector — a toggle here never silences them, and a
-// device-side deselect never dims the web map. Loaded when the tab opens,
-// refreshed after each toggle — no polling.
+// Per-DEVICE dispatch: tune the actual EUDs you own — and your own browser
+// session, listed as "This Browser" — in/out of a channel. Superseded the
+// standalone web-only tuner that used to sit above this (PUT /channels/mine
+// against the fixed "web" pseudo-device only); MyDeviceChannels now covers
+// that exact case as just another row, so there's one list instead of two.
 function ChannelsTab() {
-  const [data, setData] = useState(null);
-  const [busy, setBusy] = useState(null); // channel name while a toggle is in flight
-  const [error, setError] = useState(null);
-
-  const load = async () => {
-    const d = await getMyChannels();
-    if (d) setData(d);
-  };
-
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const toggle = async (c, dir, next) => {
-    setBusy(c.channel);
-    setError(null);
-    const res = await setMyChannel(c.channel, dir === 'in' ? { in: next } : { out: next });
-    if (!res.ok) setError(res.body?.error || 'Toggle failed — check the link and try again.');
-    await load(); // light refresh either way: show what the server actually holds
-    setBusy(null);
-  };
-
-  const chip = (text) => (
-    <span
-      style={{
-        fontSize: 9,
-        letterSpacing: '.5px',
-        textTransform: 'uppercase',
-        border: '1px solid var(--line, rgba(128,128,128,.35))',
-        borderRadius: 999,
-        padding: '1px 7px',
-        color: 'var(--ink-muted)',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {text}
-    </span>
-  );
-
   return (
     <div className="comms__body comms__body--feed">
-      {error && (
-        <div className="comms__send-error" style={{ display: 'block', padding: '6px 10px' }}>{error}</div>
-      )}
-      {data == null ? (
-        <div className="comms__empty">
-          <div className="comms__empty-title">Channels</div>
-          Loading your channels…
-        </div>
-      ) : (
-        <>
-          {(data.channels ?? []).map((c) => {
-            const isAnon = c.channel === '__ANON__';
-            const tunedIn = c.canIn && !c.mutedIn;
-            const tunedOut = c.canOut && !c.mutedOut;
-            const rowBusy = busy === c.channel;
-            return (
-              <div
-                key={c.channel}
-                className="feed-row feed-row--info"
-                style={{ alignItems: 'center', opacity: rowBusy ? 0.55 : 1 }}
-              >
-                <span className="feed-row__icon" aria-hidden>{isAnon ? '◎' : '#'}</span>
-                <div className="feed-row__body">
-                  <div className="feed-row__title" style={{ fontFamily: 'var(--font-mono, monospace)' }}>
-                    {c.channel}
-                  </div>
-                  <div className="feed-row__detail">
-                    {isAnon
-                      ? 'default broadcast lane — always on'
-                      : c.mutedIn
-                        ? 'muted — not receiving'
-                        : tunedOut
-                          ? 'tuned in'
-                          : 'not sending'}
-                  </div>
-                </div>
-                {chip(isAnon ? 'default' : c.source)}
-                {!isAnon && (
-                  <span style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
-                    <button
-                      type="button"
-                      className={`toggle-btn ${tunedIn ? 'toggle-btn--on' : 'toggle-btn--off'}`}
-                      disabled={rowBusy || !c.canIn}
-                      title={
-                        !c.canIn
-                          ? 'No receive grant on this channel'
-                          : tunedIn
-                            ? 'Receiving — click to tune out'
-                            : 'Muted — click to tune back in'
-                      }
-                      onClick={() => toggle(c, 'in', !tunedIn)}
-                    >
-                      IN
-                    </button>
-                    <button
-                      type="button"
-                      className={`toggle-btn ${tunedOut ? 'toggle-btn--on' : 'toggle-btn--off'}`}
-                      disabled={rowBusy || !c.canOut}
-                      title={
-                        !c.canOut
-                          ? 'No send grant on this channel'
-                          : tunedOut
-                            ? 'Sending — click to stop sending'
-                            : 'Not sending — click to resume'
-                      }
-                      onClick={() => toggle(c, 'out', !tunedOut)}
-                    >
-                      OUT
-                    </button>
-                  </span>
-                )}
-              </div>
-            );
-          })}
-          <div style={{ padding: '6px 10px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
-            Tuning out mutes the channel for the web view only (all your browser
-            sessions) — your devices keep their own tuning in ATAK&apos;s channel list.
-            {data.anonFallback &&
-              ' A direction with no channel grants rides the default broadcast lane (__ANON__).'}
-          </div>
-
-          {/* Per-DEVICE dispatch: tune the actual EUDs you own in/out of
-              channels (vs the web-only mute above). */}
-          <div className="mydev__head-row">My Devices · dispatch to EUD</div>
-          <MyDeviceChannels />
-          <div style={{ padding: '4px 10px 8px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
-            These toggles command the physical device in/out of a channel (what it
-            actually receives/sends), not just this browser.
-          </div>
-        </>
-      )}
+      <div className="mydev__head-row">My Devices · dispatch to EUD</div>
+      <MyDeviceChannels />
+      <div style={{ padding: '4px 10px 8px', fontSize: 10, letterSpacing: '.3px', color: 'var(--ink-muted)' }}>
+        These toggles command the physical device in/out of a channel (what it
+        actually receives/sends) — "This Browser" affects only this web view,
+        every other row is the physical device itself.
+      </div>
     </div>
   );
 }
