@@ -518,6 +518,7 @@ app.UseSwaggerUI(o =>
 
 app.MapAuthEndpoints();
 app.MapApiKeyEndpoints();
+app.MapGatewayEndpoints();
 app.MapCotEndpoints();
 app.MapGeocodeEndpoints();
 app.MapChatEndpoints();

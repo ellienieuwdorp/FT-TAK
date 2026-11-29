@@ -36,6 +36,7 @@ import {
   deleteImageOverlay,
   restoreMissionItems,
   getVideos,
+  getGateways,
   deleteVideo,
   sendVideo,
 } from '../api.js';
@@ -1000,6 +1001,18 @@ export default function Roster({
     return () => clearInterval(t);
   }, [tab]);
 
+  // CoT gateways: live health in the roster. App re-announces the hub 'gateway'
+  // push on fttak:gateways-changed; also poll every 15s so health flips to
+  // offline without a push. Same self-fetch pattern as the video tab above.
+  const [gateways, setGateways] = useState(null);
+  useEffect(() => {
+    const load = () => getGateways().then((l) => Array.isArray(l) && setGateways(l));
+    load();
+    window.addEventListener('fttak:gateways-changed', load);
+    const t = setInterval(load, 15000);
+    return () => { window.removeEventListener('fttak:gateways-changed', load); clearInterval(t); };
+  }, []);
+
   const broadcastVideoRow = async (v) => {
     const res = await sendVideo(v.id);
     setVideoFeedback({ id: v.id, ok: res.ok, label: res.ok ? 'SENT' : 'FAILED' });
@@ -1516,6 +1529,10 @@ export default function Roster({
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
+    ...((gateways ?? []).length > 0
+      ? [{ id: 'gateways', label: 'Gateways', count: gateways.length,
+          alert: gateways.some((g) => g.health !== 'online') }]
+      : []),
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
     { id: 'mapstudio', label: 'Map Studio' },
@@ -2072,6 +2089,36 @@ export default function Roster({
                 </div>
               ))
             )}
+          </>
+        ) : tab === 'gateways' ? (
+          <>
+            <div className="roster__section-head">CoT Gateways</div>
+            {(gateways ?? []).length === 0 ? (
+              <div className="roster__empty">No gateways configured.</div>
+            ) : gateways.map((g) => {
+              const color = g.health === 'online' ? 'var(--status-ok, #35c3b0)'
+                : g.health === 'degraded' ? 'var(--status-warning, #e0a030)'
+                  : 'var(--status-fault, #ef4444)';
+              return (
+                <div key={g.id} className="member obj-row">
+                  <span className="member__avatar" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ width: 11, height: 11, borderRadius: '50%', background: color,
+                      boxShadow: g.health === 'online' ? `0 0 6px ${color}` : 'none' }} />
+                  </span>
+                  <div className="member__main">
+                    <div className="member__name">{g.name}</div>
+                    <div className="member__meta">
+                      <span>{g.type}</span>
+                      <span className="member__sep">•</span>
+                      <span>{g.health || 'unknown'}</span>
+                      {g.status?.nodes != null && (<><span className="member__sep">•</span><span>{g.status.nodes} nodes</span></>)}
+                      <span className="member__sep">•</span>
+                      <span>{g.lastHeartbeat ? `seen ${relativeTime(g.lastHeartbeat)}` : 'never seen'}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </>
         ) : tab === 'channels' ? (
           <>
