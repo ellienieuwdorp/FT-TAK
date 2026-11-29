@@ -59,19 +59,29 @@ export default function MyDeviceChannels() {
     if (d) setWeb(d);
   };
 
+  // The device roster (presence EUDs + their OTS ownership) changes as devices
+  // connect/disconnect, so it has to be POLLED — fetching it only on mount meant
+  // a newly-connected device never showed up in this list until a tab switch.
+  const loadRoster = async () => {
+    const [e, o] = await Promise.all([getEuds(true), getOtsEuds()]);
+    if (Array.isArray(e)) setEuds(e);
+    if (Array.isArray(o)) setOts(o);
+  };
+
   useEffect(() => {
     let alive = true;
     getMe().then((m) => { if (alive) setMe(m); });
-    Promise.all([getEuds(true), getOtsEuds(), getAllChannels(), getTeams()]).then(([e, o, c, t]) => {
+    // Channels + teams are admin config (rarely change) — fetch once.
+    Promise.all([getAllChannels(), getTeams()]).then(([c, t]) => {
       if (!alive) return;
-      if (Array.isArray(e)) setEuds(e);
-      if (Array.isArray(o)) setOts(o);
       if (Array.isArray(c)) setChannels(c);
       if (Array.isArray(t)) setTeams(t);
     });
+    loadRoster();
     loadMatrix();
     loadWeb();
-    const iv = setInterval(() => { loadMatrix(); loadWeb(); }, 4000);
+    // Poll the roster alongside the mute matrix so new devices appear live.
+    const iv = setInterval(() => { loadRoster(); loadMatrix(); loadWeb(); }, 4000);
     return () => { alive = false; clearInterval(iv); };
   }, []);
 
