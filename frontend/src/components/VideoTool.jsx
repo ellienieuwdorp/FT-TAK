@@ -364,6 +364,13 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
     await setFeedRecord(p, !isRecording(f));
     loadRecState();
   };
+  const [rowMenu, setRowMenu] = useState(null); // { x, y, feed } right-click menu
+  useEffect(() => {
+    if (!rowMenu) return undefined;
+    const close = () => setRowMenu(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [rowMenu]);
   const [watchers, setWatchers] = useState([]); // feeds being played, each its own window
   const openWatch = (feed) => setWatchers((w) => (w.some((x) => x.id === feed.id) ? w : [...w, feed]));
   const toggleWatch = (feed) =>
@@ -653,7 +660,11 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
                 </div>
               )}
               {feeds.map((f) => (
-                <div key={f.id} className="video-tool__row">
+                <div
+                  key={f.id}
+                  className="video-tool__row"
+                  onContextMenu={(e) => { e.preventDefault(); setRowMenu({ x: Math.min(e.clientX, window.innerWidth - 200), y: e.clientY, feed: f }); }}
+                >
                   <div className="video-tool__rowmain">
                     <span className="video-tool__name" title={feedUrl(f)}>
                       {f.alias}
@@ -731,6 +742,30 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
       {watchers.map((f, i) => (
         <PlayerWindow key={f.id} feed={f} index={i} railOpen={open} onClose={closeWatch} />
       ))}
+
+      {rowMenu && (
+        <div className="wall__menu" style={{ left: rowMenu.x, top: rowMenu.y }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => { toggleWatch(rowMenu.feed); setRowMenu(null); }}>
+            ▶ {watchers.some((w) => w.id === rowMenu.feed.id) ? 'Close player' : 'Watch'}
+          </button>
+          <button type="button" onClick={() => { setPlaceFeed(rowMenu.feed); setPlacing(true); setRowMenu(null); }}>
+            ◎ {rowMenu.feed.lat != null ? 'Move on map' : 'Place on map'}
+          </button>
+          {rowMenu.feed.lat != null && (
+            <button type="button" onClick={() => { locate(rowMenu.feed); setRowMenu(null); }}>⌖ Go to on map</button>
+          )}
+          {gatewayPath(rowMenu.feed) && (
+            <button type="button" disabled={recState.all} onClick={() => { toggleRecord(rowMenu.feed); setRowMenu(null); }}>
+              {recState.all ? '⏺ Recording (all)' : isRecording(rowMenu.feed) ? '⏹ Stop recording' : '⏺ Record'}
+            </button>
+          )}
+          <button type="button" onClick={() => { navigator.clipboard?.writeText(feedUrl(rowMenu.feed)); setRowMenu(null); }}>
+            ⧉ Copy stream URL
+          </button>
+          <button type="button" onClick={() => { openEditor(rowMenu.feed); setRowMenu(null); }}>✎ Edit</button>
+          <button type="button" onClick={() => { removeFeed(rowMenu.feed); setRowMenu(null); }}>✕ Remove</button>
+        </div>
+      )}
 
       {editing && (
         <div className="video-tool__editor">
