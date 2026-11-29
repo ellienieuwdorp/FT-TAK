@@ -55,7 +55,9 @@ public sealed class MediaMtxClient
         {
             using var body = new StringContent($"{{\"record\": {(on ? "true" : "false")}}}",
                 System.Text.Encoding.UTF8, "application/json");
-            var resp = await _http.PatchAsync($"{_base}/v3/config/pathdefaults/patch", body, ct);
+            // Patch the catch-all PATH (all_others), not pathDefaults — an
+            // explicitly-defined path shadows pathDefaults for the record flag.
+            var resp = await _http.PatchAsync($"{_base}/v3/config/paths/patch/all_others", body, ct);
             return resp.IsSuccessStatusCode;
         }
         catch
