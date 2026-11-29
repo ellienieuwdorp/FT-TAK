@@ -13,6 +13,10 @@ import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import { getVideos, createVideo, updateVideo, deleteVideo } from '../../api.js';
 import { coord } from '../../format.js';
+// Share the operator video wall's player: it lazy-loads hls.js for HLS (native
+// <video src> only plays HLS in Safari) and resolves the gateway's same-origin
+// /hls/ proxy + bearer gating — a raw <video src={v.url}> never loaded here.
+import { StreamPlayer, playbackUrl } from '../../components/VideoTool.jsx';
 
 const PROTOCOLS = [
   { value: 'rtsp', label: 'RTSP' },
@@ -237,17 +241,7 @@ export default function Videos() {
 
       {playingStream && (
         <Panel title={`Preview · ${playingStream.alias || playingStream.url}`}>
-          {/* "hls" is a registry label, not a URL scheme — load over https. */}
-          <video
-            className="video-player"
-            src={playingStream.protocol === 'hls'
-              ? playingStream.url.replace(/^hls:/, 'https:')
-              : playingStream.url}
-            controls
-            autoPlay
-          >
-            <track kind="captions" />
-          </video>
+          <StreamPlayer url={playbackUrl(playingStream)} protocol={playingStream.protocol} muted={false} />
           <p className="note">
             If playback fails, the browser may not support this stream — copy the URL and open it in ATAK or VLC.
           </p>
