@@ -115,6 +115,15 @@ const SOURCES = {
  */
 function applyTerrain(map, on) {
   if (!map) return;
+  // MapLibre defers the style load to the animation frame after construction,
+  // so an early 3D/3D+ restore (saved view on refresh) can reach here before
+  // the style is ready — setTerrain would throw "Style is not done loading".
+  // Queue to the load event instead of relying on the catch to swallow it, so
+  // the terrain actually applies once the style settles.
+  if (!map.isStyleLoaded()) {
+    map.once('load', () => applyTerrain(map, on));
+    return;
+  }
   try {
     map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
     try {
@@ -1281,6 +1290,15 @@ export default function TakMap({
   const trackJsonRef = useRef(''); // its serialised form, to skip no-op setData
   const baseCtrlRef = useRef(null); // BasemapControl instance (live default switch)
   const [failed, setFailed] = useState(false);
+  // Flips true only once MapLibre has finished loading the style (the 'load'
+  // event). The child map tools (draw/focus-area/elevation/video) call
+  // addSource/addLayer in their setup effects WITHOUT a style-ready guard, so
+  // they must not receive the map until the style is loaded — otherwise their
+  // first ensure() runs against a not-yet-loaded style and throws "Style is
+  // not done loading", which escapes to the error boundary ("Something went
+  // wrong"). mapReady alone flips right after construction, before the style
+  // load, so it can't gate the hand-off.
+  const [styleLoaded, setStyleLoaded] = useState(false);
   const settings = useSettings();
 
   // Add-marker mode: the toolbar arms it, the next map click opens the form.
@@ -1832,6 +1850,7 @@ export default function TakMap({
 
     map.on('load', () => {
       loadedRef.current = true;
+      setStyleLoaded(true); // safe now to hand the map to the child tools
       ensureShapeLayers(map);
       if (shapeDataRef.current) {
         map.getSource(SHAPE_SOURCE).setData(shapeDataRef.current);
@@ -2019,6 +2038,7 @@ export default function TakMap({
       }
       mapRef.current = null;
       setMapReady(false);
+      setStyleLoaded(false); // the next map must re-earn the style-loaded gate
       baseCtrlRef.current = null;
       markerMapRef.current.clear();
       loadedRef.current = false;
@@ -3404,11 +3424,11 @@ export default function TakMap({
         <MapLegend />
         <MapSettings />
         <div className="map-rail__sep" />
-        <MapDrawTools map={mapReady ? mapRef.current : null} />
-        <FocusAreaTool map={mapReady ? mapRef.current : null} />
-        <ElevationTool map={mapReady ? mapRef.current : null} />
+        <MapDrawTools map={styleLoaded ? mapRef.current : null} />
+        <FocusAreaTool map={styleLoaded ? mapRef.current : null} />
+        <ElevationTool map={styleLoaded ? mapRef.current : null} />
         <VideoTool
-          map={mapReady ? mapRef.current : null}
+          map={styleLoaded ? mapRef.current : null}
           missionNames={missionNames}
           onMissionsChanged={onMissionsChanged}
         />
