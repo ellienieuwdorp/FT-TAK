@@ -428,6 +428,14 @@ export default function MapDrawTools({ map }) {
   }, []);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  // Auto-dismiss every rail confirmation ("Shape sent to all TAK clients.",
+  // "Geofence created.", "CasEvac raised.") — they had no timer, so a success
+  // banner sat on the map until the next draw action happened to reset it.
+  useEffect(() => {
+    if (!feedback) return undefined;
+    const t = setTimeout(() => setFeedback(null), 3500);
+    return () => clearTimeout(t);
+  }, [feedback]);
 
   // List panel: active casevacs (fly-to / view the 9-line / delete). The old
   // ⬢ geofence list panel is gone — the rail keeps only the ⬡ place tool;

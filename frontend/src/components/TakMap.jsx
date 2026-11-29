@@ -125,35 +125,37 @@ const SOURCES = {
  */
 function applyTerrain(map, on) {
   if (!map) return;
-  // MapLibre defers the style load to the animation frame after construction,
-  // so an early 3D/3D+ restore (saved view on refresh) can reach here before
-  // the style is ready — setTerrain would throw "Style is not done loading".
-  // Queue to the load event instead of relying on the catch to swallow it, so
-  // the terrain actually applies once the style settles.
-  if (!map.isStyleLoaded()) {
-    map.once('load', () => applyTerrain(map, on));
+  // setTerrain only needs the style PARSED (style._loaded) — NOT every source
+  // loaded. isStyleLoaded() is the stricter "all sources loaded" check, which is
+  // routinely false right after the load handler adds the shape/track geojson
+  // sources (a refresh with 3D saved), and while a live-CoT setData or the DEM's
+  // own tile reload is in flight (a 2D⇄3D toggle during live data). Gating on it
+  // sent those re-applies into map.once('load') — a listener that has ALREADY
+  // fired and never runs again — so terrain silently never re-applied after the
+  // first time: flat-but-tilted map on refresh, and terrain not coming back on
+  // 2D→3D→2D→3D. Apply directly (setTerrain throws only when the style isn't
+  // parsed yet, BEFORE mutating anything); defer to 'load' only in that case.
+  try {
+    map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
+  } catch {
+    map.once('load', () => applyTerrain(map, on)); // pre-first-load only; 'load' still fires
     return;
   }
   try {
-    map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
-    try {
-      map.setSky(
-        on
-          ? {
-              'sky-color': '#0a1626',
-              'horizon-color': '#8aa0b6',
-              'fog-color': '#c7d4e0',
-              'sky-horizon-blend': 0.6,
-              'horizon-fog-blend': 0.55,
-              'fog-ground-blend': 0.1,
-            }
-          : undefined
-      );
-    } catch {
-      /* setSky unavailable on this build — terrain still renders */
-    }
-  } catch (err) {
-    console.warn('3D terrain toggle failed', err);
+    map.setSky(
+      on
+        ? {
+            'sky-color': '#0a1626',
+            'horizon-color': '#8aa0b6',
+            'fog-color': '#c7d4e0',
+            'sky-horizon-blend': 0.6,
+            'horizon-fog-blend': 0.55,
+            'fog-ground-blend': 0.1,
+          }
+        : undefined
+    );
+  } catch {
+    /* setSky unavailable on this build — terrain still renders */
   }
 }
 
