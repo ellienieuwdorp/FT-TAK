@@ -1622,11 +1622,12 @@ body {
   .map-rail [title]:hover::after,
   .operator .maplibregl-ctrl button[title]:hover::after { display: none; }
 
-  /* admin console: icon-only nav rail, labels on the active page only */
-  .admin__nav { width: 54px; min-width: 54px; padding-left: 4px; padding-right: 4px; }
-  .admin__nav-group { display: none; }
-  .admin__nav-item { font-size: 0; justify-content: center; padding: 11px 0; gap: 0; }
-  .admin__nav-icon { font-size: 17px; margin: 0; }
+  /* admin console: a narrower labelled rail, not icon-only — with ~29 items
+     using abstract glyphs (not real pictograms), stripping the label left no
+     way to tell them apart or reach a given settings page. */
+  .admin__nav { width: 148px; min-width: 148px; padding-left: 6px; padding-right: 6px; }
+  .admin__nav-item { font-size: 10.5px; padding: 8px 6px; gap: 7px; }
+  .admin__nav-icon { font-size: 15px; }
   .admin__content { padding: 12px; }
 }
 
@@ -4579,7 +4580,7 @@ body {
     z-index: 5;
   }
   .admin__nav-group { display: none; }
-  .admin__nav-item { font-size: 11px; padding: 8px 10px; }
+  .admin__nav-item { font-size: 11px; padding: 8px 10px; justify-content: flex-start; gap: 8px; }
   .admin { flex-direction: column; }
   .admin__content { padding: 12px; }
 }

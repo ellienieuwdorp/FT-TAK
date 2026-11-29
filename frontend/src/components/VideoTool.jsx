@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   getVideos, createVideo, updateVideo, deleteVideo, sendVideo, addVideoToMission,
   getVideoRecordings, fetchRecordingBlob, deleteVideoRecording, downloadVideoRecording,
-  getChannels,
+  getChannels, getToken,
 } from '../api.js';
 import { coord, dateTime } from '../format.js';
 
@@ -110,6 +110,11 @@ function feedUrl(f) {
 // Safari alike). Copy-URL keeps the raw feedUrl.
 function playbackUrl(f) {
   const path = String(f.path ?? '').replace(/^\//, '');
+  // Gateway (MediaMTX) HLS is served same-origin through the web container's
+  // /hls/ proxy (gated by the FT-TAK session); its port 8888 is internal only.
+  if (f.protocol === 'hls' && Number(f.port) === 8888) {
+    return `/hls/${path}`;
+  }
   const scheme = f.protocol === 'hls' ? 'https' : f.protocol;
   return `${scheme}://${f.address}:${f.port}/${path}`;
 }
@@ -127,8 +132,12 @@ function StreamPlayer({ url, protocol, height }) {
     const el = videoRef.current;
     if (!el) return undefined;
     setErr(null);
-    const isHls = protocol === 'hls' || /\.m3u8(\?|$)/.test(url);
-    if (isHls && !el.canPlayType('application/vnd.apple.mpegurl')) {
+    // Same-origin /hls/ feeds are FT-TAK-session-gated (nginx auth_request), so
+    // every manifest/segment must carry the bearer — force hls.js (native
+    // <video> can't set request headers) and attach it via xhrSetup.
+    const gated = url.startsWith('/hls/');
+    const isHls = protocol === 'hls' || gated || /\.m3u8(\?|$)/.test(url);
+    if (isHls && (gated || !el.canPlayType('application/vnd.apple.mpegurl'))) {
       let hls = null;
       let cancelled = false;
       import('hls.js')
@@ -138,7 +147,12 @@ function StreamPlayer({ url, protocol, height }) {
             setErr('This browser cannot play HLS.');
             return;
           }
-          hls = new Hls();
+          hls = new Hls(gated ? {
+            xhrSetup: (xhr) => {
+              const t = getToken();
+              if (t) xhr.setRequestHeader('Authorization', `Bearer ${t}`);
+            },
+          } : undefined);
           hls.loadSource(url);
           hls.attachMedia(el);
           hls.on(Hls.Events.ERROR, (_evt, data) => {

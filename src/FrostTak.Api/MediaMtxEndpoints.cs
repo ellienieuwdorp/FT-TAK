@@ -32,6 +32,11 @@ public static class MediaMtxEndpoints
         static bool IsAdmin(HttpContext ctx) =>
             ctx.Items["AuthToken"] is AuthToken { Role: "administrator" };
 
+        // nginx auth_request target for /hls/ playback: reached only when the
+        // bearer resolved (the auth middleware 401s anonymous callers), so a
+        // bare 200 means "this FT-TAK session may watch". Any signed-in user.
+        api.MapGet("/validate", () => Results.Ok());
+
         // Live streams on the gateway (admin MediaMTX Manager).
         api.MapGet("/paths", async (HttpContext ctx, MediaMtxClient client, CancellationToken ct) =>
             IsAdmin(ctx) ? Results.Ok(await client.PathsAsync(ct)) : Results.StatusCode(403));

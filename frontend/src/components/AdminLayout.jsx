@@ -100,7 +100,7 @@ const AdminNav = memo(function AdminNav() {
           onChange={(e) => setSearch(e.target.value)}
         />
         {/* The Map item leaves the admin area entirely. */}
-        <Link to="/" className="admin__nav-item">
+        <Link to="/" className="admin__nav-item" title="Map">
           <span className="admin__nav-icon">◉</span>
           Map
         </Link>
@@ -109,6 +109,7 @@ const AdminNav = memo(function AdminNav() {
             key={item.to}
             to={item.to}
             end={item.end}
+            title={item.label}
             className={({ isActive }) =>
               `admin__nav-item ${isActive ? 'admin__nav-item--active' : ''}`
             }

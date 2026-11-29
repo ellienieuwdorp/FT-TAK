@@ -33,6 +33,10 @@ authHTTPExclude:
 - action: api
 - action: metrics
 - action: pprof
+# Browser reads come through the web container's /hls/ proxy, which gates them
+# with the FT-TAK session (nginx auth_request). The HLS/WebRTC ports are
+# internal/host-local only, so the FT-TAK gate is the single read path.
+- action: read
 # Exclude the auth endpoint itself from auth loops; internal hooks use a shared
 # secret header instead (set via MTX_* env / the api's MediaMtx:HookSecret).
 
