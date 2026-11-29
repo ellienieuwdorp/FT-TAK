@@ -38,6 +38,7 @@ screenshot, the workflows the page supports, and the REST API behind it.
 | [Alerts](./alerts.md) | Live emergency-beacon board: watch active b-a-* alerts with callsign/type/location and cancel them server-side. |
 | [CasEvac](./casevac.md) | 9-line MEDEVAC requests: list and inspect reports, raise a CasEvac that opens natively in ATAK, delete with fan-out. |
 | [Video Streams](./video-streams.md) | Register RTSP/RTMP/HLS/HTTPS feeds that auto-populate ATAK's video manager, with inline browser preview. |
+| [MediaMTX Manager](./mediamtx.md) | The FT-TAK-authed video gateway: publish RTSP/RTMP in, watch in-browser (HLS) or on a CCTV video wall, auto-publish to clients, record. |
 | [Video Recordings](./video-recordings.md) | Browse and play back video files saved to the server's recordings directory, straight from the browser. |
 | [Schedules](./schedules.md) | Plan the server's recurring maintenance jobs — purge sweeps and cert renewal — with run-now and per-job intervals. |
 | [Settings](./settings.md) | General server configuration: public hostname, cert lifetime, enrollment HTTPS cert, CoT retention, and map defaults. |
