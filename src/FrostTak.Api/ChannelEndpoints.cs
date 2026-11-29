@@ -250,6 +250,84 @@ public static class ChannelEndpoints
             return Results.Ok(new { channel, applied, changed });
         });
 
+        // Dispatch: an admin forcing ONE DEVICE's tuning on a channel its owner
+        // holds — the same per-device overlay ATAK's own channel selector and
+        // the web tuner write (ApplyToggleAsync), just admin-initiated instead
+        // of self-service. Lets an operator exclude a single EUD from a channel
+        // without touching the user's account-level grant (every other device
+        // and the web view keep routing it) — e.g. silence a device that
+        // shouldn't currently be on a channel even though its user is
+        // authorised. The device can still re-select the channel from its own
+        // ATAK list; that re-selection is a normal "channel.toggle" audit entry
+        // (device=<uid>) so Dispatch's activity feed shows it happening live.
+        api.MapPut("/devices/{deviceUid}/channels/{channel}", async (
+            string deviceUid, string channel, DeviceTuneRequest? req, HttpContext ctx,
+            IAdminStore<UserChannel> subs,
+            IAdminStore<DeviceChannelMute> deviceMutes,
+            IAdminStore<Domain.Access.GroupMember> groupMembers,
+            IAdminStore<Domain.Access.GroupChannel> groupChannels,
+            IChannelRouting routing, Events.AuditLog audit, CancellationToken ct) =>
+        {
+            if ((ctx.Items["AuthToken"] as Domain.Identity.AuthToken)?.Role != "administrator")
+            {
+                return Results.Json(new { error = "administrator required" }, statusCode: 403);
+            }
+
+            if (string.IsNullOrWhiteSpace(req?.Username))
+            {
+                return Results.BadRequest(new { error = "username is required" });
+            }
+
+            if (req.In is null && req.Out is null)
+            {
+                return Results.BadRequest(new { error = "at least one of in/out is required" });
+            }
+
+            var username = req.Username.Trim();
+            var (publish, receive, _) = await MartiEndpoints.LoadChannelGrantsAsync(
+                username, deviceUid, subs, deviceMutes, groupMembers, groupChannels, ct);
+
+            // Same membership gate as /channels/mine: a channel the owner holds
+            // in neither direction is rejected outright.
+            bool Holds(Dictionary<string, MartiEndpoints.ChannelGrant> side) =>
+                side.ContainsKey(channel)
+                || (string.Equals(channel, ChannelRoutingService.Anon, StringComparison.OrdinalIgnoreCase)
+                    && side.Count == 0);
+
+            var holdsReceive = Holds(receive);
+            var holdsPublish = Holds(publish);
+            if (!holdsReceive && !holdsPublish)
+            {
+                return Results.Json(new { error = $"{username} holds no grant in channel {channel}" }, statusCode: 404);
+            }
+
+            var applied = new List<string>();
+            var changed = false;
+            if (req.In is bool tuneIn && holdsReceive)
+            {
+                changed |= await MartiEndpoints.ApplyToggleAsync(
+                    deviceMutes, username, deviceUid, channel, "OUT", tuneIn, publish, receive, ct);
+                applied.Add($"{channel}/IN={(tuneIn ? "on" : "off")}");
+            }
+
+            if (req.Out is bool tuneOut && holdsPublish)
+            {
+                changed |= await MartiEndpoints.ApplyToggleAsync(
+                    deviceMutes, username, deviceUid, channel, "IN", tuneOut, publish, receive, ct);
+                applied.Add($"{channel}/OUT={(tuneOut ? "on" : "off")}");
+            }
+
+            if (changed)
+            {
+                await routing.RefreshAsync(ct);
+                audit.Record(ctx.Items["username"] as string ?? "system", "channel.dispatch", deviceUid,
+                    $"user={username}: " + string.Join(", ", applied),
+                    Security.ClientIp.From(ctx), "web");
+            }
+
+            return Results.Ok(new { deviceUid, channel, applied, changed });
+        });
+
         // A user's channel subscriptions (what they receive-from / send-to).
         api.MapGet("/users/{username}/channels", async (
             string username, IAdminStore<UserChannel> subs, CancellationToken ct) =>
@@ -520,3 +598,9 @@ internal sealed record ChannelSubRequest(bool? CanIn, bool? CanOut);
 /// <summary>Body of PUT /api/channels/mine/{channel}: web-facing directions —
 /// "in" = receiving (MutedIn), "out" = sending (MutedOut); null = leave as is.</summary>
 internal sealed record TuneRequest(bool? In, bool? Out);
+
+/// <summary>Body of PUT /api/devices/{deviceUid}/channels/{channel} (Dispatch):
+/// same In/Out directions as <see cref="TuneRequest"/>, plus the device's
+/// owning username (the overlay key — devices carry no identity of their
+/// own beyond presence).</summary>
+internal sealed record DeviceTuneRequest(string? Username, bool? In, bool? Out);

@@ -548,7 +548,7 @@ function toShapeData(shapeFrames, fillPctFor) {
     const type = f.type ?? '';
     const stroke = argbToRgba(f.strokeColor) ?? affiliationColor(f.affiliation);
     const fill = argbToRgb(f.fillColor) ?? argbToRgb(f.strokeColor) ?? affiliationColor(f.affiliation);
-    const dim = f.stale === true ? 0.55 : 1; // same dim factor as stale pins
+    const dim = isStale(f.time) ? 0.55 : 1; // same dim factor as stale pins
     const fillOpacity = (fillPctFor(f.uid) / 100) * dim;
 
     let geometry = null;
@@ -629,7 +629,7 @@ function toShapeData(shapeFrames, fillPctFor) {
       kind: 'shape',
       color: stroke,
       label: f.callsign || f.uid,
-      stale: f.stale === true,
+      stale: isStale(f.time),
       detail: null,
     });
   }
@@ -743,6 +743,19 @@ function isValidHae(hae) {
  *  modeledUids marks frames rendered as 3D models: they keep their feature
  *  (labels + picking live here) but the dot itself goes invisible via the
  *  'modeled' property's circle-opacity case. */
+// Deterministic per-UID priority for GL label collision (symbol-sort-key).
+// trackData.features is rebuilt from scratch on every poll, so without a
+// stable key the GL collision index falls back to array position — which
+// shifts as tracks update/reorder, making different labels win/lose each
+// redraw (the reported "labels are unstable" flicker). A hash keyed only on
+// uid stays fixed across rebuilds, so the same labels consistently win.
+function hashUidPriority(uid) {
+  let h = 0;
+  const s = String(uid);
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h) % 1000;
+}
+
 function toTrackData(trackFrames, includeGlyphs = false, modeledUids = null) {
   const features = [];
   for (const f of trackFrames ?? []) {
@@ -768,10 +781,14 @@ function toTrackData(trackFrames, includeGlyphs = false, modeledUids = null) {
       properties: {
         uid: f.uid,
         label,
-        color: f.iconColor || affiliationColor(f.affiliation),
+        // Stale feed contacts (no update in 5 min) go standby-grey, same rule
+        // and colour as the DOM-pin and 3D-model paths — a dead ADS-B/AIS
+        // track must not keep reading as live just because it's a GPU dot.
+        color: isStale(f.time) ? STANDBY_COLOR : (f.iconColor || affiliationColor(f.affiliation)),
         air: air ? 1 : 0,
         icon: f.icon || 'dot',
         modeled: modeled ? 1 : 0,
+        priority: hashUidPriority(f.uid),
       },
     });
   }
@@ -806,27 +823,27 @@ function registerLabelChipImage(map) {
   if (map.hasImage('tak-label-chip')) return;
   const w = 32;
   const h = 24;
-  const r = 8;
+  const r = 6;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = 'rgba(10, 13, 16, 0.92)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.lineWidth = 1;
+  // Same ink + alpha as the DOM .tak-marker__label pill (rgba(10,12,15,.78),
+  // no border) so GPU track labels (aircraft/contacts) and DOM pin labels
+  // (POIs/shapes) read as one label system instead of two competing styles.
+  ctx.fillStyle = 'rgba(10, 12, 15, 0.78)';
   ctx.beginPath();
-  ctx.moveTo(r, 0.5);
-  ctx.lineTo(w - r, 0.5);
-  ctx.arcTo(w - 0.5, 0.5, w - 0.5, r, r);
-  ctx.lineTo(w - 0.5, h - r);
-  ctx.arcTo(w - 0.5, h - 0.5, w - r, h - 0.5, r);
-  ctx.lineTo(r, h - 0.5);
-  ctx.arcTo(0.5, h - 0.5, 0.5, h - r, r);
-  ctx.lineTo(0.5, r);
-  ctx.arcTo(0.5, 0.5, r, 0.5, r);
+  ctx.moveTo(r, 0);
+  ctx.lineTo(w - r, 0);
+  ctx.arcTo(w, 0, w, r, r);
+  ctx.lineTo(w, h - r);
+  ctx.arcTo(w, h, w - r, h, r);
+  ctx.lineTo(r, h);
+  ctx.arcTo(0, h, 0, h - r, r);
+  ctx.lineTo(0, r);
+  ctx.arcTo(0, 0, r, 0, r);
   ctx.closePath();
   ctx.fill();
-  ctx.stroke();
   map.addImage('tak-label-chip', ctx.getImageData(0, 0, w, h), {
     stretchX: [[r, w - r]],
     stretchY: [[r, h - r]],
@@ -873,6 +890,10 @@ function ensureTrackLayers(map) {
     // live value is applied via setLayerZoomRange in the settings effect.
     minzoom: Number(getSettings().trackLabelZoom) || 9,
     layout: {
+      // Stable per-uid key (not array position, which reshuffles every poll)
+      // so the same labels win collision placement across redraws instead of
+      // flickering/jumping as the dense feed refreshes.
+      'symbol-sort-key': ['get', 'priority'],
       'text-field': ['get', 'label'],
       'text-font': ['Noto Sans Regular'],
       'text-size': 10 * labelSizeFactor(),
@@ -975,7 +996,7 @@ function toPins(members, pointFrames, ctx = {}) {
         color: EMERGENCY_RED,
         sidc: null,
         label: title,
-        stale: c.stale === true,
+        stale: isStale(c.time),
         detail: {
           callsign: title,
           line1: `MEDEVAC${urg.key !== 'unknown' ? ` · ${urg.label}` : ''}`,
@@ -1033,7 +1054,7 @@ function toPins(members, pointFrames, ctx = {}) {
         sidc: null,
         icon: 'video',
         label: c.callsign || 'Video feed',
-        stale: c.stale === true,
+        stale: isStale(c.time),
         detail: {
           callsign: c.callsign || 'Video feed',
           line1: 'VIDEO FEED',
@@ -1066,7 +1087,7 @@ function toPins(members, pointFrames, ctx = {}) {
       air: isAirType(c.type),
       hae: Number(c.hae) || 0,
       label: c.callsign || c.type || c.uid,
-      stale: c.stale === true,
+      stale: isStale(c.time),
       detail: frameDetail(c),
     });
   }
@@ -2721,7 +2742,7 @@ export default function TakMap({
         modeledUids.add(f.uid);
         // Stale contacts go standby-grey, matching the DOM pins' stale
         // treatment — a stale ADS-B/AIS contact must not read as live in 3D.
-        const stale = f.stale === true;
+        const stale = isStale(f.time);
         const ground = groundAlt(lat, lon);
         const alt = air ? airAlt(f, lat, lon) : ground;
         modelInstances.push({
@@ -2884,6 +2905,7 @@ export default function TakMap({
             air: 0,
             icon: 'dot',
             modeled: 1,
+            priority: hashUidPriority(m.uid),
           },
         });
       }
@@ -2899,6 +2921,7 @@ export default function TakMap({
             air: 0,
             icon: 'dot',
             modeled: 1,
+            priority: hashUidPriority(f.uid),
           },
         });
       }

@@ -659,7 +659,7 @@ body {
   color: #fff;
   background: rgba(10, 12, 15, 0.78);
   padding: 1px 5px;
-  border-radius: 2px;
+  border-radius: 5px;
   white-space: nowrap;
   max-width: 140px;
   overflow: hidden;

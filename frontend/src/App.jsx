@@ -24,6 +24,7 @@ import Packages from './pages/admin/Packages.jsx';
 import Profiles from './pages/admin/Profiles.jsx';
 import Users from './pages/admin/Users.jsx';
 import AccessControl from './pages/admin/AccessControl.jsx';
+import Dispatch from './pages/admin/Dispatch.jsx';
 import ApiKeys from './pages/admin/ApiKeys.jsx';
 import Network from './pages/admin/Network.jsx';
 import OfflineMaps from './pages/admin/OfflineMaps.jsx';
@@ -686,6 +687,7 @@ export default function App() {
               <Route path="profiles" element={<Profiles />} />
               <Route path="users" element={<Users />} />
               <Route path="access" element={<AccessControl />} />
+              <Route path="dispatch" element={<Dispatch />} />
               <Route path="apikeys" element={<ApiKeys />} />
               <Route path="network" element={<Network />} />
               <Route path="offlinemaps" element={<OfflineMaps />} />

@@ -125,7 +125,10 @@ export function createModelLayer(map) {
   const meshes = {}; // kind → InstancedMesh
   let stemLines = null; // aircraft altitude stems (ground → model), one LineSegments
   let stemVerts = []; // [x,y,z, x,y,z, …] relative to `origin`, 2 per stem
-  let stemCols = []; // [r,g,b, …] matching stemVerts
+  // Per-vertex dash-pattern distance, normalised to [0,1] PER STEM (not real
+  // mercator length) — a 36,000ft airliner and a 500ft helicopter both read as
+  // the same handful of dashes instead of one solid line and one all-gaps.
+  let stemDist = [];
   let instances = [];
   let sizeFactor = 1;
   let builtZoom = null; // zoom the matrices were built at (px-floor depends on it)
@@ -187,15 +190,14 @@ export function createModelLayer(map) {
     // its height reads at a glance. Endpoints are zoom-independent (unlike the
     // model scale), stored relative to the shared origin like the matrices.
     stemVerts = [];
-    stemCols = [];
+    stemDist = [];
     for (const ins of instances) {
       if (ins.kind !== 'aircraft' || !Number.isFinite(ins.stemFrom) || !(ins.alt > ins.stemFrom)) continue;
       const top = maplibregl.MercatorCoordinate.fromLngLat([ins.lon, ins.lat], ins.alt);
       const bot = maplibregl.MercatorCoordinate.fromLngLat([ins.lon, ins.lat], ins.stemFrom);
       stemVerts.push(top.x - origin.x, top.y - origin.y, top.z - origin.z,
         bot.x - origin.x, bot.y - origin.y, bot.z - origin.z);
-      tmpColor.set(ins.color || '#8a8f98');
-      stemCols.push(tmpColor.r, tmpColor.g, tmpColor.b, tmpColor.r, tmpColor.g, tmpColor.b);
+      stemDist.push(0, 1); // normalised — see the field comment above
     }
   };
 
@@ -204,10 +206,10 @@ export function createModelLayer(map) {
   const applyStems = () => {
     if (!stemLines) return;
     stemLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(stemVerts, 3));
-    stemLines.geometry.setAttribute('color', new THREE.Float32BufferAttribute(stemCols, 3));
+    stemLines.geometry.setAttribute('lineDistance', new THREE.Float32BufferAttribute(stemDist, 1));
     stemLines.geometry.setDrawRange(0, stemVerts.length / 3);
     stemLines.geometry.attributes.position.needsUpdate = true;
-    stemLines.geometry.attributes.color.needsUpdate = true;
+    stemLines.geometry.attributes.lineDistance.needsUpdate = true;
   };
 
   // withColors: colours only change with the instance set (update() path), so
@@ -279,10 +281,15 @@ export function createModelLayer(map) {
         meshes[kind] = mesh;
         scene.add(mesh);
       }
-      // Aircraft altitude stems — faint gl.LINES, vertex-coloured to the track.
+      // Aircraft altitude stems — white dashed gl.LINES, plane→ground. dashSize/
+      // gapSize are in the SAME normalised [0,1]-per-stem units as lineDistance
+      // (prepare()), not mercator metres, so ~6 dashes render per stem
+      // regardless of the aircraft's actual altitude.
       stemLines = new THREE.LineSegments(
         new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6 }),
+        new THREE.LineDashedMaterial({
+          color: 0xffffff, dashSize: 1 / 12, gapSize: 1 / 12, transparent: true, opacity: 0.85,
+        }),
       );
       stemLines.frustumCulled = false;
       scene.add(stemLines);

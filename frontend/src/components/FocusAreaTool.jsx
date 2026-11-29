@@ -217,57 +217,98 @@ export default function FocusAreaTool({ map }) {
   useEffect(() => {
     if (!map) return undefined;
 
-    const ensure = () => {
-      const refill = !map.getSource(AREA_SRC); // style swap wiped our sources
-      if (!map.getSource(AREA_SRC)) {
-        map.addSource(AREA_SRC, { type: 'geojson', data: emptyFc() });
-        map.addLayer({
-          id: `${AREA_SRC}-fill`, type: 'fill', source: AREA_SRC,
-          paint: { 'fill-color': CYAN, 'fill-opacity': 0.04 },
-        });
-        map.addLayer({
-          id: `${AREA_SRC}-line`, type: 'line', source: AREA_SRC,
-          paint: {
-            'line-color': CYAN, 'line-width': 2.5,
-            'line-dasharray': [3, 2], 'line-opacity': 0.9,
-          },
-        });
-      }
-      if (!map.getSource(AREA_PREVIEW_SRC)) {
-        map.addSource(AREA_PREVIEW_SRC, { type: 'geojson', data: emptyFc() });
-        map.addLayer({
-          id: `${AREA_PREVIEW_SRC}-fill`, type: 'fill', source: AREA_PREVIEW_SRC,
-          paint: { 'fill-color': CYAN, 'fill-opacity': 0.1 },
-        });
-        map.addLayer({
-          id: `${AREA_PREVIEW_SRC}-line`, type: 'line', source: AREA_PREVIEW_SRC,
-          paint: { 'line-color': CYAN, 'line-width': 2, 'line-dasharray': [3, 2] },
-        });
-      }
+    // addSource/addLayer THROW while a style is (re)loading ("Style is not
+    // done loading"): TakMap hands the map to this component right after
+    // construction, but MapLibre defers the style load to the next animation
+    // frame — so the first ensure() can run against a not-yet-loaded style.
+    // Unguarded, that throw aborted this effect (and the whole component, via
+    // the error boundary) before the styledata listener was even registered.
+    // Guard every style mutation and retry on the next 'idle', when the style
+    // is guaranteed settled. (Same fix as MapDrawTools.jsx's fence overlay.)
+    let disposed = false;
+    let retryQueued = false;
+    const queueRetry = () => {
+      if (retryQueued || disposed) return;
+      retryQueued = true;
+      map.once('idle', () => {
+        retryQueued = false;
+        if (!disposed) ensure();
+      });
+    };
 
-      // A style swap recreated the sources EMPTY — re-push the current areas
-      // immediately instead of waiting for the next refresh.
-      if (refill) {
-        const src = map.getSource(AREA_SRC);
-        if (src) src.setData(areasToGeoJson(areasRef.current));
+    const ensure = () => {
+      try {
+        const refill = !map.getSource(AREA_SRC); // style swap wiped our sources
+        if (!map.getSource(AREA_SRC)) {
+          map.addSource(AREA_SRC, { type: 'geojson', data: emptyFc() });
+          map.addLayer({
+            id: `${AREA_SRC}-fill`, type: 'fill', source: AREA_SRC,
+            paint: { 'fill-color': CYAN, 'fill-opacity': 0.04 },
+          });
+          map.addLayer({
+            id: `${AREA_SRC}-line`, type: 'line', source: AREA_SRC,
+            paint: {
+              'line-color': CYAN, 'line-width': 2.5,
+              'line-dasharray': [3, 2], 'line-opacity': 0.9,
+            },
+          });
+        }
+        if (!map.getSource(AREA_PREVIEW_SRC)) {
+          map.addSource(AREA_PREVIEW_SRC, { type: 'geojson', data: emptyFc() });
+          map.addLayer({
+            id: `${AREA_PREVIEW_SRC}-fill`, type: 'fill', source: AREA_PREVIEW_SRC,
+            paint: { 'fill-color': CYAN, 'fill-opacity': 0.1 },
+          });
+          map.addLayer({
+            id: `${AREA_PREVIEW_SRC}-line`, type: 'line', source: AREA_PREVIEW_SRC,
+            paint: { 'line-color': CYAN, 'line-width': 2, 'line-dasharray': [3, 2] },
+          });
+        }
+
+        // A style swap recreated the sources EMPTY — re-push the current areas
+        // immediately instead of waiting for the next refresh.
+        if (refill) {
+          const src = map.getSource(AREA_SRC);
+          if (src) src.setData(areasToGeoJson(areasRef.current));
+        }
+      } catch {
+        queueRetry(); // style mid-load/swap — re-ensure once it settles
       }
     };
 
     ensure();
-    map.on('styledata', ensure);
-    return () => map.off('styledata', ensure);
+    map.on('style.load', ensure); // full style replacement (setStyle)
+    map.on('styledata', ensure); // any style mutation / reload step
+    return () => {
+      disposed = true;
+      map.off('style.load', ensure);
+      map.off('styledata', ensure);
+    };
   }, [map]);
+
+  // A destroyed Map (React dev double-mount: TakMap removes the first
+  // instance while our effects still hold it) throws from getSource — its
+  // internal style is gone. Treat it as "no source yet"; the live instance's
+  // own effect pass repopulates everything.
+  const sourceOf = (id) => {
+    try {
+      return map ? map.getSource(id) : null;
+    } catch {
+      return null;
+    }
+  };
 
   // Push the stored focus areas into the overlay when they change.
   useEffect(() => {
-    const src = map && map.getSource(AREA_SRC);
+    const src = sourceOf(AREA_SRC);
     if (src) src.setData(areasToGeoJson(areas));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, areas]);
 
   // Live preview while drawing (and while the confirm form is open): the box
   // so far, or the circle so far — whichever the form/draft describes.
   useEffect(() => {
-    const src = map && map.getSource(AREA_PREVIEW_SRC);
+    const src = sourceOf(AREA_PREVIEW_SRC);
     if (!src) return;
     let ring = null;
     if (form) {
@@ -289,6 +330,7 @@ export default function FocusAreaTool({ map }) {
     } else {
       src.setData(emptyFc());
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, box, corner, radius, form]);
 
   // --- map interaction: box = corner → opposite corner · circle = centre →

@@ -964,6 +964,18 @@ export function getChannelSubscriptions() {
   return getJson('/channels/subscriptions');
 }
 
+/** Dispatch: force ONE DEVICE's tuning on a channel its owner holds — same
+ * { in, out } shape as setMyChannel, plus the owning username (devices carry
+ * no identity of their own). Admin only; the device can still re-select the
+ * channel itself afterward. */
+export function setDeviceChannel(deviceUid, channel, { username, in: tuneIn, out: tuneOut }) {
+  return sendJson(
+    'PUT',
+    `/devices/${encodeURIComponent(deviceUid)}/channels/${encodeURIComponent(channel)}`,
+    { username, in: tuneIn, out: tuneOut }
+  );
+}
+
 /** One user's subscriptions: [{ channel, canIn, canOut }]. */
 export function getUserChannels(username) {
   return getJson(`/users/${encodeURIComponent(username)}/channels`);

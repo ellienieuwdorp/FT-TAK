@@ -91,29 +91,71 @@ export default function ElevationTool({ map }) {
   // --- preview rectangle, resilient to basemap style swaps -------------------
   useEffect(() => {
     if (!map || !isAdmin) return undefined;
+
+    // addSource/addLayer THROW while a style is (re)loading ("Style is not
+    // done loading"): TakMap hands the map to this component right after
+    // construction, but MapLibre defers the style load to the next animation
+    // frame — so the first ensure() can run against a not-yet-loaded style.
+    // Unguarded, that throw aborted this effect (and the whole component, via
+    // the error boundary) before the styledata listener was even registered.
+    // Guard every style mutation and retry on the next 'idle', when the style
+    // is guaranteed settled. (Same fix as MapDrawTools.jsx's fence overlay.)
+    let disposed = false;
+    let retryQueued = false;
+    const queueRetry = () => {
+      if (retryQueued || disposed) return;
+      retryQueued = true;
+      map.once('idle', () => {
+        retryQueued = false;
+        if (!disposed) ensure();
+      });
+    };
+
     const ensure = () => {
-      if (!map.getSource(PREVIEW_SRC)) {
-        map.addSource(PREVIEW_SRC, { type: 'geojson', data: boxFc(null) });
-        map.addLayer({
-          id: `${PREVIEW_SRC}-fill`, type: 'fill', source: PREVIEW_SRC,
-          paint: { 'fill-color': AMBER, 'fill-opacity': 0.08 },
-        });
-        map.addLayer({
-          id: `${PREVIEW_SRC}-line`, type: 'line', source: PREVIEW_SRC,
-          paint: { 'line-color': AMBER, 'line-width': 2, 'line-dasharray': [3, 2] },
-        });
+      try {
+        if (!map.getSource(PREVIEW_SRC)) {
+          map.addSource(PREVIEW_SRC, { type: 'geojson', data: boxFc(null) });
+          map.addLayer({
+            id: `${PREVIEW_SRC}-fill`, type: 'fill', source: PREVIEW_SRC,
+            paint: { 'fill-color': AMBER, 'fill-opacity': 0.08 },
+          });
+          map.addLayer({
+            id: `${PREVIEW_SRC}-line`, type: 'line', source: PREVIEW_SRC,
+            paint: { 'line-color': AMBER, 'line-width': 2, 'line-dasharray': [3, 2] },
+          });
+        }
+      } catch {
+        queueRetry(); // style mid-load/swap — re-ensure once it settles
       }
     };
     ensure();
-    map.on('styledata', ensure);
-    return () => map.off('styledata', ensure);
+    map.on('style.load', ensure); // full style replacement (setStyle)
+    map.on('styledata', ensure); // any style mutation / reload step
+    return () => {
+      disposed = true;
+      map.off('style.load', ensure);
+      map.off('styledata', ensure);
+    };
   }, [map, isAdmin]);
 
+  // A destroyed Map (React dev double-mount: TakMap removes the first
+  // instance while our effects still hold it) throws from getSource — its
+  // internal style is gone. Treat it as "no source yet"; the live instance's
+  // own effect pass repopulates everything.
+  const sourceOf = (id) => {
+    try {
+      return map ? map.getSource(id) : null;
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
-    const src = map && map.getSource(PREVIEW_SRC);
+    const src = sourceOf(PREVIEW_SRC);
     if (!src) return;
     const live = corner && cursor ? toBox(corner, cursor) : null;
     src.setData(boxFc(box || live));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, corner, cursor, box]);
 
   // --- map interaction: corner click → live rectangle → corner click ---------

@@ -59,6 +59,7 @@ const NAV = [
   { to: '/admin/profiles', icon: '☰', label: 'Device Profiles' },
   { to: '/admin/users', icon: '☖', label: 'Users' },
   { to: '/admin/access', icon: '⚿', label: 'Access Control' },
+  { to: '/admin/dispatch', icon: '⌖', label: 'Dispatch' },
   { to: '/admin/apikeys', icon: '⚷', label: 'API Keys' },
   { to: '/admin/network', icon: '⛨', label: 'Network' },
   { to: '/admin/security-map', icon: '◈', label: 'Security Map' },
