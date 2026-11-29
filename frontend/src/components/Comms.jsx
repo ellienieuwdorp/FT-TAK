@@ -386,8 +386,20 @@ function eventIcon(e) {
   return EVENT_ICON[e.kind] ?? '•';
 }
 
+const TABS = ['chat', 'events', 'audit', 'channels'];
+
 export default function Comms({ chat, cotEvents, audit, onSent, members, chatTarget, onGoTo }) {
-  const [tab, setTab] = useState('chat');
+  const [tab, setTab] = useState(() => {
+    const stored = localStorage.getItem('fttak.comms.tab');
+    return TABS.includes(stored) ? stored : 'chat';
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('fttak.comms.tab', tab);
+    } catch {
+      /* storage disabled */
+    }
+  }, [tab]);
   const [sub, setSub] = useState('everyone');
   const [height, onGrab] = useVerticalResize('fttak.comms.height', 268);
   // Minimised to a compact pill; remembered across refresh like the drawer.
@@ -501,6 +513,19 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
   const auditSearch = useFeedSearch(getAudit);
   const shownEvents = eventSearch.active ? eventSearch.results ?? [] : visibleEvents;
   const shownAudits = auditSearch.active ? auditSearch.results ?? [] : audits;
+
+  // Prefer the originating entity's CURRENT position over the event's
+  // time-of-occurrence snapshot — by the time someone clicks Go To, a moving
+  // target may be well past where it was when the event fired. Falls back to
+  // the snapshot for events with no live uid match (offline device, or an
+  // event with no originating entity at all).
+  const eventTarget = (ev) => {
+    const live = ev?.uid ? (members ?? []).find((m) => m.uid === ev.uid) : null;
+    const liveLat = live?.lastPoint?.lat ?? live?.lat;
+    const liveLon = live?.lastPoint?.lon ?? live?.lon;
+    if (Number.isFinite(liveLat) && Number.isFinite(liveLon)) return { lat: liveLat, lon: liveLon };
+    return Number.isFinite(ev?.lat) && Number.isFinite(ev?.lon) ? { lat: ev.lat, lon: ev.lon } : null;
+  };
 
   // Right-click menu on an event row ("Ask Claude", go-to). Same dismissal
   // pattern as the roster's member menu: click-away / Escape.
@@ -719,7 +744,9 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
               </div>
             )
           ) : (
-            shownEvents.map((e) => (
+            shownEvents.map((e) => {
+              const target = eventTarget(e);
+              return (
               <FeedRow
                 key={e.id}
                 icon={eventIcon(e)}
@@ -728,15 +755,16 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                 detail={e.detail}
                 meta={relativeTime(e.at)}
                 onClick={
-                  onGoTo && Number.isFinite(e.lat) && Number.isFinite(e.lon)
-                    ? () => onGoTo({ lat: e.lat, lon: e.lon })
+                  onGoTo && target
+                    ? () => onGoTo(target)
                     : undefined
                 }
                 onContextMenu={(clickEv) => openEventMenu(e, clickEv)}
                 actions={
-                  // ⌖ flies the map to the event — stays on this tab; hidden
-                  // when the event carries no coordinates.
-                  onGoTo && Number.isFinite(e.lat) && Number.isFinite(e.lon) ? (
+                  // ⌖ flies the map to the event's originating entity (its
+                  // CURRENT position when tracked live, else the event-time
+                  // snapshot) — stays on this tab; hidden when neither is known.
+                  onGoTo && target ? (
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm"
@@ -744,7 +772,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                       aria-label="Go to this event on the map"
                       onClick={(clickEv) => {
                         clickEv.stopPropagation();
-                        onGoTo({ lat: e.lat, lon: e.lon });
+                        onGoTo(target);
                       }}
                     >
                       ⌖
@@ -752,7 +780,8 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
                   ) : undefined
                 }
               />
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -953,12 +982,12 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
           }}
         >
           <div className="member-menu__head">{eventMenu.e.title}</div>
-          {onGoTo && Number.isFinite(eventMenu.e.lat) && Number.isFinite(eventMenu.e.lon) && (
+          {onGoTo && eventTarget(eventMenu.e) && (
             <button
               type="button"
               className="member-menu__item"
               onClick={() => {
-                onGoTo({ lat: eventMenu.e.lat, lon: eventMenu.e.lon });
+                onGoTo(eventTarget(eventMenu.e));
                 setEventMenu(null);
               }}
             >
