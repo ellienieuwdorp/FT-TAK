@@ -1,0 +1,7 @@
+# FT-TAK vulnerability disclosure (RFC 9116)
+# Please report privately — do not open a public issue for security bugs.
+Contact: https://github.com/mattronix/FT-TAK/security/advisories/new
+Contact: mailto:matthew.frost@frosttechnologies.eu
+Expires: 2027-11-01T00:00:00.000Z
+Preferred-Languages: en, nl
+Canonical: https://mattronix.github.io/FT-TAK/.well-known/security.txt
