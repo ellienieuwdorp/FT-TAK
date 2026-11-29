@@ -2400,6 +2400,14 @@ export default function Roster({
                   <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionHidden?.(item.name))}>
                     {hiddenMissions?.includes(item.name) ? '◉ Show on map' : '◌ Hide on map'}
                   </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => {
+                    // Re-add: make sure it's visible, then re-sync its content so
+                    // the mission's markers/overlays are re-pulled onto the map.
+                    if (hiddenMissions?.includes(item.name)) onToggleMissionHidden?.(item.name);
+                    onMissionsChanged?.();
+                  })}>
+                    ⟳ Re-add to map
+                  </button>
                   <button type="button" className="member-menu__item" onClick={act(() => setMissionEditFor(item.name))}>
                     ✎ Edit
                   </button>
