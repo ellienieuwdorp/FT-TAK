@@ -198,6 +198,7 @@
       <a href="#geofencing">Geofencing</a>
       <a href="#missions">Missions</a>
       <a href="#maps">Maps &amp; offline</a>
+      <a href="#video">Video</a>
       <a href="#users">User management</a>
       <a href="#security">Security</a>
       <a href="#plugins">Plugins</a>
@@ -395,6 +396,35 @@
 </section>
 
 <!-- USER MANAGEMENT -->
+<section class="deep" id="video">
+  <div class="wrap">
+    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></svg></span><h2>Video gateway</h2></div>
+    <div class="grid rev">
+      <div>
+        <p class="lead">A built-in media server, authorized by your FT-TAK accounts — no second server to run and no second login. Publish video in over RTSP/RTMP, watch it in the browser or on a CCTV-style wall, broadcast it to the team, and record it.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Publish with your FT-TAK login</b> — ATAK, an IP camera or ffmpeg push to <code>rtsp://user:pass@host:8554/name</code>; the gateway authorizes every publish and read against FT-TAK accounts.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Auto-registers as a map feed</b> — a live stream appears as a video feed automatically (and clears when it ends), with optional <em>auto-publish</em> to a channel so the whole team gets it.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Watch in-browser or on a video wall</b> — HLS in the operator client, or a CCTV/NVR grid (1×1–4×4, per-cell fullscreen / mute, drag windows). Native clients keep RTSP.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Record &amp; review</b> — one toggle records every stream to the server; play, download or delete from the Recordings view.</li>
+        </ul>
+        <div class="mini"><code>RTSP · RTMP in</code><code>HLS · wall out</code><code>FT-TAK auth</code><code>record</code></div>
+      </div>
+      <div>
+        <div class="shot reveal" aria-hidden="true" style="padding:14px;background:linear-gradient(180deg,#0b1a18,#071210);">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <svg viewBox="0 0 200 120" style="width:100%;border-radius:8px;background:#05100e;border:1px solid #15302c"><rect x="30" y="40" width="140" height="44" rx="4" fill="#0f2421"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">NORTH GATE · LIVE</text></svg>
+            <svg viewBox="0 0 200 120" style="width:100%;border-radius:8px;background:#05100e;border:1px solid #15302c"><circle cx="100" cy="58" r="26" fill="none" stroke="#1f453f" stroke-width="2"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">DRONE-01 · LIVE</text></svg>
+            <svg viewBox="0 0 200 120" style="width:100%;border-radius:8px;background:#05100e;border:1px solid #15302c"><path d="M20 90 L70 50 L110 80 L180 36" fill="none" stroke="#1f453f" stroke-width="2"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">DOCK CAM · LIVE</text></svg>
+            <svg viewBox="0 0 200 120" style="width:100%;border-radius:8px;background:#05100e;border:1px solid #15302c"><rect x="60" y="34" width="80" height="54" rx="3" fill="#0f2421"/><circle cx="18" cy="16" r="4" fill="#f5b547"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">CONVOY · REC</text></svg>
+          </div>
+          <div style="margin-top:10px;text-align:center;font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:2px;color:#5f7d78;">VIDEO WALL · 4 FEEDS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="deep" id="users">
   <div class="wrap">
     <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h2>User management &amp; access control</h2></div>
