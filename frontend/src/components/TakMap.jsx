@@ -354,43 +354,49 @@ class TerrainControl {
     this._map = map;
     const el = document.createElement('div');
     el.className = 'maplibregl-ctrl maplibregl-ctrl-group';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.style.cssText =
-      'padding:4px 10px;border:none;background:#15171b;color:#c3c9cf;font:600 11px/1 Lato,sans-serif;' +
-      'letter-spacing:.5px;text-transform:uppercase;cursor:pointer;width:auto;height:auto';
-    btn.onclick = () => {
-      const cur = this._getMode();
-      const next = MAP_MODES[(MAP_MODES.indexOf(cur) + 1) % MAP_MODES.length];
-      this._setMode(next); // terrain/pitch/persistence all happen in the setter
-      this._paint();
+    el.style.cssText = 'display:flex';
+    // A 3-segment selector — every mode is visible and one click away, instead
+    // of a single button that cycles and only shows the next mode.
+    const LABEL = { '2d': '2D', '3d': '3D', '3dplus': '3D+' };
+    const TITLE = {
+      '2d': 'Flat map',
+      '3d': '3D terrain — drape the map over real elevation',
+      '3dplus': '3D+ — also render aircraft and vessels as 3D models',
     };
-    this._btn = btn;
+    this._btns = {};
+    for (const m of MAP_MODES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText =
+        'padding:4px 9px;border:none;border-right:1px solid #0b0d10;background:#15171b;color:#c3c9cf;' +
+        'font:600 11px/1 Lato,sans-serif;letter-spacing:.5px;text-transform:uppercase;cursor:pointer;width:auto;height:auto';
+      btn.textContent = LABEL[m];
+      btn.title = TITLE[m];
+      btn.onclick = () => { this._setMode(m); this._paint(); }; // setter owns terrain/pitch/persistence
+      this._btns[m] = btn;
+      el.appendChild(btn);
+    }
     this._onChange = () => this._paint();
     map.on('terrain', this._onChange);
     map.on('pitch', this._onChange);
     // 3D → 3D+ changes neither terrain nor pitch, so also repaint on the
     // component's mode announcement (same window-event idiom as overlays).
     window.addEventListener('fttak:mapmode', this._onChange);
-    el.appendChild(btn);
     this._el = el;
     this._paint();
     return el;
   }
 
   _paint() {
-    if (!this._map || !this._btn) return;
+    if (!this._map || !this._btns) return;
     const mode = this._getMode();
-    // The label is the mode the click goes TO; the title explains it.
-    this._btn.textContent = { '2d': '3D', '3d': '3D+', '3dplus': '2D' }[mode] ?? '3D';
-    this._btn.title = {
-      '2d': '3D terrain — drape the map over real elevation',
-      '3d': '3D+ — also render tracks, units and markers as 3D models',
-      '3dplus': 'Flatten view (2D)',
-    }[mode] ?? '';
-    const active = mode !== '2d';
-    this._btn.style.background = active ? '#00928f' : '#15171b';
-    this._btn.style.color = active ? '#fff' : '#c3c9cf';
+    for (const m of MAP_MODES) {
+      const on = m === mode;
+      const b = this._btns[m];
+      b.style.background = on ? '#00928f' : '#15171b';
+      b.style.color = on ? '#fff' : '#c3c9cf';
+      b.style.fontWeight = on ? '700' : '600';
+    }
   }
 
   onRemove() {

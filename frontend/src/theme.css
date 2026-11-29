@@ -4827,16 +4827,17 @@ body {
 
 .video-tool__resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 22px;
-  height: 22px;
-  z-index: 2; /* above the <video> so the corner is always grabbable */
+  right: 3px;
+  bottom: 3px;
+  width: 16px;
+  height: 16px;
+  z-index: 3; /* above the <video> so the corner is always grabbable */
   cursor: nwse-resize;
-  background:
-    linear-gradient(135deg, transparent 50%, var(--accent, #2bb3c0) 50%);
-  border-bottom-right-radius: 8px;
-  opacity: 0.55;
+  /* Classic grip: two strokes meeting at the bottom-right corner. */
+  border-right: 3px solid var(--accent, #2bb3c0);
+  border-bottom: 3px solid var(--accent, #2bb3c0);
+  border-bottom-right-radius: 4px;
+  opacity: 0.8;
 }
 .video-tool__resize:hover { opacity: 1; }
 
