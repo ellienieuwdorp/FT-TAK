@@ -32,7 +32,11 @@ public static class MediaMtxEndpoints
         // Authorize a publish or read. MediaMTX treats 2xx as allow, anything
         // else as deny. Every action needs a valid, enabled FT-TAK account whose
         // password matches — the same credentials the operator logs in with.
-        api.MapPost("/auth", async (MediaMtxAuthRequest body, IAdminStore<User> users, CancellationToken ct) =>
+        // On a successful PUBLISH we also register the feed here (the minimal
+        // MediaMTX image has no curl, so the runOnReady webhook can't call
+        // /notify — doing it in the auth hook is curl-free and reliable).
+        api.MapPost("/auth", async (MediaMtxAuthRequest body, IAdminStore<User> users, ISystemClock clock,
+            ICommandHandler<IngestCotCommand, IngestResult> ingest, AuditLog audit, CancellationToken ct) =>
         {
             var user = (await users.ListAsync(ct)).FirstOrDefault(u =>
                 string.Equals(u.Username, body.User, StringComparison.OrdinalIgnoreCase));
@@ -40,7 +44,18 @@ public static class MediaMtxEndpoints
                      && !string.IsNullOrEmpty(user.PasswordHash)
                      && !string.IsNullOrEmpty(body.Password)
                      && PasswordHasher.Verify(body.Password!, user.PasswordHash!);
-            return ok ? Results.Ok() : Results.Unauthorized();
+            if (!ok)
+            {
+                return Results.Unauthorized();
+            }
+
+            if (string.Equals(body.Action, "publish", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(body.Path))
+            {
+                await RegisterFeedAsync(repo, ingest, clock, audit, options, body.Path!, user!.Username, ct);
+            }
+
+            return Results.Ok();
         });
 
         // Stream lifecycle. runOnReady → register/refresh a feed whose web
@@ -63,50 +78,67 @@ public static class MediaMtxEndpoints
                 return Results.BadRequest();
             }
 
-            var host = string.IsNullOrWhiteSpace(options.BaseHostname) ? "localhost" : options.BaseHostname;
-            var uid = "mtx-" + path.Replace('/', '-');
-
             if (string.Equals(action, "notReady", StringComparison.OrdinalIgnoreCase))
             {
-                // The publisher dropped — leave the registration (an operator may
-                // want the pin) but note it went dark in the audit trail.
                 audit.Record("mediamtx", "video.offline", path, null, null, "mediamtx");
                 return Results.Ok();
             }
 
-            // ready: upsert the feed (Remove+Add — the repo has no Update) so the
-            // web player points at the gateway's HLS and the pin refreshes.
-            var existing = repo.List().FirstOrDefault(v => string.Equals(v.Uid, uid, StringComparison.OrdinalIgnoreCase));
-            var v = new VideoStream
-            {
-                Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
-                Uid = uid,
-                Alias = existing?.Alias is { Length: > 0 } a ? a : path,
-                Protocol = "hls",
-                Address = host,
-                Port = 8888,                 // gateway LL-HLS (nginx fronts it)
-                Path = $"{path}/index.m3u8",
-                Active = true,
-                Lat = existing?.Lat,         // keep any operator-set position
-                Lon = existing?.Lon,
-                CreatedAt = existing?.CreatedAt ?? clock.UtcNow,
-            };
-            if (existing is not null)
-            {
-                repo.Remove(x => string.Equals(x.Uid, uid, StringComparison.OrdinalIgnoreCase));
-            }
-
-            repo.Add(v);
-            // Only draw a pin once it has a position; a placeless feed still
-            // lists in the Video tool and is viewable.
-            if (v.Active && v.Lat is not null && v.Lon is not null)
-            {
-                await VideoEndpoints.PublishFeedCotAsync(v, ingest, clock, ct);
-            }
-
-            audit.Record("mediamtx", "video.online", path, "published via gateway", null, "mediamtx");
+            await RegisterFeedAsync(repo, ingest, clock, audit, options, path, "mediamtx", ct);
             return Results.Ok();
         });
+    }
+
+    /// <summary>
+    /// Upsert the feed for a live gateway path — web URL = the gateway's LL-HLS
+    /// output — and refresh its map pin. Idempotent (Remove+Add by uid; the repo
+    /// has no Update), so it is safe to call on every publish-auth.
+    /// </summary>
+    private static async Task RegisterFeedAsync(
+        JsonFileRepository<VideoStream> repo, ICommandHandler<IngestCotCommand, IngestResult> ingest,
+        ISystemClock clock, AuditLog audit, FtTakOptions options, string rawPath, string actor, CancellationToken ct)
+    {
+        var path = rawPath.Trim('/');
+        if (path.Length == 0)
+        {
+            return;
+        }
+
+        var host = string.IsNullOrWhiteSpace(options.BaseHostname) ? "localhost" : options.BaseHostname;
+        var uid = "mtx-" + path.Replace('/', '-');
+        var existing = repo.List().FirstOrDefault(v => string.Equals(v.Uid, uid, StringComparison.OrdinalIgnoreCase));
+        // Already registered and unchanged — don't re-emit on every auth call.
+        if (existing is { Active: true } && string.Equals(existing.Address, host, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var v = new VideoStream
+        {
+            Id = existing?.Id ?? Guid.NewGuid().ToString("N"),
+            Uid = uid,
+            Alias = existing?.Alias is { Length: > 0 } a ? a : path,
+            Protocol = "hls",
+            Address = host,
+            Port = 8888,                 // gateway LL-HLS (nginx fronts it)
+            Path = $"{path}/index.m3u8",
+            Active = true,
+            Lat = existing?.Lat,         // keep any operator-set position
+            Lon = existing?.Lon,
+            CreatedAt = existing?.CreatedAt ?? clock.UtcNow,
+        };
+        if (existing is not null)
+        {
+            repo.Remove(x => string.Equals(x.Uid, uid, StringComparison.OrdinalIgnoreCase));
+        }
+
+        repo.Add(v);
+        if (v.Lat is not null && v.Lon is not null)
+        {
+            await VideoEndpoints.PublishFeedCotAsync(v, ingest, clock, ct);
+        }
+
+        audit.Record(actor, "video.online", path, "published via gateway", null, "mediamtx");
     }
 }
 

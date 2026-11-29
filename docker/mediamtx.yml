@@ -46,13 +46,9 @@ recordFormat: fmp4
 recordSegmentDuration: 1h
 recordDeleteAfter: 0s
 
-pathDefaults:
-  # On a read request for a path with no publisher, MediaMTX can pull from the
-  # feed's upstream RTSP (set per-path by the publish/register hook) so external
-  # cameras proxy on demand without a standing process.
-  runOnReady: curl -sf -H "X-MediaMTX-Hook: $MTX_HOOK_SECRET" -d "path=$MTX_PATH&action=ready&source=$MTX_SOURCE_TYPE" http://api:8080/api/mediamtx/notify
-  runOnReadyRestart: false
-  runOnNotReady: curl -sf -H "X-MediaMTX-Hook: $MTX_HOOK_SECRET" -d "path=$MTX_PATH&action=notReady" http://api:8080/api/mediamtx/notify
+# Feed registration happens in FT-TAK's /api/mediamtx/auth hook on a successful
+# PUBLISH (the minimal MediaMTX image has no curl, so a runOnReady webhook can't
+# call back) — so no per-path run hooks are configured here.
 
 paths:
   all_others:
