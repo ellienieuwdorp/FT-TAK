@@ -1547,6 +1547,17 @@ export default function TakMap({
     } catch { /* storage disabled */ }
   }, [buildingsOn, buildingsPkgs, buildingsAuto]);
 
+  // Re-assert the buildings overlay once the style is ready. On a hard refresh
+  // the AUTO/restore path can call applyBuildings before the style finishes
+  // loading; the style rebuild then drops the just-added source/layer. Keying on
+  // styleLoaded re-adds it after the style settles so buildings survive refresh.
+  useEffect(() => {
+    if (!styleLoaded || !mapRef.current) return;
+    appliedBuildingsRef.current = buildingsOn ? buildingsPkgs : [];
+    applyBuildings(mapRef.current, buildingsOn ? buildingsPkgs : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [styleLoaded]);
+
   const modelLayerRef = useRef(null); // models3d.js handle, lazy-loaded on first 3D
   const modelJsonRef = useRef(''); // serialised instances, to skip no-op updates
   // Live data mirrors for the once-registered map click/contextmenu handlers:
