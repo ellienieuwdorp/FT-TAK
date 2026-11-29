@@ -3536,7 +3536,7 @@ export default function TakMap({
 
   // Hand control back to AUTO — the effect re-syncs to mode + viewport.
   const enableBuildingsAuto = () => {
-    appliedBuildingsRef.current = [' ']; // force the AUTO effect to re-apply
+    appliedBuildingsRef.current = ['__force__']; // force the AUTO effect to re-apply
     setBuildingsAuto(true);
   };
 
