@@ -34,7 +34,6 @@ import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
 import ElevationTool from './ElevationTool.jsx';
 import VideoTool from './VideoTool.jsx';
-import MapStudioTool from './MapStudioTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -1461,7 +1460,6 @@ export default function TakMap({
   const [bulkState, setBulkState] = useState(null); // transient feedback line
 
   // Layers drawer: closed unless the user left it open — remembered per browser.
-  const [studioOpen, setStudioOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(() => localStorage.getItem('fttak.map.layersOpen') === '1');
   const toggleLayers = (next) => {
     setLayersOpen((prev) => {
@@ -3577,15 +3575,6 @@ export default function TakMap({
           missionNames={missionNames}
           onMissionsChanged={onMissionsChanged}
         />
-        <button
-          type="button"
-          className={`map-rail__tool ${studioOpen ? 'map-rail__tool--active' : ''}`}
-          onClick={() => setStudioOpen((o) => !o)}
-          title="Map Studio — generate &amp; package vector maps"
-          aria-label="Map Studio"
-        >
-          🗺
-        </button>
         <div className="map-rail__sep" />
         <button
           type="button"
@@ -3918,12 +3907,6 @@ export default function TakMap({
           <a className="layers-panel__add" href="/admin/mapsources">＋ Add source · Admin → Map Sources</a>
         </div>
       )}
-
-      <MapStudioTool
-        open={studioOpen}
-        map={styleLoaded ? mapRef.current : null}
-        onClose={() => setStudioOpen(false)}
-      />
 
       {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
 

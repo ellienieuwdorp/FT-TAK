@@ -1,9 +1,9 @@
-// Operator-map Map Studio — a RIGHT-anchored side sheet (the mirror of the
-// Layers panel), per docs/OPERATOR-MAP-TOOLS.md. FT-TAK's built-in tile studio
-// on the map: name a map, pick a Geofabrik region or draw/grab a bounds box,
-// build vector tiles with building heights via the Planetiler sidecar, and
-// manage the resulting packages. The rail button + open state live in TakMap
-// (like Layers); this component is the panel.
+// Map Studio — the content of the right-side roster "Studio" tab (see
+// docs/OPERATOR-MAP-TOOLS.md). FT-TAK's built-in tile studio: name a map, pick a
+// Geofabrik region (searchable) or draw/grab a bounds box, build vector tiles
+// with building heights via the Planetiler sidecar, and manage the resulting
+// packages. The Roster hosts this as a tab; `map` is the live MapLibre instance
+// (null until the style loads) used for draw-on-map / use-current-view.
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -39,7 +39,18 @@ const fmtBytes = (n) => {
 const STATE_CHIP = { queued: 'chip--warn', running: 'chip--warn', done: 'chip--ok', failed: 'chip--off', unknown: 'chip--off' };
 const tilesUrl = (name) => `${window.location.origin}/api/mapstudio/tiles/${encodeURIComponent(name)}/{z}/{x}/{y}.pbf`;
 
-export default function MapStudioTool({ open, map, onClose }) {
+// "3s ago" / "2m ago" from an ISO timestamp — the build heartbeat.
+const ago = (iso) => {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  return `${Math.floor(s / 3600)}h ago`;
+};
+
+export default function MapStudioContent({ map }) {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
@@ -50,6 +61,7 @@ export default function MapStudioTool({ open, map, onClose }) {
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [menu, setMenu] = useState(null); // { x, y, kind:'build'|'package', item }
+  const [tick, setTick] = useState(0); // re-render so "updated Xs ago" stays fresh
   const drawRef = useRef(null);
 
   const load = async () => {
@@ -59,13 +71,13 @@ export default function MapStudioTool({ open, map, onClose }) {
     if (Array.isArray(p)) setPackages(p);
   };
 
-  // Poll only while open.
+  // Poll while mounted (the Roster only mounts this while the Studio tab is open).
   useEffect(() => {
-    if (!open) return undefined;
     load();
     const t = setInterval(load, 4000);
-    return () => clearInterval(t);
-  }, [open]);
+    const ht = setInterval(() => setTick((n) => n + 1), 1000); // heartbeat clock
+    return () => { clearInterval(t); clearInterval(ht); };
+  }, []);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -128,12 +140,8 @@ export default function MapStudioTool({ open, map, onClose }) {
     } catch { /* map not ready */ }
   };
 
-  // Tear the draw mode down when the panel closes or the tool unmounts.
-  useEffect(() => {
-    if (!open) disarmDraw();
-    return () => disarmDraw();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  // Tear the draw mode down when the tab unmounts.
+  useEffect(() => () => disarmDraw(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Dismiss the right-click menu on any plain click / scroll.
   useEffect(() => {
@@ -164,8 +172,6 @@ export default function MapStudioTool({ open, map, onClose }) {
     else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
   };
 
-  if (!open) return null;
-
   const rq = regionText.trim().toLowerCase();
   const regionMatches = rq ? REGION_PRESETS.filter((r) => r.includes(rq)) : REGION_PRESETS;
 
@@ -175,115 +181,121 @@ export default function MapStudioTool({ open, map, onClose }) {
   };
 
   return (
-    <>
-      <div className="studio-panel">
-        <div className="layers-panel__head">
-          <h3>Map Studio</h3>
-          <button type="button" className="layers-panel__close" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        <div className="layers-panel__hint">Generate &amp; package vector maps (building heights included), served by FT-TAK's built-in tile server.</div>
+    <div className="studio-tab">
+      <p className="studio-panel__note" style={{ margin: '0 0 4px' }}>
+        Generate &amp; package vector maps (building heights included), served by FT-TAK's built-in tile server.
+      </p>
 
-        {/* ---- Generate ---- */}
-        <div className="studio-panel__sec">Generate</div>
-        <label className="field"><span className="field__label">Map name</span>
-          <input className="field__input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="ao-north" />
+      {/* ---- Generate ---- */}
+      <div className="studio-panel__sec" style={{ marginTop: 8 }}>Generate</div>
+      <label className="field"><span className="field__label">Map name</span>
+        <input className="field__input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="ao-north" />
+      </label>
+      <div className="studio-panel__seg" style={{ margin: '4px 0 8px' }}>
+        <button type="button" className={`btn btn--sm ${form.mode === 'region' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'region')}>Region</button>
+        <button type="button" className={`btn btn--sm ${form.mode === 'bounds' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'bounds')}>Bounds</button>
+      </div>
+
+      {form.mode === 'region' ? (
+        <label className="field"><span className="field__label">Geofabrik region</span>
+          <div className="studio-combo">
+            <input
+              className="field__input"
+              value={regionText}
+              placeholder="search region… e.g. netherlands"
+              onFocus={() => setRegionMenu(true)}
+              onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
+              onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const first = regionMatches[0];
+                  if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
+                } else if (e.key === 'Escape') { setRegionMenu(false); }
+              }}
+            />
+            {regionMenu && (
+              <div className="studio-combo__menu">
+                {regionMatches.map((r) => (
+                  <button
+                    key={r} type="button" className="studio-combo__opt"
+                    onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
+                  >{r}</button>
+                ))}
+                {regionMatches.length === 0 && (
+                  <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
+                )}
+              </div>
+            )}
+          </div>
         </label>
-        <div className="studio-panel__seg" style={{ margin: '4px 0 8px' }}>
-          <button type="button" className={`btn btn--sm ${form.mode === 'region' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'region')}>Region</button>
-          <button type="button" className={`btn btn--sm ${form.mode === 'bounds' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'bounds')}>Bounds</button>
-        </div>
+      ) : (
+        <label className="field"><span className="field__label">Bounds (W,S,E,N)</span>
+          <input className="field__input" value={form.bounds} onChange={(e) => set('bounds', e.target.value)} placeholder="4.7,52.3,5.0,52.45" />
+          <div className="studio-panel__draw">
+            <button type="button" className={`btn btn--sm ${drawing ? '' : 'btn--ghost'}`} onClick={armDraw}>{drawing ? '◻ Drawing… (drag the map)' : '✏ Draw on map'}</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={useMapView}>⬓ Use view</button>
+          </div>
+        </label>
+      )}
 
-        {form.mode === 'region' ? (
-          <label className="field"><span className="field__label">Geofabrik region</span>
-            <div className="studio-combo">
-              <input
-                className="field__input"
-                value={regionText}
-                placeholder="search region… e.g. netherlands"
-                onFocus={() => setRegionMenu(true)}
-                onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
-                onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    const first = regionMatches[0];
-                    if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
-                  } else if (e.key === 'Escape') { setRegionMenu(false); }
-                }}
-              />
-              {regionMenu && (
-                <div className="studio-combo__menu">
-                  {regionMatches.map((r) => (
-                    <button
-                      key={r} type="button" className="studio-combo__opt"
-                      onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
-                    >{r}</button>
-                  ))}
-                  {regionMatches.length === 0 && (
-                    <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
-                  )}
-                </div>
-              )}
-            </div>
-          </label>
-        ) : (
-          <label className="field"><span className="field__label">Bounds (W,S,E,N)</span>
-            <input className="field__input" value={form.bounds} onChange={(e) => set('bounds', e.target.value)} placeholder="4.7,52.3,5.0,52.45" />
-            <div className="studio-panel__draw">
-              <button type="button" className={`btn btn--sm ${drawing ? '' : 'btn--ghost'}`} onClick={armDraw}>{drawing ? '◻ Drawing… (drag the map)' : '✏ Draw on map'}</button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={useMapView}>⬓ Use view</button>
-            </div>
-          </label>
-        )}
+      <div className="studio-panel__grid2" style={{ marginTop: 10 }}>
+        <label className="field"><span className="field__label">Min zoom</span>
+          <input className="field__input" type="number" value={form.minZoom} onChange={(e) => set('minZoom', e.target.value)} /></label>
+        <label className="field"><span className="field__label">Max zoom</span>
+          <input className="field__input" type="number" value={form.maxZoom} onChange={(e) => set('maxZoom', e.target.value)} /></label>
+      </div>
+      <div className="form-actions" style={{ marginTop: 10 }}>
+        <button className="btn" type="button" disabled={busy} onClick={build}>{busy ? 'Queuing…' : 'Build map'}</button>
+        {feedback && <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>{feedback.msg}</span>}
+      </div>
+      <p className="studio-panel__note">Builds keep running on the server even if you close this or the server restarts. Enable <b>3D Buildings</b> in the Layers panel once a build finishes.</p>
 
-        <div className="studio-panel__grid2" style={{ marginTop: 10 }}>
-          <label className="field"><span className="field__label">Min zoom</span>
-            <input className="field__input" type="number" value={form.minZoom} onChange={(e) => set('minZoom', e.target.value)} /></label>
-          <label className="field"><span className="field__label">Max zoom</span>
-            <input className="field__input" type="number" value={form.maxZoom} onChange={(e) => set('maxZoom', e.target.value)} /></label>
-        </div>
-        <div className="form-actions" style={{ marginTop: 10 }}>
-          <button className="btn" type="button" disabled={busy} onClick={build}>{busy ? 'Queuing…' : 'Build map'}</button>
-          {feedback && <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>{feedback.msg}</span>}
-        </div>
-        <p className="studio-panel__note">After a build finishes, enable <b>3D Buildings</b> in the Layers panel to see it on the map.</p>
-
-        {/* ---- Builds ---- */}
-        <div className="studio-panel__sec">Builds · {jobs.length}</div>
-        {jobs.length === 0 && <div className="studio-panel__note">No builds yet.</div>}
-        {jobs.map((j) => (
+      {/* ---- Builds ---- */}
+      <div className="studio-panel__sec">Builds · {jobs.length}</div>
+      {jobs.length === 0 && <div className="studio-panel__note">No builds yet.</div>}
+      {jobs.map((j) => {
+        const live = j.state === 'running' || j.state === 'queued';
+        const when = ago(j.at);
+        return (
           <div key={j.id} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'build', j)}>
-            <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}><span className="chip__dot" />{(j.state || 'unknown').toUpperCase()}</span>
+            <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
+              {live && <span className="studio-spin" aria-hidden="true" />}
+              {!live && <span className="chip__dot" />}
+              {(j.state || 'unknown').toUpperCase()}
+            </span>
             <span className="data-table__mono">{j.name}</span>
-            <span className="studio-panel__dim">{j.detail || j.area || j.bounds || ''}</span>
+            <span className="studio-panel__dim" style={{ flexBasis: '100%' }}>
+              {j.detail || j.area || j.bounds || ''}{when ? ` · ${when}` : ''}
+            </span>
             <span style={{ flex: 1 }} />
             <button type="button" className="btn btn--ghost btn--sm" title="Cancel / remove" onClick={() => { cancelMapBuild(j.id).then(load); }}>✕</button>
           </div>
-        ))}
+        );
+      })}
 
-        {/* ---- Packages ---- */}
-        <div className="studio-panel__sec">Packages · {packages.length}</div>
-        {packages.length === 0 && <div className="studio-panel__note">No vector packages yet.</div>}
-        {packages.map((p) => (
-          <div key={p.name} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'package', p)}>
-            <span className="data-table__mono">{p.name}</span>
-            <span className="studio-panel__dim">{fmtBytes(p.sizeBytes)}</span>
-            <span style={{ flex: 1 }} />
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => {
-              // eslint-disable-next-line no-alert
-              if (window.confirm(`Delete package "${p.name}"?`)) deleteMapPackage(p.name).then(load);
-            }}>Delete</button>
-          </div>
-        ))}
+      {/* ---- Packages ---- */}
+      <div className="studio-panel__sec">Packages · {packages.length}</div>
+      {packages.length === 0 && <div className="studio-panel__note">No vector packages yet.</div>}
+      {packages.map((p) => (
+        <div key={p.name} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'package', p)}>
+          <span className="data-table__mono">{p.name}</span>
+          <span className="studio-panel__dim">{fmtBytes(p.sizeBytes)}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => {
+            // eslint-disable-next-line no-alert
+            if (window.confirm(`Delete package "${p.name}"?`)) deleteMapPackage(p.name).then(load);
+          }}>Delete</button>
+        </div>
+      ))}
 
-        {/* ---- Tile sources ---- */}
-        <div className="studio-panel__sec">Tile sources · {sources.length}</div>
-        {sources.map((s) => (
-          <div key={s.id} className="studio-panel__row">
-            <span className="data-table__mono">{s.id}</span>
-            <span className="studio-panel__dim">{s.label}</span>
-          </div>
-        ))}
-      </div>
+      {/* ---- Tile sources ---- */}
+      <div className="studio-panel__sec">Tile sources · {sources.length}</div>
+      {sources.map((s) => (
+        <div key={s.id} className="studio-panel__row">
+          <span className="data-table__mono">{s.id}</span>
+          <span className="studio-panel__dim">{s.label}</span>
+        </div>
+      ))}
 
       {menu && (
         <div className="map-menu" style={{ position: 'fixed', left: menu.x, top: menu.y, zIndex: 60 }}>
@@ -308,6 +320,6 @@ export default function MapStudioTool({ open, map, onClose }) {
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

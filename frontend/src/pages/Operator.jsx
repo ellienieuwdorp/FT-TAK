@@ -43,6 +43,7 @@ export default function Operator({
   // Phones/small tablets start with the roster collapsed — the map is the point.
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 820);
   const mapHandle = useRef(null); // live maplibre map (for roster "Go to")
+  const [mapObj, setMapObj] = useState(null); // reactive handle for tools that need the map (Map Studio draw)
   const [chatTarget, setChatTarget] = useState(null); // { uid, callsign, ts } → Comms preselect
 
   const handleGoTo = useCallback((m) => {
@@ -108,7 +109,7 @@ export default function Operator({
       <TakMap
         members={mapMembers}
         markers={mapMarkers}
-        onReady={(m) => { mapHandle.current = m; }}
+        onReady={(m) => { mapHandle.current = m; setMapObj(m); }}
         onDeleteMarker={onDeleteMarker}
         missions={missions}
         onMissionsChanged={onMissionsChanged}
@@ -177,7 +178,7 @@ export default function Operator({
         </span>
       </div>
 
-      <MapSearch mapRef={mapHandle} onGoTo={handleGoTo} />
+      <MapSearch mapRef={mapHandle} onGoTo={handleGoTo} members={members} markers={markers} />
 
       <Timeline onReplayChange={handleReplayChange} />
 
@@ -202,6 +203,7 @@ export default function Operator({
         onCancelAlert={onCancelAlert}
         onChatWith={handleChatWith}
         onGoTo={handleGoTo}
+        map={mapObj}
       />
 
       <Comms chat={chat} cotEvents={cotEvents} audit={audit} onSent={onChatSent} members={members} chatTarget={chatTarget} onGoTo={handleGoTo} />

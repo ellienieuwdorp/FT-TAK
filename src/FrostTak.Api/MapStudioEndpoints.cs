@@ -204,12 +204,13 @@ public static class MapStudioEndpoints
         foreach (var statusFile in Directory.EnumerateFiles(jobsDir, "*.status"))
         {
             var id = Path.GetFileNameWithoutExtension(statusFile);
-            string? state = null, detail = null;
+            string? state = null, detail = null, at = null;
             try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(statusFile));
                 state = doc.RootElement.TryGetProperty("state", out var s) ? s.GetString() : null;
                 detail = doc.RootElement.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                at = doc.RootElement.TryGetProperty("at", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
             }
             catch { /* mid-write — skip this tick */ }
 
@@ -228,7 +229,7 @@ public static class MapStudioEndpoints
                 catch { /* skip */ }
             }
 
-            jobs.Add(new { id, name = name ?? id, state = state ?? "unknown", detail, area, bounds });
+            jobs.Add(new { id, name = name ?? id, state = state ?? "unknown", detail, at, area, bounds });
         }
 
         return jobs;

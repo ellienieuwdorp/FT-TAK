@@ -42,6 +42,7 @@ import {
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
 import RosterTools from './RosterTools.jsx';
+import MapStudioContent from './MapStudioTool.jsx';
 import { casevacUrgency } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { feedGlyph } from '../feedIcons.js';
@@ -884,6 +885,7 @@ export default function Roster({
   onCancelAlert,
   onChatWith,
   onGoTo,
+  map,
 }) {
   const [tab, setTab] = useState('members');
   // One right-click menu for every row type: { kind: 'member'|'marker'|'fence'|'casevac', item, x, y }.
@@ -1508,6 +1510,7 @@ export default function Roster({
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
+    { id: 'mapstudio', label: 'Studio' },
     ...(activeAlerts.length > 0
       ? [{ id: 'alerts', label: 'Alerts', count: activeAlerts.length, alert: true }]
       : []),
@@ -2069,6 +2072,11 @@ export default function Roster({
           </>
         ) : tab === 'tools' ? (
           <RosterTools onShowPackages={() => setTab('packages')} onGoTo={onGoTo} />
+        ) : tab === 'mapstudio' ? (
+          <>
+            <div className="roster__section-head">Map Studio</div>
+            <MapStudioContent map={map} />
+          </>
         ) : tab === 'casevac' ? (
           <>
             <div className="roster__section-head roster__section-head--alert">
