@@ -681,6 +681,12 @@ export function packageOfflineMap(id) {
   return sendJson('POST', `/offlinemaps/${encodeURIComponent(id)}/package`);
 }
 
+/** Attach a finished map's data package to a mission (name or id), publishing
+ *  the package first if needed → { mission, job }. Subscribed EUDs pull it. */
+export function attachOfflineMapToMission(id, mission) {
+  return sendJson('POST', `/offlinemaps/${encodeURIComponent(id)}/mission`, { mission });
+}
+
 /** Download the finished MBTiles (authenticated). */
 export function downloadOfflineMap(id, name) {
   return downloadPath(`/offlinemaps/${encodeURIComponent(id)}/file`, `${name || 'offline-map'}.mbtiles`);
@@ -797,6 +803,30 @@ export function updateApiKey(id, body) {
 
 export function deleteApiKey(id) {
   return sendJson('DELETE', `/apikeys/${encodeURIComponent(id)}`);
+}
+
+// ---- CoT gateways (mesh/radio edge links, Admin → Gateways) ---------------
+
+/** [{ id, name, type, enabled, health, lastHeartbeat, version, config, status }].
+ * health: 'online' | 'degraded' | 'offline'. config is the remotely-managed,
+ * type-specific settings the gateway daemon polls for. */
+export function getGateways() {
+  return getJson('/gateways');
+}
+
+/** Create a gateway; the response body carries { gateway, apiKey (plaintext,
+ * once), installCommand } — the one-shot `curl … | sudo sh` install line. */
+export function createGateway(body) {
+  return sendJson('POST', '/gateways', body);
+}
+
+/** Patch { name?, enabled?, config? } — config is the remote-managed settings. */
+export function updateGateway(id, body) {
+  return sendJson('PUT', `/gateways/${encodeURIComponent(id)}`, body);
+}
+
+export function deleteGateway(id) {
+  return sendJson('DELETE', `/gateways/${encodeURIComponent(id)}`);
 }
 
 // ---- device profiles (preferences pushed to TAK devices) ------------------

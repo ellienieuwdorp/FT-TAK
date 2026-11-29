@@ -42,6 +42,7 @@ export function startRealtime(handlers = {}) {
   if (handlers.onCot) connection.on('cot', handlers.onCot);
   if (handlers.onEvent) connection.on('event', handlers.onEvent);
   if (handlers.onAudit) connection.on('audit', handlers.onAudit);
+  if (handlers.onGateway) connection.on('gateway', handlers.onGateway);
 
   connection.onreconnecting(() => setState('reconnecting'));
   connection.onreconnected(() => setState('connected'));

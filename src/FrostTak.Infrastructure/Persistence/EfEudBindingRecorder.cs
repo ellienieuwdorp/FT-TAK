@@ -62,6 +62,23 @@ public sealed class EfEudBindingRecorder(IDbContextFactory<TakDbContext> factory
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task<string?> UidForCertSerialAsync(string certSerial, CancellationToken ct)
+    {
+        var target = Normalize(certSerial);
+        if (target is null)
+        {
+            return null;
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // Serials differ in case/leading zeros between the handshake and the
+        // issuance record (same reason RecordCertEudAsync matches in memory);
+        // the cert table is one row per enrolled device, so this scan is cheap.
+        return (await db.IssuedCertificates.ToListAsync(ct))
+            .FirstOrDefault(c => !string.IsNullOrEmpty(c.EudUid) && Normalize(c.SerialNumber) == target)
+            ?.EudUid;
+    }
+
     private void BindEud(TakDbContext db, StoredEud? row, string eudUid, string username, string? remoteIp = null)
     {
         if (row is null)

@@ -5,6 +5,7 @@
 // are servable at /api/mapstudio/tiles/<name>/{z}/{x}/{y}.pbf.
 
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import {
@@ -35,6 +36,7 @@ export default function MapStudio() {
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const navigate = useNavigate();
 
   const load = async () => {
     const [s, j, p] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages()]);
@@ -73,6 +75,22 @@ export default function MapStudio() {
     setBusy(false);
     if (res.ok) { setFeedback({ ok: true, msg: `Build "${res.body?.name}" queued.` }); load(); }
     else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
+  };
+
+  // Hand this area to Offline Maps, which builds the raster MBTiles ATAK
+  // actually imports (Map Studio's own output is vector — web-only). ATAK maps
+  // are raster, so this needs a bounds box, not a Geofabrik region.
+  const makeAtakMap = () => {
+    setFeedback(null);
+    const b = form.bounds.trim();
+    if (form.mode !== 'bounds' || !/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(b)) {
+      setFeedback({ ok: false, msg: 'Set Source to "Bounds box" and enter minLon,minLat,maxLon,maxLat — ATAK basemaps are raster tiles built from an area.' });
+      return;
+    }
+    const [minLon, minLat, maxLon, maxLat] = b.split(',').map(Number);
+    navigate('/admin/offlinemaps', {
+      state: { prefill: { name: form.name.trim() || 'atak-map', minLon, minLat, maxLon, maxLat } },
+    });
   };
 
   const removeBuild = async (id) => { await cancelMapBuild(id); load(); };
@@ -121,6 +139,14 @@ export default function MapStudio() {
                 <button className="btn" type="button" disabled={busy} onClick={build}>
                   {busy ? 'Queuing…' : 'Build map'}
                 </button>
+                <button
+                  className="btn btn--ghost"
+                  type="button"
+                  onClick={makeAtakMap}
+                  title="Build a raster MBTiles for ATAK from this area via Offline Maps — then download it, publish a data package, or push it straight to a mission"
+                >
+                  Make ATAK map
+                </button>
                 {feedback && (
                   <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>
                     {feedback.msg}
@@ -128,9 +154,11 @@ export default function MapStudio() {
                 )}
               </div>
               <p className="note">
-                Builds run in the Map Builder sidecar (Planetiler). Output is vector tiles with
+                Builds run in the Map Builder sidecar (Planetiler). Output is <b>vector</b> tiles with
                 building heights — enable <b>3D Buildings</b> on the map once a package is ready.
-                Large regions take minutes and need disk + RAM.
+                For an <b>ATAK basemap</b>, use <b>Make ATAK map</b>: it hands this area to Offline Maps,
+                which builds a raster <code>.mbtiles</code> ATAK imports — and can publish it as a data
+                package or push it to a mission on the fly. Large regions take minutes and need disk + RAM.
               </p>
             </div>
           </Panel>
@@ -176,7 +204,7 @@ export default function MapStudio() {
                   <span className="data-table__mono">{p.name}</span>
                   <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
                   <span style={{ flex: 1 }} />
-                  <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/0/0/0.pbf`} target="_blank" rel="noopener" title="Tile endpoint">tiles</a>
+                  <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
                   <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removePackage(p.name)}>Delete</button>
                 </div>
               ))}

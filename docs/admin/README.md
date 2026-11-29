@@ -18,12 +18,14 @@ screenshot, the workflows the page supports, and the REST API behind it.
 | [Data Packages](./data-packages.md) | Upload, build, explore, scope, and delete the ATAK mission-package zips the server offers to devices. |
 | [Import](./import.md) | Universal importer: upload KMZ/KML, CoT, map sources, data packages or folders, then route each item where it belongs. |
 | [Map Sources](./map-sources.md) | Manage ATAK-compatible tile sources: add, import/export customMapSource XML, and feed them to EUDs or data packages. |
+| [Map Studio](./map-studio.md) | Built-in tile studio: build custom vector map packages (Planetiler sidecar) that drive the web map's 3D Buildings, or stage an ATAK basemap. |
 | [Offline Maps](./offline-maps.md) | Bulk-download map areas to MBTiles for disconnected ops — sideload, publish as data packages, or serve the web map. |
 | [Elevation](./elevation.md) | Build RBAC-scoped DTED elevation data packages from the Copernicus GLO-30 DEM for any bounding box. |
 | [Packages](./packages.md) | Built-in ATAK update server: upload plugin/app APKs, auto-install on enrollment/connection, served via product.infz. |
 | [Device Profiles](./device-profiles.md) | Push ATAK preference entries to devices at enrollment or on connect, scoped by group, device UID, or fleet-wide. |
 | [Users](./users.md) | Create, role-assign, disable, and delete console accounts, and download per-user ATAK/iTAK connection packages. |
 | [Access Control](./access-control.md) | Channels, groups, and per-user IN/OUT grants that decide which CoT traffic reaches which users. |
+| [Dispatch](./dispatch.md) | Per-device channel control: exclude a single EUD from a channel its owner holds, and watch devices re-select channels live. |
 | [API Keys](./api-keys.md) | Mint, disable, and delete long-lived `ftk_` API keys for scripts and integrations; plaintext shown once. |
 | [Network](./network.md) | Port firewall, IP allowlists, service ports, and HTTPS certificates (self-signed, Let's Encrypt, or custom) per listener. |
 | [Security Map](./security-map.md) | User → EUD → certificate accountability view with cross-linked pivots, unowned-credential audit and in-place revocation. |
@@ -34,6 +36,7 @@ screenshot, the workflows the page supports, and the REST API behind it.
 | [Docs](./docs.md) | In-console reader for the project's shipped Markdown docs, served from the running build itself. |
 | [EUDs](./euds.md) | Live roster of connected TAK devices with presence, owner accounts, certificate bindings, and roster delete. |
 | [Meshtastic](./meshtastic.md) | Registry of Meshtastic LoRa mesh channels — decode share URLs into stored channels and mint PSKs. |
+| [Gateways](../cot-gateway.md) | Remotely-managed CoT gateways (first type: Meshtastic) that register, heartbeat, and pull config from the server — health and status live. |
 | [Geofences](./geofences.md) | Server-side monitored regions that log crossings and broadcast TAK emergencies — evaluation ATAK alone can't do. |
 | [Alerts](./alerts.md) | Live emergency-beacon board: watch active b-a-* alerts with callsign/type/location and cancel them server-side. |
 | [CasEvac](./casevac.md) | 9-line MEDEVAC requests: list and inspect reports, raise a CasEvac that opens natively in ATAK, delete with fan-out. |

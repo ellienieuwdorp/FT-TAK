@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using FrostTak.Domain.Access;
 using FrostTak.Domain.DataPackages;
 using FrostTak.Domain.Federation;
+using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Identity;
 using FrostTak.Domain.Meshtastic;
 using FrostTak.Domain.Missions;
@@ -67,6 +68,8 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
     public DbSet<AuthToken> AuthTokens => Set<AuthToken>();
 
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+
+    public DbSet<Gateway> Gateways => Set<Gateway>();
 
     public DbSet<IssuedCertificate> IssuedCertificates => Set<IssuedCertificate>();
 
@@ -136,6 +139,7 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
         b.Entity<User>(e => { e.ToTable("users"); e.HasKey(x => x.Id); });
         b.Entity<AuthToken>(e => { e.ToTable("auth_tokens"); e.HasKey(x => x.Id); });
         b.Entity<ApiKey>(e => { e.ToTable("api_keys"); e.HasKey(x => x.Id); e.HasIndex(x => x.KeyHash).IsUnique(); });
+        b.Entity<Gateway>(e => { e.ToTable("gateways"); e.HasKey(x => x.Id); e.HasIndex(x => x.ApiKeyId); e.HasIndex(x => x.LastHeartbeat); });
         b.Entity<IssuedCertificate>(e => { e.ToTable("issued_certificates"); e.HasKey(x => x.Id); });
         b.Entity<OtsGroupMember>(e => { e.ToTable("ots_group_members"); e.HasKey(x => x.Id); e.HasIndex(x => x.Username); });
         b.Entity<OtsQrToken>(e => { e.ToTable("ots_qr_tokens"); e.HasKey(x => x.Id); });

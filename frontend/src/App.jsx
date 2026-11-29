@@ -35,6 +35,7 @@ import Geofences from './pages/admin/Geofences.jsx';
 import Casevac from './pages/admin/Casevac.jsx';
 import Videos from './pages/admin/Videos.jsx';
 import Meshtastic from './pages/admin/Meshtastic.jsx';
+import Gateways from './pages/admin/Gateways.jsx';
 import VideoRecordings from './pages/admin/VideoRecordings.jsx';
 import MapSources from './pages/admin/MapSources.jsx';
 import Security from './pages/admin/Security.jsx';
@@ -563,6 +564,9 @@ export default function App() {
         window.dispatchEvent(new CustomEvent('fttak:cot-event', { detail: e }));
       },
       onAudit: (a) => a?.id && setAudit((prev) => [a, ...prev].slice(0, 200)),
+      // Gateway status pushes: re-announce on window so the roster GATEWAYS tab
+      // refetches live (same zero-prop-drilling pattern as cot-event above).
+      onGateway: (g) => window.dispatchEvent(new CustomEvent('fttak:gateways-changed', { detail: g })),
     });
     return () => {
       clearTimeout(cotBatchRef.current.timer);
@@ -720,6 +724,7 @@ export default function App() {
               <Route index element={<Dashboard />} />
               <Route path="devices" element={<Devices />} />
               <Route path="meshtastic" element={<Meshtastic />} />
+              <Route path="gateways" element={<Gateways />} />
               <Route path="missions" element={<Missions />} />
               <Route path="federations" element={<Federations />} />
               <Route path="datapackages" element={<DataPackages />} />

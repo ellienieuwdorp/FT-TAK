@@ -107,6 +107,13 @@ const SOURCES = {
     maxzoom: 19,
     attribution: 'Esri, Maxar',
   },
+  topo: {
+    type: 'raster',
+    tiles: [tileProxyUrl('topo')],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: 'Esri, USGS, NOAA — topographic',
+  },
   [TERRAIN_SOURCE]: {
     type: 'raster-dem',
     tiles: [tileProxyUrl('terrarium')],
@@ -125,35 +132,37 @@ const SOURCES = {
  */
 function applyTerrain(map, on) {
   if (!map) return;
-  // MapLibre defers the style load to the animation frame after construction,
-  // so an early 3D/3D+ restore (saved view on refresh) can reach here before
-  // the style is ready — setTerrain would throw "Style is not done loading".
-  // Queue to the load event instead of relying on the catch to swallow it, so
-  // the terrain actually applies once the style settles.
-  if (!map.isStyleLoaded()) {
-    map.once('load', () => applyTerrain(map, on));
+  // setTerrain only needs the style PARSED (style._loaded) — NOT every source
+  // loaded. isStyleLoaded() is the stricter "all sources loaded" check, which is
+  // routinely false right after the load handler adds the shape/track geojson
+  // sources (a refresh with 3D saved), and while a live-CoT setData or the DEM's
+  // own tile reload is in flight (a 2D⇄3D toggle during live data). Gating on it
+  // sent those re-applies into map.once('load') — a listener that has ALREADY
+  // fired and never runs again — so terrain silently never re-applied after the
+  // first time: flat-but-tilted map on refresh, and terrain not coming back on
+  // 2D→3D→2D→3D. Apply directly (setTerrain throws only when the style isn't
+  // parsed yet, BEFORE mutating anything); defer to 'load' only in that case.
+  try {
+    map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
+  } catch {
+    map.once('load', () => applyTerrain(map, on)); // pre-first-load only; 'load' still fires
     return;
   }
   try {
-    map.setTerrain(on ? { source: TERRAIN_SOURCE, exaggeration: TERRAIN_EXAGGERATION } : null);
-    try {
-      map.setSky(
-        on
-          ? {
-              'sky-color': '#0a1626',
-              'horizon-color': '#8aa0b6',
-              'fog-color': '#c7d4e0',
-              'sky-horizon-blend': 0.6,
-              'horizon-fog-blend': 0.55,
-              'fog-ground-blend': 0.1,
-            }
-          : undefined
-      );
-    } catch {
-      /* setSky unavailable on this build — terrain still renders */
-    }
-  } catch (err) {
-    console.warn('3D terrain toggle failed', err);
+    map.setSky(
+      on
+        ? {
+            'sky-color': '#0a1626',
+            'horizon-color': '#8aa0b6',
+            'fog-color': '#c7d4e0',
+            'sky-horizon-blend': 0.6,
+            'horizon-fog-blend': 0.55,
+            'fog-ground-blend': 0.1,
+          }
+        : undefined
+    );
+  } catch {
+    /* setSky unavailable on this build — terrain still renders */
   }
 }
 
@@ -175,9 +184,16 @@ function applyBuildings(map, names) {
     const onReady = () => {
       if (!map.isStyleLoaded()) return;
       map.off('styledata', onReady);
+      map.off('idle', onReady);
       applyBuildings(map, names);
     };
-    map.on('styledata', onReady);
+    map.on('styledata', onReady);   // fast path: style parsed (plain refresh)
+    // Switching INTO 3D turns terrain on (setTerrain), which leaves
+    // isStyleLoaded() transiently false while DEM tiles load — and that settle
+    // fires 'idle'/'sourcedata', NOT 'styledata'. Without this listener the
+    // AUTO buildings apply deferred here on the mode switch would never fire,
+    // so 3D buildings only ever appeared on a manual (post-settle) select.
+    map.on('idle', onReady);
     return;
   }
   const want = Array.isArray(names) ? names : [];
@@ -223,6 +239,7 @@ const BASEMAPS = [
   { id: 'street', label: 'Street', icon: '🗺', source: 'osm', paint: {} },
   { id: 'dark', label: 'Dark', icon: '🌙', source: 'osm', paint: { 'raster-brightness-max': 0.7, 'raster-saturation': -0.35 } },
   { id: 'satellite', label: 'Satellite', icon: '🛰', source: 'esri', paint: {} },
+  { id: 'topo', label: 'Topo', icon: '🏔', source: 'topo', paint: {} },
 ];
 const DEFAULT_BASE = 'street';
 
@@ -1309,10 +1326,10 @@ function MarkerForm({ draft, onClose, onDone }) {
 // The Layers-panel "Download new area" flow: after the admin drags a box, this
 // dialog picks source/zooms, shows the server's tile estimate, and queues the
 // download (it lands in Admin → Offline Maps, and in the Layers panel when done).
-function AreaDownloadForm({ area, onClose }) {
+function AreaDownloadForm({ area, defaultSource, onClose }) {
   const [name, setName] = useState('');
   const [sources, setSources] = useState([]);
-  const [source, setSource] = useState('osm');
+  const [source, setSource] = useState(defaultSource || 'osm');
   const [minZoom, setMinZoom] = useState('10');
   const [maxZoom, setMaxZoom] = useState('14');
   const [estimate, setEstimate] = useState(null);
@@ -1728,6 +1745,7 @@ export default function TakMap({
   const [viewBounds, setViewBounds] = useState(null); // viewport + render margin
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [areaDraft, setAreaDraft] = useState(null); // bbox picked with the download-area tool
+  const [areaSource, setAreaSource] = useState(null); // source preselected when the area tool was armed (e.g. 'terrarium' for terrain)
   const [activeBase, setActiveBase] = useState(savedBase()); // selected layer id
   const menuElRef = useRef(null);
   const openMenuRef = useRef(null); // map-level opener (map/shape targets)
@@ -3899,6 +3917,23 @@ export default function TakMap({
               Drapes any base map over real elevation. Pairs with satellite or topo.
               In 3D, aircraft and vessels render as 3D models; 3D+ models units and markers too.
             </div>
+            {isAdminUser && (
+              <button
+                type="button"
+                className="btn btn--sm"
+                style={{ width: '100%', marginTop: 8 }}
+                title="Download this area's elevation (DEM) tiles so 3D terrain works offline — and package it for ATAK"
+                onClick={() => {
+                  toggleLayers(false);
+                  setAddMode(false);
+                  setDraft(null);
+                  setAreaSource('terrarium'); // the DEM tile-proxy source id (TileProxyEndpoints alias)
+                  setSelectMode('area');
+                }}
+              >
+                ⤓ Save terrain offline — drag a box
+              </button>
+            )}
           </div>
 
           <div className="layers-grp">
@@ -4070,12 +4105,13 @@ export default function TakMap({
               {isAdminUser && (
                 <button
                   type="button"
-                  className="layers-panel__add"
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                  className="btn btn--sm"
+                  style={{ width: '100%', marginTop: 6 }}
                   onClick={() => {
                     toggleLayers(false);
                     setAddMode(false);
                     setDraft(null);
+                    setAreaSource(null); // pick any source in the form (defaults to OSM)
                     setSelectMode('area');
                   }}
                 >
@@ -4090,7 +4126,7 @@ export default function TakMap({
       )}
 
 
-      {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
+      {areaDraft && <AreaDownloadForm area={areaDraft} defaultSource={areaSource} onClose={() => setAreaDraft(null)} />}
 
       {draft && (
         <MarkerForm key={draft.id} draft={draft} onClose={exitPlacement} onDone={exitPlacement} />

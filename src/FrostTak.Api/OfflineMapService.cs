@@ -3,10 +3,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
+using FrostTak.Api.Events;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
+using FrostTak.Application.Messaging;
 using FrostTak.Application.Options;
+using FrostTak.Application.Ports;
 using FrostTak.Domain.DataPackages;
+using FrostTak.Domain.Missions;
 using FrostTak.Infrastructure.Persistence;
 
 namespace FrostTak.Api;
@@ -44,6 +48,18 @@ public sealed class OfflineMapJob
 
     /// <summary>Set once the job was published as a data package.</summary>
     public string? PackageId { get; set; }
+
+    /// <summary>Who queued it — actor for the audit trail and the mission author on auto-attach.</summary>
+    public string? CreatedBy { get; set; }
+
+    /// <summary>Publish a data package automatically once the download finishes.</summary>
+    public bool AutoPackage { get; set; }
+
+    /// <summary>Mission (name or id) to attach the package to on completion; implies <see cref="AutoPackage"/>.</summary>
+    public string? AutoMission { get; set; }
+
+    /// <summary>Mission the package was last attached to (for UI feedback).</summary>
+    public string? MissionName { get; set; }
 }
 
 /// <summary>
@@ -57,7 +73,10 @@ public sealed class OfflineMapJob
 /// One job runs at a time; progress is persisted so the queue survives a
 /// restart (an interrupted job re-runs, cheap thanks to the primed cache).
 /// </summary>
-public sealed class OfflineMapService(FtTakOptions options, ISystemClock clock, ILogger<OfflineMapService> logger)
+public sealed class OfflineMapService(
+    FtTakOptions options, ISystemClock clock, ILogger<OfflineMapService> logger,
+    IAdminStore<DataPackage> packageStore, IAdminStore<Mission> missionStore,
+    MissionDataService missionData, ICotBroker cotBroker, ICotStore cotStore, AuditLog audit)
     : BackgroundService
 {
     /// <summary>Refuse jobs bigger than this many tiles — keeps a fat-fingered
@@ -97,9 +116,11 @@ public sealed class OfflineMapService(FtTakOptions options, ISystemClock clock, 
     }
 
     public OfflineMapJob Enqueue(string name, string source, string sourceLabel, string contentType,
-        int minZoom, int maxZoom, double minLat, double minLon, double maxLat, double maxLon)
+        int minZoom, int maxZoom, double minLat, double minLon, double maxLat, double maxLon,
+        string? createdBy = null, bool autoPackage = false, string? autoMission = null)
     {
         var (tiles, _) = Estimate(minZoom, maxZoom, minLat, minLon, maxLat, maxLon);
+        var mission = string.IsNullOrWhiteSpace(autoMission) ? null : autoMission.Trim();
         var job = new OfflineMapJob
         {
             Id = Guid.NewGuid().ToString("N")[..12],
@@ -115,6 +136,10 @@ public sealed class OfflineMapService(FtTakOptions options, ISystemClock clock, 
             MaxLon = maxLon,
             TilesTotal = tiles,
             CreatedAt = clock.UtcNow,
+            CreatedBy = createdBy,
+            // Attaching to a mission needs a package, so a mission choice implies one.
+            AutoPackage = autoPackage || mission is not null,
+            AutoMission = mission,
         };
         _jobs.Add(job);
         _queue.Writer.TryWrite(job.Id);
@@ -366,6 +391,107 @@ public sealed class OfflineMapService(FtTakOptions options, ISystemClock clock, 
         return pkg;
     }
 
+    /// <summary>
+    /// Returns the job's data package, publishing one first if it was never
+    /// packaged (or the package has since been deleted). Lets "add to mission"
+    /// and auto-delivery work in one step — no separate Publish click.
+    /// </summary>
+    public async Task<DataPackage> EnsurePackageAsync(OfflineMapJob job, CancellationToken ct)
+    {
+        if (job.PackageId is { Length: > 0 } id)
+        {
+            var existing = await packageStore.GetAsync(id, ct);
+            if (existing is not null)
+            {
+                return existing;
+            }
+        }
+
+        return await PublishPackageAsync(job, packageStore, ct);
+    }
+
+    /// <summary>
+    /// Publishes the map as a data package if needed, then records an ADD_CONTENT
+    /// change on the named mission and pushes the mission-change CoT so subscribed
+    /// EUDs pull it over sync (no blob copy — sync resolves the package hash).
+    /// Returns the mission name, or null if no mission matches.
+    /// </summary>
+    public async Task<string?> AttachToMissionAsync(
+        OfflineMapJob job, string missionNameOrId, string actor, CancellationToken ct)
+    {
+        var wanted = (missionNameOrId ?? "").Trim();
+        if (wanted.Length == 0)
+        {
+            return null;
+        }
+
+        var mission = (await missionStore.ListAsync(ct)).FirstOrDefault(m =>
+            string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase) || m.Id == wanted);
+        if (mission is null)
+        {
+            return null;
+        }
+
+        var pkg = await EnsurePackageAsync(job, ct);
+        if (pkg.Hash is not { Length: > 0 } hash)
+        {
+            return null;
+        }
+
+        missionData.RecordChange(new MissionChangeEntry(
+            "ADD_CONTENT", mission.Name, mission.Id, clock.UtcNow, actor, null, hash));
+        await MissionChangeBroadcaster.PushAsync(
+            cotBroker, cotStore, clock, mission, "ADD_CONTENT", hash, actor, ct);
+
+        _jobs.Update(j => j.Id == job.Id, j =>
+        {
+            j.MissionName = mission.Name;
+            return j;
+        });
+        audit.Record(actor, "offlinemap.mission.attach", job.Name,
+            $"package {pkg.Name} → mission {mission.Name}");
+        return mission.Name;
+    }
+
+    /// <summary>
+    /// On-the-fly delivery once the tiles are down: optionally publish the data
+    /// package and/or attach it to a mission (both chosen at create time). A
+    /// failure here never fails the map — it is already built and downloadable;
+    /// we just log so the operator can retry the delivery from the UI.
+    /// </summary>
+    private async Task ApplyDestinationsAsync(string id, CancellationToken ct)
+    {
+        var job = Get(id);
+        if (job is null || job.Status != "done" || (!job.AutoPackage && string.IsNullOrWhiteSpace(job.AutoMission)))
+        {
+            return;
+        }
+
+        var actor = string.IsNullOrWhiteSpace(job.CreatedBy) ? "system" : job.CreatedBy!;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(job.AutoMission))
+            {
+                var mission = await AttachToMissionAsync(job, job.AutoMission!, actor, ct);
+                if (mission is null)
+                {
+                    logger.LogWarning(
+                        "Offline map '{Name}': auto-attach mission '{Mission}' not found — package kept, attach from the UI",
+                        job.Name, job.AutoMission);
+                }
+            }
+            else if (job.AutoPackage)
+            {
+                var pkg = await EnsurePackageAsync(job, ct);
+                audit.Record(actor, "offlinemap.package", job.Name, $"auto-published {pkg.Name} on completion");
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Offline map '{Name}': post-completion delivery failed", job.Name);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Re-queue work that a restart interrupted; the primed tile cache makes
@@ -553,6 +679,10 @@ public sealed class OfflineMapService(FtTakOptions options, ISystemClock clock, 
         });
         logger.LogInformation("Offline map '{Name}' done: {Done} tiles ({Failed} failed), {Mb} MB",
             job.Name, done, failed, sizeBytes / 1024 / 1024);
+
+        // Deliver on the fly: publish the data package and/or attach it to the
+        // mission the operator chose when queuing this map.
+        await ApplyDestinationsAsync(job.Id, ct);
     }
 
     /// <summary>

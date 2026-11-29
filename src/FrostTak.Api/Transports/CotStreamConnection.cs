@@ -53,9 +53,11 @@ public sealed class CotStreamConnection(
     private volatile string? _selfCallsign;
     private volatile string? _selfUid;
 
-    // The EUD↔user/cert binding is persisted once per connection (first
-    // presence report with a known identity); repeats are redundant writes.
-    private bool _bindingRecorded;
+    // The device uid currently persisted as this connection's EUD↔cert/user
+    // binding. Tracks the last-recorded uid (not a bool) so a device that
+    // re-pairs to a NEW uid mid-session re-binds, while unchanged repeats stay
+    // redundant writes. Seeded from the cert binding at connect.
+    private string? _boundUid;
 
     // This connection's OUT channels (tagged on every event it publishes). The
     // IN side is evaluated per inbound event via channelRouting.Reaches. Keyed
@@ -70,6 +72,12 @@ public sealed class CotStreamConnection(
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var ct = link.Token;
+
+        // Seed the device identity from the enrollment cert (serial → uid) BEFORE
+        // the fan-out starts, so a client that never sends a parseable self-SA
+        // still rides its per-device channel overlay from the first event. A
+        // later self-SA (RecordSelfAsync) overrides this if the uid changed.
+        await SeedSelfUidFromCertAsync(ct);
 
         await using var subscription = broker.Subscribe();
         var writer = FanOutAsync(subscription, ct);
@@ -255,37 +263,64 @@ public sealed class CotStreamConnection(
         return true;
     }
 
-    private async Task RecordSelfAsync(CotEvent evt, CancellationToken ct)
+    // Resolve this connection's device uid from its client certificate (serial →
+    // uid, bound by a past presence report) so a receive-only client that never
+    // beacons still keys its per-device channel overlay. Best-effort, and only
+    // when the uid is not already known.
+    private async Task SeedSelfUidFromCertAsync(CancellationToken ct)
     {
-        // Learn this connection's own device uid from its position reports. The
-        // uid is what the per-device channel overlay (mutes) and Marti <dest>
-        // matching key on, and it rides EVERY self-SA — but ATAK's first report
-        // after a (re)connect can omit <contact callsign>, and the callsign
-        // requirement of IsPresenceReport must NOT stop us learning the uid.
-        // Otherwise the device keeps routing on the user's grants-only base set
-        // and IGNORES its per-device channel mutes (e.g. an AIS/ADS-B deselect)
-        // until a fully-formed SA arrives — which for some ATAK builds is never.
-        if (CotType.IsPresence(evt.Type) && !string.IsNullOrEmpty(evt.Uid))
+        if (_selfUid is not null || bindingRecorder is null || string.IsNullOrEmpty(certSerial))
         {
-            _selfUid = evt.Uid;
-            if (evt.Callsign is not null)
-            {
-                _selfCallsign = evt.Callsign;
-            }
+            return;
         }
 
-        // The EUD↔certificate/user binding (roster ownership) still needs the
-        // callsign (CN == username by the enrollment invariant) and a known
-        // identity, so gate the rest on a COMPLETE presence report: a TLS link
-        // knows its client-cert serial + CN; a plaintext link only has an
-        // identity after a verified <auth> frame (recorded in HandleAuthAsync).
-        if (!evt.IsPresenceReport || _bindingRecorded || bindingRecorder is null
+        try
+        {
+            var uid = await bindingRecorder.UidForCertSerialAsync(certSerial, ct);
+            if (!string.IsNullOrEmpty(uid))
+            {
+                _selfUid = uid;
+                _boundUid = uid; // already current — don't re-write it on the first SA
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "{Source} could not seed uid from cert binding", sourceId);
+        }
+    }
+
+    private async Task RecordSelfAsync(CotEvent evt, CancellationToken ct)
+    {
+        // Learn/refresh this connection's own device uid from its position
+        // reports — the key the per-device channel overlay (mutes) and Marti
+        // <dest> matching use. The uid rides EVERY self-SA; the callsign can lag
+        // (ATAK's first report after a (re)connect omits <contact>), and that
+        // must NOT stop us learning the uid, or the device routes on the user's
+        // grants-only base set and ignores its per-device channel mutes.
+        if (!CotType.IsPresence(evt.Type) || string.IsNullOrEmpty(evt.Uid))
+        {
+            return;
+        }
+
+        _selfUid = evt.Uid;
+        if (evt.Callsign is not null)
+        {
+            _selfCallsign = evt.Callsign;
+        }
+
+        // Persist the EUD↔cert/user binding so a FUTURE connection (even one that
+        // never sends a parseable SA) can seed its identity from the cert at
+        // connect — and refresh it if the uid changed. The owner name comes from
+        // the verified identity (cert CN / <auth> user), NOT the SA callsign, so
+        // a callsign-less report still binds. Written once per uid, so a device
+        // that re-pairs to a new uid mid-session re-binds.
+        if (bindingRecorder is null || _boundUid == evt.Uid
             || (certSerial is null && identity is null))
         {
             return;
         }
 
-        _bindingRecorded = true;
+        _boundUid = evt.Uid;
         try
         {
             if (certSerial is not null)

@@ -96,6 +96,10 @@ public static class AuthMiddleware
         // or any operator could grant themselves (or destroy) channels.
         "/api/channels",
         "/api/teams",
+        // Gateway CRUD is admin-only. The gateway-facing telemetry subpaths
+        // (register/heartbeat/config) authenticate with the gateway's own
+        // operator-role API key and are exempted below.
+        "/api/gateways",
     ];
 
     private static readonly string[] UnsafeMethods = ["POST", "PUT", "DELETE", "PATCH"];
@@ -125,6 +129,18 @@ public static class AuthMiddleware
             return false;
         }
 
+        // Gateway-facing telemetry (register/heartbeat/config) is authenticated
+        // by the gateway's own operator-role API key — authenticated is the bar,
+        // not administrator, so these are exempt from the /api/gateways admin
+        // write prefix. The handler resolves WHICH gateway from the key; a key
+        // can only ever touch its own gateway row.
+        if (path.Equals("/api/gateways/register", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/heartbeat", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/config", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         return AdminWritePrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -150,6 +166,14 @@ public static class AuthMiddleware
         path.StartsWith("/api/packages/", StringComparison.OrdinalIgnoreCase)
         && !path.StartsWith("/api/packages/upload", StringComparison.OrdinalIgnoreCase)
         && !path.StartsWith("/api/packages/manage", StringComparison.OrdinalIgnoreCase);
+
+    // The gateway installer (GET /api/gateways/{id}/install.sh) runs on a bare
+    // Pi with no session — it is public and self-gates on the per-gateway
+    // install token. ONLY this exact leaf is public; the admin /api/gateways
+    // CRUD and the telemetry subpaths keep their auth.
+    private static bool IsGatewayInstallPath(string path) =>
+        path.StartsWith("/api/gateways/", StringComparison.OrdinalIgnoreCase)
+        && path.EndsWith("/install.sh", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsOtsPath(string path) =>
         OtsExactPaths.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase))
@@ -187,7 +211,8 @@ public static class AuthMiddleware
             if (!path.StartsWith("/api/", StringComparison.Ordinal)
                 || PublicPaths.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase))
                 || PublicPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase))
-                || IsDeviceFacingPackagePath(path))
+                || IsDeviceFacingPackagePath(path)
+                || IsGatewayInstallPath(path))
             {
                 await next();
                 return;

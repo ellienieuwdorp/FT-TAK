@@ -36,6 +36,8 @@ import {
   deleteImageOverlay,
   restoreMissionItems,
   getVideos,
+  getGateways,
+  updateGateway,
   deleteVideo,
   sendVideo,
 } from '../api.js';
@@ -1000,6 +1002,18 @@ export default function Roster({
     return () => clearInterval(t);
   }, [tab]);
 
+  // CoT gateways: live health in the roster. App re-announces the hub 'gateway'
+  // push on fttak:gateways-changed; also poll every 15s so health flips to
+  // offline without a push. Same self-fetch pattern as the video tab above.
+  const [gateways, setGateways] = useState(null);
+  useEffect(() => {
+    const load = () => getGateways().then((l) => Array.isArray(l) && setGateways(l));
+    load();
+    window.addEventListener('fttak:gateways-changed', load);
+    const t = setInterval(load, 15000);
+    return () => { window.removeEventListener('fttak:gateways-changed', load); clearInterval(t); };
+  }, []);
+
   const broadcastVideoRow = async (v) => {
     const res = await sendVideo(v.id);
     setVideoFeedback({ id: v.id, ok: res.ok, label: res.ok ? 'SENT' : 'FAILED' });
@@ -1512,10 +1526,14 @@ export default function Roster({
     { id: 'markers', label: 'Markers', count: markerList.length },
     { id: 'missions', label: 'Missions', count: missionList.length },
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
-    { id: 'geofences', label: 'Fences', count: geofences.length },
+    { id: 'geofences', label: 'Geofences', count: geofences.length },
     { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
     { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
+    ...((gateways ?? []).length > 0
+      ? [{ id: 'gateways', label: 'Gateways', count: gateways.length,
+          alert: gateways.some((g) => g.health !== 'online') }]
+      : []),
     { id: 'channels', label: 'Channels', count: channelList.length },
     { id: 'tools', label: 'Tools' },
     { id: 'mapstudio', label: 'Map Studio' },
@@ -2073,6 +2091,54 @@ export default function Roster({
               ))
             )}
           </>
+        ) : tab === 'gateways' ? (
+          <>
+            <div className="roster__section-head">CoT Gateways</div>
+            {(gateways ?? []).length === 0 ? (
+              <div className="roster__empty">No gateways configured.</div>
+            ) : gateways.map((g) => {
+              const color = g.health === 'online' ? 'var(--status-ok, #35c3b0)'
+                : g.health === 'degraded' ? 'var(--status-warning, #e0a030)'
+                  : 'var(--status-fault, #ef4444)';
+              const located = Number.isFinite(g.config?.lat) && Number.isFinite(g.config?.lon);
+              const setHere = async () => {
+                const c = map?.getCenter?.();
+                if (!c) return;
+                // Admin-only server-side; preserve the rest of the config.
+                await updateGateway(g.id, { config: { ...(g.config || {}), lat: c.lat, lon: c.lng } });
+                window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+              };
+              return (
+                <div key={g.id} className="member obj-row"
+                  onContextMenu={(e) => { e.preventDefault(); openCtxMenu('gateway', g, e); }}>
+                  <span className="member__avatar" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <span style={{ width: 11, height: 11, borderRadius: '50%', background: color,
+                      boxShadow: g.health === 'online' ? `0 0 6px ${color}` : 'none' }} />
+                  </span>
+                  <div className="member__main">
+                    <div className="member__name">{g.name}</div>
+                    <div className="member__meta">
+                      <span>{g.type}</span>
+                      <span className="member__sep">•</span>
+                      <span>{g.health || 'unknown'}</span>
+                      {g.status?.nodes != null && (<><span className="member__sep">•</span><span>{g.status.nodes} nodes</span></>)}
+                      <span className="member__sep">•</span>
+                      <span>{g.lastHeartbeat ? `seen ${relativeTime(g.lastHeartbeat)}` : 'never seen'}</span>
+                    </div>
+                  </div>
+                  <div className="obj-actions">
+                    {located && (
+                      <button type="button" className="obj-btn" title="Go to on map"
+                        onClick={() => onGoTo?.({ lat: g.config.lat, lon: g.config.lon })}>⌖</button>
+                    )}
+                    <button type="button" className="obj-btn"
+                      title={located ? 'Move this gateway marker to the current map centre' : 'Place this gateway on the map at the current map centre (admin)'}
+                      onClick={setHere}>📍</button>
+                  </div>
+                </div>
+              );
+            })}
+          </>
         ) : tab === 'channels' ? (
           <>
             <div className="roster__section-head">Channels · Map Visibility</div>
@@ -2270,6 +2336,7 @@ export default function Roster({
             : kind === 'mission' ? `MISSION · ${item.name}`
             : kind === 'missionItem' ? (item.f.callsign || item.f.uid)
             : kind === 'overlay' ? `OVERLAY · ${item.name}`
+            : kind === 'gateway' ? `GATEWAY · ${item.name}`
             : item.callsign || item.uid;
           return (
             <div
@@ -2392,6 +2459,35 @@ export default function Roster({
                   </button>
                 </>
               )}
+              {kind === 'gateway' && (
+                <>
+                  {Number.isFinite(item.config?.lat) && Number.isFinite(item.config?.lon) && (
+                    <button type="button" className="member-menu__item"
+                      onClick={act(() => onGoTo?.({ lat: item.config.lat, lon: item.config.lon }))}>
+                      ◎ Go to on map
+                    </button>
+                  )}
+                  <button type="button" className="member-menu__item" onClick={act(async () => {
+                    const c = map?.getCenter?.();
+                    if (!c) return;
+                    await updateGateway(item.id, { config: { ...(item.config || {}), lat: c.lat, lon: c.lng } });
+                    window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+                  })}>
+                    📍 Set location to map centre
+                  </button>
+                  {Number.isFinite(item.config?.lat) && Number.isFinite(item.config?.lon) && (
+                    <button type="button" className="member-menu__item" onClick={act(async () => {
+                      await updateGateway(item.id, { config: { ...(item.config || {}), lat: null, lon: null } });
+                      window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+                    })}>
+                      ◌ Remove from map
+                    </button>
+                  )}
+                  <a className="member-menu__item" href="/admin/gateways" onClick={close}>
+                    ⚙ Configure in admin
+                  </a>
+                </>
+              )}
               {kind === 'mission' && (
                 <>
                   <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionExpanded?.(item.name))}>
@@ -2400,10 +2496,16 @@ export default function Roster({
                   <button type="button" className="member-menu__item" onClick={act(() => onToggleMissionHidden?.(item.name))}>
                     {hiddenMissions?.includes(item.name) ? '◉ Show on map' : '◌ Hide on map'}
                   </button>
-                  <button type="button" className="member-menu__item" onClick={act(() => {
-                    // Re-add: make sure it's visible, then re-sync its content so
-                    // the mission's markers/overlays are re-pulled onto the map.
+                  <button type="button" className="member-menu__item" onClick={act(async () => {
+                    // Re-add = actually re-PUBLISH the mission's items onto the
+                    // map: POST /missions/{name}/restore (empty uids = all items)
+                    // re-ingests each item's live-or-snapshotted CoT with a fresh
+                    // timestamp. Un-hiding + a metadata refresh alone never put
+                    // deleted/aged-out markers back — only re-ingestion does, so
+                    // the old handler (hidden-toggle + onMissionsChanged) looked
+                    // like a no-op for any mission whose markers weren't still live.
                     if (hiddenMissions?.includes(item.name)) onToggleMissionHidden?.(item.name);
+                    await restoreMissionItems(item.name, []);
                     onMissionsChanged?.();
                   })}>
                     ⟳ Re-add to map

@@ -40,6 +40,13 @@ work lands. Legend: ✅ done · 🔨 in progress · ⬜ planned.
 - ⬜ **Server-side tile cache / proxy** so map tiles are cached (offline-friendly)
 - ✅ Click-to-place markers (affiliation picker), live chat panel (history + send), marker delete — web UI + backend APIs
 - ✅ Shared operator notes (comms panel Notes channel): persisted `/api/notes` CRUD, author/admin-only edit+delete, 20s refresh poll, inline edit UI
+- ✅ **Map Studio** (operator map right-side sheet + roster tab; also an admin page): draw a bbox or pick a region (type-to-filter combobox), queue a background Planetiler build (resumable, live progress heartbeat) → offline MBTiles that are ATAK-packageable; also builds the 3D-buildings vector packages
+- ✅ **3D Buildings**: extruded OSM footprints with real heights, auto-on in 3D/3D+, draped over terrain + satellite, multi-select building packages, z13 extrusion gate, survives hard refresh — served from Map Studio buildings-only vector packages (`/api/mapstudio/tiles/{pkg}/{z}/{x}/{y}.pbf`)
+- ✅ **3D+ map mode**: 2D ⇄ 3D ⇄ 3D+ toggle; 3D+ adds instanced three.js models for air (`a-.-A-`) and sea/surface (`a-.-S-`) tracks with altitude stems over the 3D-terrain view (2D-only operators never download the three.js chunk)
+- ✅ **Topo basemap**: built-in topographic basemap + an offline/ATAK-packageable topo source, with "Save terrain offline" box-drag
+- ✅ **My Devices** (comms Channels panel): list every EUD you own and tune each device's per-channel IN/OUT individually; one shared channel order; web session shown; `__ANON__` rendered as `_ANON_`
+- ✅ Edit existing geofences (name / radius / trigger / active) — was create + delete only
+- ✅ Comms panel remembers the selected tab (`fttak.comms.tab`); roster "Go To" follows the target's live position
 
 ## Scheduled jobs
 - ✅ Job scheduler (`JobSchedulerService` + `JobRegistry`): per-minute pass runs enabled jobs whose interval elapsed; results/durations stamped on the job row
@@ -59,11 +66,13 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ✅ [Import](docs/admin/import.md) — drag-and-drop KMZ/KML/CoT/map-source/package/folder importer
 - ✅ [Map Sources](docs/admin/map-sources.md) — ATAK customMapSource manager with XML import/export
 - ✅ [Offline Maps](docs/admin/offline-maps.md) — MBTiles area downloads, import, publish as data packages
+- ✅ [Map Studio](docs/admin/map-studio.md) — build custom vector/MBTiles tile packages for an area (Geofabrik region or bbox) via the Planetiler sidecar; also the 3D-buildings packages
 - ✅ [Elevation](docs/admin/elevation.md) — DTED packages from Copernicus GLO-30 for a bounding box
 - ✅ [Packages](docs/admin/packages.md) — ATAK update server (APK upload, product.infz, auto-install flags)
 - ✅ [Device Profiles](docs/admin/device-profiles.md) — ATAK preference push at enrollment/connection
 - ✅ [Users](docs/admin/users.md) — accounts, roles, disable/delete, password reset, per-user connection packages
 - ✅ [Access Control](docs/admin/access-control.md) — channels, groups, per-user IN/OUT grants
+- ✅ [Dispatch](docs/admin/dispatch.md) — per-device channel control: exclude a single EUD from a channel its owner holds, without touching the account grant
 - ✅ [API Keys](docs/admin/api-keys.md) — long-lived `ftk_` keys for scripts and integrations
 - ✅ [Network](docs/admin/network.md) — port firewall, allowlists, service ports, per-listener certificates + built-in ACME
 - ✅ [Security Map](docs/admin/security-map.md) — user → EUD → certificate accountability with revocation
@@ -89,6 +98,7 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ✅ Changes journal (CREATE_MISSION / ADD_CONTENT / REMOVE_CONTENT with item details) + `secago` filtering
 - ✅ Map-item content association (`PUT/DELETE …/contents` uids) + live mission CoT feed (`GET …/cot`)
 - ✅ File/attachment sync: `/Marti/sync/upload|missionupload|content|missionquery|search` + `/Marti/api/sync/search|metadata/{hash}/tool` (wire-exact incl. PascalCase keys), hash-associated mission content with `contentResource` in the change feed
+- ✅ "Re-add to map" (roster Missions tab): re-publish a mission's items back onto the operator map (web + ATAK) to show + re-sync them
 - ⬜ Invitations, keywords, password, logs, guid-route aliases, `<dest mission>` stream routing
 
 ## Federation
@@ -106,6 +116,8 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 ## Access Control (RBAC)
 - ✅ Groups / roles create + list (backend + admin UI), default seed
 - ✅ Edit / delete roles (`PUT`/`DELETE /api/roles/{id}`; built-ins refused, holder-check guards future custom-role assignment — note `NormalizeRole` still coerces user roles to the three built-ins)
+- ✅ Searchable "+ Add member…" combobox (type-to-filter over candidate users) on the Access Control admin page
+- ✅ Dispatch: admins set any device's per-channel IN/OUT selection, with a recent channel-toggle activity feed
 - ⬜ Group-based CoT routing + data-package/mission visibility enforcement
 - ⬜ User ↔ group ↔ role assignment
 
@@ -150,6 +162,7 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ✅ Video streams: register/edit RTSP/RTMP/HLS/HTTPS feeds → ATAK video manager (`/Marti/vcm`, including ATAK-published feeds and `__video` CoT ingestion), inline browser preview; recordings playback/download/delete ([docs](docs/admin/video-streams.md))
 - ✅ Operator map video tool: left-rail feed/recordings panel with HLS player (hls.js), right-docked feed editor, "Place video feed here" context-menu item, camera (`b-i-v`) map markers with Watch/Broadcast/Send-to/Add-to-mission/Edit/Delete menu, roster Video tab; feeds broadcast to all, to a contact, into channels, or into missions
 - ✅ Mission restore-to-map: deleting a marker keeps it in its missions; "Removed from map" rows + `/api/missions/{name}/restore` re-ingest the stored or attach-time-snapshotted CoT
+- ✅ Video previews render through one shared stream player (hls.js), reused by the admin Video Streams page and the operator feed editor
 - ⬜ Embedded media server (MediaMTX) for ingest/restream
 - ✅ Meshtastic channel registry: share-URL decode, PSK generator ([docs](docs/admin/meshtastic.md))
 - ⬜ Meshtastic live bridge (mesh ↔ CoT traffic)
@@ -162,3 +175,4 @@ Every menu item has a screenshotted guide in [docs/admin/](docs/admin/README.md)
 - ✅ xUnit tests (domain + protocol)
 - ✅ Frontend container + nginx in compose
 - ✅ CI pipeline (GitHub Actions: dotnet build+test, frontend build, docker build)
+- ✅ **CoT Gateways**: register remote edge gateways (e.g. a Meshtastic bridge) that connect with a dedicated `ftk_` API key, report health over heartbeats, and poll remotely-managed config — admin page + operator roster tab

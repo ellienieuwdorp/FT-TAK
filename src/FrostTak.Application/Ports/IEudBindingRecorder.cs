@@ -23,4 +23,13 @@ public interface IEudBindingRecorder
     Task RecordCertEudAsync(
         string certSerial, string? commonName, string eudUid, CancellationToken ct,
         DateTimeOffset? notBefore = null, DateTimeOffset? notAfter = null, string? remoteIp = null);
+
+    /// <summary>
+    /// The device uid last bound to a client certificate (matched by normalized
+    /// serial), or null if that cert has no uid binding yet. Lets an mTLS
+    /// connection identify its device from the enrollment cert at connect —
+    /// before (or without) any self-SA — so per-device channel routing applies
+    /// even to a receive-only client that never beacons its position.
+    /// </summary>
+    Task<string?> UidForCertSerialAsync(string certSerial, CancellationToken ct);
 }

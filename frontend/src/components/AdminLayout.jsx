@@ -71,6 +71,7 @@ const NAV = [
   { to: '/admin/docs', icon: '📖', label: 'Docs' },
   { to: '/admin/devices', icon: '▤', label: 'EUDs' },
   { to: '/admin/meshtastic', icon: '⌁', label: 'Meshtastic' },
+  { to: '/admin/gateways', icon: '⟟', label: 'Gateways' },
   { to: '/admin/geofences', icon: '⬡', label: 'Geofences' },
   { to: '/admin/alerts', icon: '⚠', label: 'Alerts' },
   { to: '/admin/casevac', icon: '✚', label: 'CasEvac' },

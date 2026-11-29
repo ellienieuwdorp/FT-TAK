@@ -47,8 +47,9 @@ public static class OfflineMapEndpoints
             return Results.Ok(new { tiles, approxMb, maxTiles = OfflineMapService.MaxTilesPerJob });
         });
 
-        api.MapPost("", (CreateOfflineMapRequest req, HttpContext ctx, FtTakOptions options,
-            OfflineMapService maps, AuditLog audit) =>
+        api.MapPost("", async (CreateOfflineMapRequest req, HttpContext ctx, FtTakOptions options,
+            OfflineMapService maps, IAdminStore<Domain.Missions.Mission> missions, AuditLog audit,
+            CancellationToken ct) =>
         {
             if (!IsAdmin(ctx))
             {
@@ -71,10 +72,22 @@ public static class OfflineMapEndpoints
                 });
             }
 
+            // A chosen mission must exist up front, so the operator gets an
+            // immediate error rather than a silent no-op when the job finishes.
+            var mission = string.IsNullOrWhiteSpace(req.Mission) ? null : req.Mission.Trim();
+            if (mission is not null && !(await missions.ListAsync(ct)).Any(m =>
+                    string.Equals(m.Name, mission, StringComparison.OrdinalIgnoreCase) || m.Id == mission))
+            {
+                return Results.BadRequest(new { error = $"mission '{mission}' not found" });
+            }
+
             var job = maps.Enqueue(req.Name.Trim(), req.Source, sourceLabel, contentType,
-                req.MinZoom, req.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon);
+                req.MinZoom, req.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon,
+                createdBy: Actor(ctx), autoPackage: req.PublishPackage == true, autoMission: mission);
+            var dest = mission is not null ? $", → mission {mission}"
+                : req.PublishPackage == true ? ", → data package" : "";
             audit.Record(Actor(ctx), "offlinemap.create", job.Name,
-                $"{sourceLabel} z{job.MinZoom}-{job.MaxZoom}, {tiles:N0} tiles");
+                $"{sourceLabel} z{job.MinZoom}-{job.MaxZoom}, {tiles:N0} tiles{dest}");
             return Results.Created($"/api/offlinemaps/{job.Id}", job);
         });
 
@@ -221,6 +234,39 @@ public static class OfflineMapEndpoints
             audit.Record(Actor(ctx), "offlinemap.package", job.Name, $"data package {pkg.Name}");
             return Results.Ok(new { package = pkg, job = maps.Get(id) });
         });
+
+        // Attach a finished map's data package to an EXISTING mission on the fly,
+        // publishing the package first if it was never packaged. Mission sync
+        // resolves the hash, so the ADD_CONTENT change + mission-change CoT is all
+        // subscribed EUDs need to pull it.
+        api.MapPost("/{id}/mission", async (string id, AttachOfflineMapToMissionRequest req,
+            HttpContext ctx, OfflineMapService maps, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var job = maps.Get(id);
+            if (job is null || job.Status != "done" || !File.Exists(maps.FilePath(job)))
+            {
+                return Results.NotFound(new { error = "no finished download for this id" });
+            }
+
+            var mission = (req.Mission ?? "").Trim();
+            if (mission.Length == 0)
+            {
+                return Results.BadRequest(new { error = "mission is required" });
+            }
+
+            var attached = await maps.AttachToMissionAsync(job, mission, Actor(ctx), ct);
+            if (attached is null)
+            {
+                return Results.NotFound(new { error = $"mission '{mission}' not found" });
+            }
+
+            return Results.Ok(new { mission = attached, job = maps.Get(id) });
+        });
     }
 
     private static string? Validate(CreateOfflineMapRequest req, FtTakOptions options,
@@ -267,4 +313,7 @@ public static class OfflineMapEndpoints
 
 public sealed record CreateOfflineMapRequest(
     string Name, string Source, int MinZoom, int MaxZoom,
-    double MinLat, double MinLon, double MaxLat, double MaxLon);
+    double MinLat, double MinLon, double MaxLat, double MaxLon,
+    bool? PublishPackage = null, string? Mission = null);
+
+public sealed record AttachOfflineMapToMissionRequest(string? Mission);
