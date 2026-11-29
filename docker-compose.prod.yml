@@ -75,5 +75,19 @@ services:
       - api
     restart: unless-stopped
 
+  # Map Builder sidecar: Planetiler generates vector MBTiles (with building
+  # heights) from a file queue on the shared ./.data/mapbuilder volume, driven
+  # by the api's Map Studio. Idle unless a build is queued; builds are heavy, so
+  # it runs out-of-process from the live server. See docker/mapbuilder.Dockerfile.
+  mapbuilder:
+    build:
+      context: .
+      dockerfile: docker/mapbuilder.Dockerfile
+    environment:
+      MAPBUILDER_XMX: "${MAPBUILDER_XMX:-3g}"
+    volumes:
+      - ./.data/mapbuilder:/mapdata
+    restart: unless-stopped
+
 volumes:
   fttak-pg:

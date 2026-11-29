@@ -47,6 +47,10 @@ public static class AuthMiddleware
         // that carry no bearer token, so the map would go black behind a 401.
         // Tiles are non-sensitive raster imagery.
         "/api/tiles/",
+        // Generated vector tiles (Map Studio packages) — same rationale as the
+        // raster proxy: MapLibre fetches them without a bearer. Management of
+        // Map Studio (jobs/packages/sources) stays admin-gated, not here.
+        "/api/mapstudio/tiles/",
     ];
 
     // OTS-compat surface: auth is resolved but never enforced here.
