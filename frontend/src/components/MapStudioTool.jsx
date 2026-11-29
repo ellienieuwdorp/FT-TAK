@@ -323,3 +323,21 @@ export default function MapStudioContent({ map }) {
     </div>
   );
 }
+
+// Headed panel wrapper: the LEFT rail button (🗺) opens Map Studio as a titled
+// section docked on the RIGHT of the map — the mirror of the Layers panel. The
+// same content also lives as the roster "Studio" tab, so it's reachable on both
+// sides. Rendered as a sibling of the rail inside .operator so the right offset
+// resolves against the map area.
+export function MapStudioPanel({ open, map, onClose }) {
+  if (!open) return null;
+  return (
+    <div className="studio-panel">
+      <div className="layers-panel__head">
+        <h3>Map Studio</h3>
+        <button type="button" className="layers-panel__close" onClick={onClose} aria-label="Close">✕</button>
+      </div>
+      <MapStudioContent map={map} />
+    </div>
+  );
+}

@@ -34,6 +34,7 @@ import MapDrawTools from './MapDrawTools.jsx';
 import FocusAreaTool from './FocusAreaTool.jsx';
 import ElevationTool from './ElevationTool.jsx';
 import VideoTool from './VideoTool.jsx';
+import { MapStudioPanel } from './MapStudioTool.jsx';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { getSettings, useSettings } from '../settings.js';
 import {
@@ -1460,6 +1461,7 @@ export default function TakMap({
   const [bulkState, setBulkState] = useState(null); // transient feedback line
 
   // Layers drawer: closed unless the user left it open — remembered per browser.
+  const [studioOpen, setStudioOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(() => localStorage.getItem('fttak.map.layersOpen') === '1');
   const toggleLayers = (next) => {
     setLayersOpen((prev) => {
@@ -1907,8 +1909,12 @@ export default function TakMap({
       // coupling) — theme.css multiplies .tak-marker__label font-size by it.
       el.style.setProperty('--label-scale', labelSizeFactor().toFixed(3));
       // Wide zooms: hundreds of callsign labels (e.g. an AIS feed) bury the
-      // map — auto-hide them below z11; hovering a pin still reveals its name.
-      el.classList.toggle('operator__map--far', z < 11);
+      // map — auto-hide them below the "Track labels from zoom" setting
+      // (default z9, UI floor z3); hovering a pin still reveals its name.
+      // Was hardcoded to z11 regardless of the setting, so dragging the
+      // slider below 11 visibly did nothing for DOM-rendered glyph pins
+      // (only the separate GPU dot-label layer actually followed it).
+      el.classList.toggle('operator__map--far', z < (Number(getSettings().trackLabelZoom) || 9));
     };
     map.on('zoom', applyMarkerScale);
     applyMarkerScale();
@@ -3575,6 +3581,15 @@ export default function TakMap({
           missionNames={missionNames}
           onMissionsChanged={onMissionsChanged}
         />
+        <button
+          type="button"
+          className={`map-rail__tool ${studioOpen ? 'map-rail__tool--active' : ''}`}
+          onClick={() => setStudioOpen((o) => !o)}
+          title="Map Studio — generate &amp; package vector maps"
+          aria-label="Map Studio"
+        >
+          🗺
+        </button>
         <div className="map-rail__sep" />
         <button
           type="button"
@@ -3907,6 +3922,12 @@ export default function TakMap({
           <a className="layers-panel__add" href="/admin/mapsources">＋ Add source · Admin → Map Sources</a>
         </div>
       )}
+
+      <MapStudioPanel
+        open={studioOpen}
+        map={styleLoaded ? mapRef.current : null}
+        onClose={() => setStudioOpen(false)}
+      />
 
       {areaDraft && <AreaDownloadForm area={areaDraft} onClose={() => setAreaDraft(null)} />}
 

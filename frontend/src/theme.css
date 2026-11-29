@@ -3933,6 +3933,11 @@ body {
   cursor: pointer;
 }
 
+/* Searchable "+ Add member…" combobox — inline among the member chips, not
+   full-width like a form field. Reuses .studio-combo for the dropdown menu. */
+.acl-add-combo { display: inline-block; width: 160px; }
+.acl-add-combo__input { width: 100%; font-size: 12px; padding: 4px 7px; }
+
 .acl-grants {
   display: flex;
   flex-wrap: wrap;
@@ -4929,9 +4934,17 @@ body {
 .wall__empty { flex: 1; display: grid; place-items: center; color: var(--ink-muted, #8faba6); padding: 40px; text-align: center; }
 
 /* ---- Map Studio operator-map tool (left + right sidebars) ---- */
-/* ---- Map Studio — content of the right-side roster "Studio" tab ----
-   (see docs/OPERATOR-MAP-TOOLS.md). The Roster provides the panel chrome; this
-   is just the stacked sections (generate / builds / packages / sources). */
+/* ---- Map Studio ---- (see docs/OPERATOR-MAP-TOOLS.md)
+   Two surfaces share the same content (.studio-tab): the LEFT rail button opens
+   this headed panel docked on the RIGHT (mirror of the Layers panel), and the
+   right-side roster "Studio" tab renders the same content inline. */
+.studio-panel {
+  position: absolute; right: 0; top: 0; bottom: 0;
+  z-index: 17; width: 340px; overflow: auto; padding: 16px 16px 18px;
+  background: var(--surface-float); border-left: 1px solid var(--border-panel);
+  backdrop-filter: blur(10px); box-shadow: -12px 0 34px rgba(0, 0, 0, 0.45);
+}
+@media (max-width: 1100px) { .studio-panel { width: min(320px, calc(100vw - 56px)); } }
 .studio-tab { display: flex; flex-direction: column; }
 .studio-spin {
   width: 9px; height: 9px; margin-right: 5px; border-radius: 50%;
