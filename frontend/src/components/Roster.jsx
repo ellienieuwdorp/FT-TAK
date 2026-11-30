@@ -889,7 +889,13 @@ export default function Roster({
   onGoTo,
   map,
 }) {
-  const [tab, setTab] = useState('members');
+  const [tab, setTab] = useState(() => {
+    try { return localStorage.getItem('fttak.roster.tab') || 'members'; } catch { return 'members'; }
+  });
+  // Remember the selected roster tab across refreshes (like the comms panel).
+  useEffect(() => {
+    try { localStorage.setItem('fttak.roster.tab', tab); } catch { /* storage disabled */ }
+  }, [tab]);
   // The left map-rail "Map Studio" button lives on the map (TakMap.jsx), but
   // its content only renders here (the roster's "Studio" tab) — switch to it
   // on request instead of duplicating the UI as a separate docked sheet.
