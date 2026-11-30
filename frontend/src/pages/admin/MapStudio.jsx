@@ -249,8 +249,20 @@ export default function MapStudio() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220, flex: 1 }}>
                     <div><b>Scan in ATAK</b> — opens Import Manager and streams <b>{atakImport.name}</b> as 3D buildings.</div>
                     <div className="data-table__mono" style={{ wordBreak: 'break-all', fontSize: 11, opacity: 0.7 }}>{atakImport.descriptor}</div>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       <button type="button" className="toggle-btn toggle-btn--off" onClick={() => navigator.clipboard?.writeText(atakImport.link)}>Copy link</button>
+                      <select
+                        className="field__input"
+                        style={{ height: 30, padding: '0 6px', maxWidth: 160 }}
+                        value=""
+                        disabled={missions.length === 0}
+                        title={missions.length === 0 ? 'No missions yet' : 'Publish + add to a mission'}
+                        onChange={(e) => { if (e.target.value) attachPkgMission(atakImport.name, e.target.value); }}
+                      >
+                        <option value="">Add to mission…</option>
+                        {missions.map((m) => <option key={m.id || m.name} value={m.name}>{m.name}</option>)}
+                      </select>
+                      <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(atakImport.name)}>Add to data package</button>
                       <button type="button" className="toggle-btn toggle-btn--off" onClick={() => setAtakImport(null)}>Close</button>
                     </div>
                   </div>
