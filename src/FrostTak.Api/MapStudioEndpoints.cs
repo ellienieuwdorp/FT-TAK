@@ -171,19 +171,31 @@ public static class MapStudioEndpoints
 
             var files = new DirectoryInfo(pkgDir).EnumerateFiles("*.mbtiles")
                 .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Select(f => new
+                .Select(f =>
                 {
-                    name = Path.GetFileNameWithoutExtension(f.Name),
-                    sizeBytes = f.Length,
-                    builtAt = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero),
-                    // [west, south, east, north] — from MBTiles metadata, else
-                    // derived from the tile coverage (building-only packages often
-                    // ship no bounds metadata, which left "Make ATAK map" disabled).
-                    bounds = ReadBounds(f.FullName) ?? DeriveBounds(f.FullName),
-                    // One tile that actually exists (XYZ): building-only packages
-                    // have NO low-zoom tiles, so the UI "tiles" probe must not
-                    // hardcode 0/0/0 (that 404s for anything bigger than a city).
-                    sample = ReadSampleTile(f.FullName),
+                    var stats = ReadTileStats(f.FullName);
+                    return new
+                    {
+                        name = Path.GetFileNameWithoutExtension(f.Name),
+                        sizeBytes = f.Length,
+                        builtAt = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero),
+                        // [west, south, east, north] — from MBTiles metadata, else
+                        // derived from the tile coverage (building-only packages often
+                        // ship no bounds metadata, which left "Make ATAK map" disabled).
+                        bounds = ReadBounds(f.FullName) ?? DeriveBounds(f.FullName),
+                        // One tile that actually exists (XYZ): building-only packages
+                        // have NO low-zoom tiles, so the UI "tiles" probe must not
+                        // hardcode 0/0/0 (that 404s for anything bigger than a city).
+                        sample = ReadSampleTile(f.FullName),
+                        // Does the package actually hold data (for the web 3D map AND
+                        // ATAK streaming), and is it a buildings overlay or a full
+                        // standalone map? Drives the UI's data/usability badges and
+                        // gates the ATAK import action when there's nothing to stream.
+                        tileCount = stats.Count,
+                        tileMinZoom = stats.MinZoom,
+                        tileMaxZoom = stats.MaxZoom,
+                        buildingsOnly = IsBuildingOnly(f.FullName),
+                    };
                 })
                 .ToList();
             return Results.Ok(files);
@@ -388,7 +400,10 @@ public static class MapStudioEndpoints
             url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf",
             attribution = "© OpenStreetMap contributors",
             downloadable = true,
-            overlay = false,
+            // A building-only package has no base layers, so it must be an OVERLAY
+            // (drawn on top of the device's imagery base) — not a standalone base
+            // map, which would paint the globe grey. A full map is a base layer.
+            overlay = IsBuildingOnly(file),
             srs = "EPSG:3857",
             // Object form (minX/minY/maxX/maxY) — the shape ATAK's StreamingTiles
             // reader (and the reference Map Room descriptor) expects.
@@ -524,6 +539,64 @@ public static class MapStudioEndpoints
         {
             return null;
         }
+    }
+
+    // True when the package carries ONLY the OpenMapTiles `building` vector layer
+    // (the default Map Studio build) — it has no base layers, so in ATAK it must
+    // be an overlay, and in the web map it only feeds the 3D Buildings layer.
+    private static bool IsBuildingOnly(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM metadata WHERE name='json' LIMIT 1";
+            if (cmd.ExecuteScalar() is not string json)
+            {
+                return false;
+            }
+
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("vector_layers", out var layers) || layers.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+
+            var ids = layers.EnumerateArray()
+                .Select(l => l.TryGetProperty("id", out var id) ? id.GetString() : null)
+                .Where(s => !string.IsNullOrEmpty(s))
+                .ToList();
+            return ids.Count > 0 && ids.All(id => string.Equals(id, "building", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // (tileCount, minZoom, maxZoom) of actual tiles — the "do we have data?" probe.
+    // 0/null means the build produced an empty package (nothing to stream/render).
+    private static (long Count, int? MinZoom, int? MaxZoom) ReadTileStats(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*), MIN(zoom_level), MAX(zoom_level) FROM tiles";
+            using var r = cmd.ExecuteReader();
+            if (r.Read() && r.GetInt64(0) > 0)
+            {
+                return (r.GetInt64(0), r.GetInt32(1), r.GetInt32(2));
+            }
+        }
+        catch
+        {
+            // empty/locked/old mbtiles — treat as no data
+        }
+
+        return (0, null, null);
     }
 
     // Max zoom present in the package (metadata, else a tiles scan).

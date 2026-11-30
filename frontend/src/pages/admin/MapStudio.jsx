@@ -353,10 +353,32 @@ export default function MapStudio() {
                     <span className="data-table__mono">{p.name}</span>
                     <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
                   </div>
+                  {p.tileCount > 0 ? (
+                    <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className="chip chip--ok">Web ✓</span>
+                      <span className="chip chip--ok">ATAK ✓</span>
+                      <span className="page-head__sub" style={{ fontSize: 11 }}>
+                        {p.tileCount.toLocaleString()} tiles · z{p.tileMinZoom}–{p.tileMaxZoom} · {p.buildingsOnly ? '3D buildings (overlay)' : 'full map'}
+                      </span>
+                    </span>
+                  ) : (
+                    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                      <span className="chip chip--fault">No data</span>
+                      <span className="page-head__sub" style={{ fontSize: 11 }}>build produced no tiles — nothing to show on the web map or stream to ATAK</span>
+                    </span>
+                  )}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => makeAtakMapForPackage(p)} title="Build a raster ATAK map (Offline Maps) from this package's area" disabled={!Array.isArray(p.bounds)}>Make ATAK map</button>
-                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => atakVectorImport(p)} title="Stream these buildings into ATAK as 3D vector (render_height extrusion) — copies the tak:// import link">to ATAK (3D)</button>
+                    <button
+                      type="button"
+                      className="toggle-btn toggle-btn--off"
+                      disabled={!p.tileCount}
+                      title={p.tileCount ? 'Stream these buildings into ATAK as 3D vector (render_height extrusion) — copies the tak:// import link' : 'No tiles in this package — nothing to stream to ATAK'}
+                      onClick={() => atakVectorImport(p)}
+                    >
+                      to ATAK (3D)
+                    </button>
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(p.name)} title="Publish as a data package (vector tiles + ATAK StreamingTiles descriptor)">Publish</button>
                     {pkgAttachFor === p.name ? (
                       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
