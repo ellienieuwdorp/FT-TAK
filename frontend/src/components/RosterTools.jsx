@@ -71,6 +71,21 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   const [elevMsg, setElevMsg] = useState(null);
   const pollRef = useRef(null);
 
+  // Right-click menu for focus-area + elevation-job rows: { x, y, kind, item, index }.
+  const [rowMenu, setRowMenu] = useState(null);
+  useEffect(() => {
+    if (!rowMenu) return undefined;
+    const openedAt = Date.now();
+    const close = (e) => {
+      if (Date.now() - openedAt < 50) return; // ignore the opening gesture (Mac ctrl-click)
+      if (e.type === 'click' && e.target.closest?.('.map-menu')) return;
+      setRowMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('scroll', close, true); };
+  }, [rowMenu]);
+
   const refreshFocus = async () => {
     const [settings, plugins] = await Promise.all([getPluginSettings('focus-area'), getPlugins()]);
     setFocusAvailable(settings != null);
@@ -319,7 +334,12 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
 
           {areas.map((a, i) => (
             // eslint-disable-next-line react/no-array-index-key
-            <div key={i} className="member obj-row" style={{ padding: '4px 0' }}>
+            <div
+              key={i}
+              className="member obj-row"
+              style={{ padding: '4px 0' }}
+              onContextMenu={(e) => { e.preventDefault(); setRowMenu({ x: e.clientX, y: e.clientY, kind: 'area', item: a, index: i }); }}
+            >
               <span className="member__avatar obj-chip" style={{ color: gateLive ? CYAN : undefined }}>◎</span>
               <div className="member__main">
                 <div className="member__name" style={{ fontSize: 12 }}>
@@ -429,7 +449,11 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
           ) : (
             recent.map((j) => (
               <div key={j.id} style={{ display: 'grid', gap: 4 }}>
-                <div className="member obj-row" style={{ padding: '4px 0' }}>
+                <div
+                  className="member obj-row"
+                  style={{ padding: '4px 0' }}
+                  onContextMenu={(e) => { e.preventDefault(); setRowMenu({ x: e.clientX, y: e.clientY, kind: 'job', item: j }); }}
+                >
                   <span className="member__avatar obj-chip">⛰</span>
                   <div className="member__main">
                     <div className="member__name" style={{ fontSize: 12 }} title={j.error || j.name}>
@@ -561,6 +585,35 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
             )}
             <Link className="btn btn--ghost btn--sm" to="/admin/elevation">Admin → Elevation</Link>
           </div>
+        </div>
+      )}
+
+      {rowMenu && (
+        <div className="map-menu" style={{ position: 'fixed', left: rowMenu.x, top: rowMenu.y, zIndex: 60 }}>
+          {rowMenu.kind === 'area' ? (
+            <>
+              <div className="map-menu__head">{rowMenu.item.name || (rowMenu.item.kind === 'circle' ? 'Circle focus area' : 'Rectangle focus area')}</div>
+              <button type="button" className="map-menu__item" onClick={() => { onGoTo?.(areaBounds(rowMenu.item)); setRowMenu(null); }}>◎ Go to on map</button>
+              <button type="button" className="map-menu__item" onClick={() => { const { item, index } = rowMenu; setRowMenu(null); renameFocusArea(index, item); }}>✎ Rename</button>
+              <button type="button" className="map-menu__item" onClick={() => { const { index } = rowMenu; setRowMenu(null); removeFocusArea(index); }}>✕ Remove</button>
+            </>
+          ) : (
+            <>
+              <div className="map-menu__head">{rowMenu.item.name}</div>
+              <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; onGoTo?.({ bounds: [[j.west, j.south], [j.east, j.north]] }); setRowMenu(null); }}>◎ Go to area</button>
+              {rowMenu.item.status === 'done' && rowMenu.item.packageId && (
+                <>
+                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); openMissionPick(j); }}>◆ Add to mission</button>
+                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); removePackage(j); }}>▣ Delete data package</button>
+                </>
+              )}
+              {(rowMenu.item.status === 'running' || rowMenu.item.status === 'queued') ? (
+                <button type="button" className="map-menu__item" onClick={() => { cancelElevationJob(rowMenu.item.id).then(refreshJobs); setRowMenu(null); }}>✕ Cancel job</button>
+              ) : (
+                <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); removeJob(j); }}>✕ Remove job row</button>
+              )}
+            </>
+          )}
         </div>
       )}
     </>
