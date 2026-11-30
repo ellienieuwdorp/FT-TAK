@@ -52,6 +52,47 @@ public static class MapStudioEndpoints
         api.MapGet("/jobs", (HttpContext ctx) =>
             IsAdmin(ctx) ? Results.Ok(ReadJobs(jobsDir)) : Results.StatusCode(403));
 
+        // Build-agent liveness: the last heartbeat the mapbuilder sidecar wrote
+        // (agent.status, refreshed every tick whether idle or building), so the
+        // admin can show "build agent online · last contact Ns ago" even when no
+        // job is running — a clear signal the sidecar itself is up.
+        api.MapGet("/agent", (HttpContext ctx, ISystemClock clock) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            object Offline() => new { online = false, lastContact = (string?)null, ageSeconds = (double?)null, building = (string?)null };
+            var file = Path.Combine(root, "agent.status");
+            if (!File.Exists(file))
+            {
+                return Results.Ok(Offline());
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                var at = doc.RootElement.TryGetProperty("at", out var a) ? a.GetString() : null;
+                var building = doc.RootElement.TryGetProperty("building", out var b) && b.ValueKind == JsonValueKind.String
+                    ? b.GetString()
+                    : null;
+                if (!DateTimeOffset.TryParse(at, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                        out var ts))
+                {
+                    return Results.Ok(Offline());
+                }
+
+                var age = Math.Max(0, (clock.UtcNow - ts).TotalSeconds);
+                return Results.Ok(new { online = age <= 30, lastContact = at, ageSeconds = age, building });
+            }
+            catch
+            {
+                return Results.Ok(Offline());
+            }
+        });
+
         api.MapPost("/jobs", async (HttpContext ctx, MapBuildRequest req, AuditLog audit, CancellationToken ct) =>
         {
             if (!IsAdmin(ctx))

@@ -22,6 +22,7 @@ JOBS="$MAPDATA/jobs"
 OUT="$MAPDATA/packages"
 WORK="$MAPDATA/work"
 SRC="$MAPDATA/sources"   # Planetiler downloads (extracts, natural-earth, water) — cached across builds
+AGENT="$MAPDATA/agent.status"   # build-agent liveness heartbeat (so the admin can show last contact)
 mkdir -p "$JOBS" "$OUT" "$WORK" "$SRC"
 
 echo "map-builder: watching $JOBS (Planetiler $(java -jar /planetiler.jar --version 2>/dev/null | head -1 || echo '?'))"
@@ -32,6 +33,15 @@ status() {  # state  id  [detail]
   jq -cn --arg s "$1" --arg at "$(date -u +%FT%TZ)" --arg d "${3:-}" \
     '{state:$s, at:$at, detail:(if $d=="" then null else $d end)}' > "$JOBS/$2.status.tmp" \
     && mv "$JOBS/$2.status.tmp" "$JOBS/$2.status"
+}
+
+# Build-agent liveness: refresh agent.status every tick (idle OR building) with a
+# UTC timestamp, so the admin can show "last contact Ns ago" and whether the
+# sidecar is alive even when no build is running.
+heartbeat() {  # [current-build-id]
+  jq -cn --arg at "$(date -u +%FT%TZ)" --arg b "${1:-}" \
+    '{at:$at, building:(if $b=="" then null else $b end)}' > "$AGENT.tmp" 2>/dev/null \
+    && mv "$AGENT.tmp" "$AGENT" 2>/dev/null || true
 }
 
 # Resume builds interrupted by a restart. A job mid-flight was renamed to
@@ -53,15 +63,25 @@ run_with_heartbeat() {  # id log  -- cmd...
   "$@" > "$_log" 2>&1 &
   _pid=$!
   while kill -0 "$_pid" 2>/dev/null; do
+    heartbeat "$_id"
     _sz=$(du -sh "$WORK/$_id" 2>/dev/null | cut -f1)
     _last=$(grep -aEv '^[[:space:]]*$' "$_log" 2>/dev/null | tail -n1 | tr -d '\r' | cut -c1-140)
-    status running "$_id" "building · ${_sz:-0} · ${_last}"
+    # Planetiler logs progress as "<phase>: [ NN% …]" (features, write, …) and
+    # downloads as "… NN%". Surface the newest percent as real progress
+    # (e.g. "write · 42%") instead of just a byte count.
+    _prog=$(grep -aoE '[A-Za-z_]+: *\[ *[0-9]+%' "$_log" 2>/dev/null | tail -n1 | sed -E 's/: *\[ */ · /')
+    if [ -n "$_prog" ]; then
+      status running "$_id" "$_prog · ${_sz:-0}"
+    else
+      status running "$_id" "building · ${_sz:-0} · ${_last}"
+    fi
     sleep 5
   done
   wait "$_pid"
 }
 
 while true; do
+  heartbeat ""   # liveness while idle (during a build, run_with_heartbeat refreshes it)
   for job in "$JOBS"/*.json; do
     [ -e "$job" ] || continue
     id=$(jq -r '.id' "$job")
@@ -100,14 +120,15 @@ while true; do
         --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
       rc=$?
     elif [ -n "$bounds" ]; then
-      run_with_heartbeat "$id" "$log" \
-        java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
-        --area=planet --download --bounds="$bounds" \
-        ${only_layers} \
-        --minzoom="$minz" --maxzoom="$maxz" \
-        --output="$tmpout" \
-        --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
-      rc=$?
+      # A bounds box with NO source region used to default to --area=planet,
+      # which downloads the ENTIRE ~90GB planet just to clip out a few km² — a
+      # disk footgun that can fill the volume. Clipping always needs a source:
+      # the region path (area + bounds) downloads the regional extract and clips
+      # to the box; the explicit Whole World option (area="planet") builds the
+      # full planet on purpose (for streaming to devices). A bare box is refused.
+      echo "This build has a bounds box but no source region to clip from." > "$log"
+      echo "Pick a region (e.g. germany) and draw/keep the box to clip it, or choose the Whole World option to build the full planet on purpose." >> "$log"
+      rc=2
     else
       echo "job $id has neither area nor bounds" > "$log"; rc=2
     fi

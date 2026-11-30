@@ -14,7 +14,7 @@ import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import {
   getGateways, createGateway, updateGateway, deleteGateway,
-  getGatewayReleases, setGatewaySettings, upgradeGateways,
+  getGatewayReleases, setGatewaySettings, upgradeGateways, reinstallGateway,
 } from '../../api.js';
 import { relativeTime } from '../../format.js';
 
@@ -111,6 +111,14 @@ export default function Gateways() {
     const res = await upgradeGateways({ ids: [g.id], version: 'latest' });
     if (res.ok) { setFeedback({ ok: true, msg: `${g.name}: upgrading to latest on next poll.` }); load(); }
     else setFeedback({ ok: false, msg: res.body?.error || 'Upgrade failed.' });
+  };
+
+  // Re-reveal the install command + key for an existing gateway, so a host can
+  // be re-provisioned without creating a new gateway (shown in the same panel).
+  const reinstall = async (g) => {
+    const res = await reinstallGateway(g.id);
+    if (res.ok) setCreated({ apiKey: res.body?.apiKey, installCommand: res.body?.installCommand, name: g.name });
+    else setFeedback({ ok: false, msg: res.body?.error || 'Could not generate a reinstall command.' });
   };
 
   const create = async (e) => {
@@ -220,6 +228,7 @@ export default function Gateways() {
       render: (g) => (
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => upgradeOne(g)}>Upgrade</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => reinstall(g)}>Reinstall</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => startConfig(g)}>Configure</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(g)}>Delete</button>
         </div>

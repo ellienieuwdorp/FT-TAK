@@ -292,6 +292,39 @@ public static class GatewayEndpoints
             return Results.Ok(new { updated = targets.Count, version });
         });
 
+        // Re-reveal the one-shot install command + API key for an EXISTING
+        // gateway (same id, key, and config) so a host can be re-provisioned
+        // without creating a new gateway. The key is shown again deliberately
+        // (admin-only, audited), mirroring the create flow.
+        api.MapPost("/gateways/{id}/reinstall", async (
+            string id, HttpContext ctx, IAdminStore<Gateway> store, FtTakOptions options,
+            AuditLog audit, CancellationToken ct) =>
+        {
+            var caller = Caller(ctx);
+            if (caller is null || !IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var gateway = await store.GetAsync(id, ct);
+            if (gateway is null)
+            {
+                return Results.NotFound();
+            }
+
+            audit.Record(caller.Username, "GATEWAY_REINSTALL", gateway.Name,
+                $"re-revealed install for gateway {gateway.Id}", Security.ClientIp.From(ctx), "web");
+
+            var baseUrl = BaseUrl(ctx, options);
+            return Results.Ok(new
+            {
+                name = gateway.Name,
+                apiKey = gateway.ApiKeyPlain,
+                installCommand =
+                    $"curl -fsSL \"{baseUrl}/api/gateways/{gateway.Id}/install.sh?token={gateway.InstallToken}\" | sudo sh",
+            });
+        });
+
         // --- GATEWAY-FACING (API-key auth; exempt from admin-write enforcement) ---
 
         api.MapPost("/gateways/register", async (
@@ -660,8 +693,13 @@ public static class GatewayEndpoints
         BIN_URL="https://github.com/mattronix/ft-cot-gateway/releases/latest/download/ft-cot-gateway-linux-${ARCH}"
         echo "Downloading ft-cot-gateway (${ARCH}) from ${BIN_URL}"
         install -d "$BIN_DIR" "$CONF_DIR"
-        curl -fsSL "$BIN_URL" -o "$BIN_DIR/ft-cot-gateway"
-        chmod 0755 "$BIN_DIR/ft-cot-gateway"
+        # Stage in the target dir then atomically rename over the binary: a plain
+        # in-place write (curl -o the live path) fails with ETXTBSY when the
+        # service is already running that binary (e.g. a reinstall/upgrade).
+        TMP_BIN="$(mktemp "$BIN_DIR/.ft-cot-gateway.XXXXXX")"
+        curl -fsSL "$BIN_URL" -o "$TMP_BIN"
+        chmod 0755 "$TMP_BIN"
+        mv -f "$TMP_BIN" "$BIN_DIR/ft-cot-gateway"
         chown -R "$SVC_USER":"$SVC_USER" "$BIN_DIR"
 
         umask 077

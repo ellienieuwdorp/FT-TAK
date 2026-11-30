@@ -16,10 +16,12 @@ import {
 } from '../../api.js';
 
 // A handful of common Geofabrik regions as presets; any valid Geofabrik path
-// (e.g. "europe/netherlands") also works typed into the field.
+// (e.g. "europe/netherlands") also works typed into the field. "planet" is the
+// EXPLICIT whole-world source (~90GB download + a long build) — deliberately a
+// typed/selected choice so a bounds box never pulls it by accident.
 const REGION_PRESETS = [
   '', 'monaco', 'netherlands', 'belgium', 'great-britain', 'ireland-and-northern-ireland',
-  'france', 'germany', 'switzerland', 'us/california', 'us/new-york',
+  'france', 'germany', 'switzerland', 'us/california', 'us/new-york', 'planet',
 ];
 
 const fmtBytes = (n) => {
@@ -41,6 +43,8 @@ export default function MapStudio() {
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
+  const [pkgMission, setPkgMission] = useState(''); // searchable mission picker in the import panel
+  const [panelMsg, setPanelMsg] = useState(null); // { ok, msg } shown INSIDE the import panel
   const [tileToken, setTileToken] = useState(''); // tile-access token ('' = tiles open)
   const [busy, setBusy] = useState(false);
   const [logFor, setLogFor] = useState(null); // build id whose log panel is open
@@ -113,12 +117,12 @@ export default function MapStudio() {
       maxZoom: Number(form.maxZoom) || 14,
       full: !!form.full,
     };
-    if (form.mode === 'region') {
-      if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick or type a Geofabrik region.' }); return; }
-      body.area = form.area.trim();
-    } else {
+    // A region is always the data source; a bounds box just trims it to a slice.
+    if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick or type a Geofabrik region — the data source.' }); return; }
+    body.area = form.area.trim();
+    if (form.bounds.trim()) {
       if (!/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(form.bounds.trim())) {
-        setFeedback({ ok: false, msg: 'Bounds must be "minLon,minLat,maxLon,maxLat".' }); return;
+        setFeedback({ ok: false, msg: 'Trim box must be "minLon,minLat,maxLon,maxLat" (or blank for the whole region).' }); return;
       }
       body.bounds = form.bounds.trim();
     }
@@ -135,8 +139,8 @@ export default function MapStudio() {
   const makeAtakMap = () => {
     setFeedback(null);
     const b = form.bounds.trim();
-    if (form.mode !== 'bounds' || !/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(b)) {
-      setFeedback({ ok: false, msg: 'Set Source to "Bounds box" and enter minLon,minLat,maxLon,maxLat — ATAK basemaps are raster tiles built from an area.' });
+    if (!/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(b)) {
+      setFeedback({ ok: false, msg: 'Enter a Trim box (minLon,minLat,maxLon,maxLat) first — ATAK basemaps are raster tiles built from the box area.' });
       return;
     }
     const [minLon, minLat, maxLon, maxLat] = b.split(',').map(Number);
@@ -166,6 +170,8 @@ export default function MapStudio() {
   // the descriptor URL directly (Import Manager -> URL).
   const atakVectorImport = async (p) => {
     setFeedback(null);
+    setPanelMsg(null);
+    setPkgMission('');
     // Embed the tile-access token so the device's descriptor + tile fetches carry
     // ?key=… past the gate (no token set → plain URL, tiles open).
     const key = tileToken ? `?key=${encodeURIComponent(tileToken)}` : '';
@@ -189,20 +195,28 @@ export default function MapStudio() {
   // Publish a vector/3D-buildings package as a data package (vector tiles +
   // StreamingTiles descriptor) so it can be downloaded or synced like any other.
   const publishPkg = async (name) => {
+    setPanelMsg({ ok: true, msg: `Publishing "${name}"…` });
     const res = await publishMapPackage(name);
-    setFeedback(res.ok
-      ? { ok: true, msg: `Published "${name}" as data package ${res.body.package.name} — on the Data Packages page.` }
-      : { ok: false, msg: res.body?.error || 'Packaging failed.' });
+    const msg = res.ok
+      ? { ok: true, msg: `Published "${name}" as data package ${res.body?.package?.name || name} — see the Data Packages page.` }
+      : { ok: false, msg: res.body?.error || `Packaging failed (HTTP ${res.status || '—'}).` };
+    setFeedback(msg);
+    setPanelMsg(msg);
   };
 
   const attachPkgMission = async (name, mission) => {
-    if (!mission) return;
-    const res = await attachMapPackageToMission(name, mission);
+    const m = (mission || '').trim();
+    if (!m) return;
+    setPanelMsg({ ok: true, msg: `Adding "${name}" to ${m}…` });
+    const res = await attachMapPackageToMission(name, m);
     setPkgAttachFor(null);
     setPkgAttachSel('');
-    setFeedback(res.ok
-      ? { ok: true, msg: `Added "${name}" to mission ${res.body.mission} — subscribed devices pull it over sync.` }
-      : { ok: false, msg: res.body?.error || 'Attach failed.' });
+    const msg = res.ok
+      ? { ok: true, msg: `Added "${name}" to mission ${res.body?.mission || m} — subscribed devices pull it over sync.` }
+      : { ok: false, msg: res.body?.error || `Attach failed (HTTP ${res.status || '—'}).` };
+    setFeedback(msg);
+    setPanelMsg(msg);
+    if (res.ok) setPkgMission('');
   };
 
   return (
@@ -215,28 +229,22 @@ export default function MapStudio() {
       <div className="studio">
         {/* LEFT: generate */}
         <div className="studio__col">
-          <Panel title="Generate a vector map">
+          <Panel title="Generate map">
             <div className="form">
               <Field label="Map name" value={form.name} onChange={set('name')} placeholder="ao-north" />
-              <SelectField
-                label="Source"
-                value={form.mode}
-                onChange={set('mode')}
-                options={[{ value: 'region', label: 'Geofabrik region' }, { value: 'bounds', label: 'Bounds box' }]}
+              <label className="field">
+                <span className="field__label">Region (Geofabrik) — the data source</span>
+                <input className="field__input" list="mapstudio-regions" value={form.area}
+                  onChange={set('area')} placeholder="netherlands, germany, europe/netherlands…" />
+                <datalist id="mapstudio-regions">
+                  {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
+                </datalist>
+              </label>
+              <Field
+                label="Trim to a box (optional)"
+                value={form.bounds} onChange={set('bounds')}
+                placeholder="blank = whole region · or minLon,minLat,maxLon,maxLat for just a slice"
               />
-              {form.mode === 'region' ? (
-                <label className="field">
-                  <span className="field__label">Region (Geofabrik)</span>
-                  <input className="field__input" list="mapstudio-regions" value={form.area}
-                    onChange={set('area')} placeholder="netherlands or europe/netherlands" />
-                  <datalist id="mapstudio-regions">
-                    {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
-                  </datalist>
-                </label>
-              ) : (
-                <Field label="Bounds (minLon,minLat,maxLon,maxLat)" value={form.bounds}
-                  onChange={set('bounds')} placeholder="4.7,52.3,5.0,52.45" />
-              )}
               <div className="video-tool__grid2">
                 <Field label="Min zoom" type="number" value={form.minZoom} onChange={set('minZoom')} />
                 <Field label="Max zoom" type="number" value={form.maxZoom} onChange={set('maxZoom')} />
@@ -252,7 +260,7 @@ export default function MapStudio() {
               />
               <div className="form-actions">
                 <button className="btn" type="button" disabled={busy} onClick={build}>
-                  {busy ? 'Queuing…' : 'Build map'}
+                  {busy ? 'Queuing…' : 'Build Vector Map (tiles)'}
                 </button>
                 <button
                   className="btn btn--ghost"
@@ -260,7 +268,7 @@ export default function MapStudio() {
                   onClick={makeAtakMap}
                   title="Build a raster MBTiles for ATAK from this area via Offline Maps — then download it, publish a data package, or push it straight to a mission"
                 >
-                  Make ATAK map
+                  Make ATAK Map (Offline)
                 </button>
                 {feedback && (
                   <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>
@@ -278,20 +286,28 @@ export default function MapStudio() {
                     <div className="data-table__mono" style={{ wordBreak: 'break-all', fontSize: 11, opacity: 0.7 }}>{atakImport.descriptor}</div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       <button type="button" className="toggle-btn toggle-btn--off" onClick={() => navigator.clipboard?.writeText(atakImport.link)}>Copy link</button>
-                      <select
+                      <input
                         className="field__input"
-                        style={{ height: 30, padding: '0 6px', maxWidth: 160 }}
-                        value=""
+                        list="pkg-mission-list"
+                        style={{ height: 30, padding: '0 6px', maxWidth: 150 }}
+                        placeholder={missions.length === 0 ? 'No missions' : 'Search mission…'}
                         disabled={missions.length === 0}
-                        title={missions.length === 0 ? 'No missions yet' : 'Publish + add to a mission'}
-                        onChange={(e) => { if (e.target.value) attachPkgMission(atakImport.name, e.target.value); }}
-                      >
-                        <option value="">Add to mission…</option>
-                        {missions.map((m) => <option key={m.id || m.name} value={m.name}>{m.name}</option>)}
-                      </select>
+                        value={pkgMission}
+                        onChange={(e) => setPkgMission(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && pkgMission.trim()) attachPkgMission(atakImport.name, pkgMission); }}
+                      />
+                      <datalist id="pkg-mission-list">
+                        {missions.map((m) => <option key={m.id || m.name} value={m.name} />)}
+                      </datalist>
+                      <button type="button" className="toggle-btn toggle-btn--off" disabled={!pkgMission.trim()} onClick={() => attachPkgMission(atakImport.name, pkgMission)}>Add to mission</button>
                       <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(atakImport.name)}>Add to data package</button>
                       <button type="button" className="toggle-btn toggle-btn--off" onClick={() => setAtakImport(null)}>Close</button>
                     </div>
+                    {panelMsg && (
+                      <div className={`form-feedback ${panelMsg.ok ? 'form-feedback--ok' : 'form-feedback--error'}`} style={{ marginTop: 6 }}>
+                        {panelMsg.msg}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -349,10 +365,11 @@ export default function MapStudio() {
         {/* RIGHT: jobs + packages */}
         <div className="studio__col">
           <Panel title={`Builds · ${jobs.length}`}>
-            <div className="form">
+            <div className="form" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
               {jobs.length === 0 && <span className="page-head__sub">No builds yet.</span>}
-              {jobs.map((j) => (
-                <div key={j.id} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+              {jobs.map((j, idx) => (
+                <div key={j.id} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6,
+                  borderTop: idx ? '1px solid var(--border, #30363d)' : 'none', paddingTop: idx ? 12 : 0, marginTop: idx ? 12 : 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
                       <span className="chip__dot" />{j.state.toUpperCase()}
@@ -388,11 +405,12 @@ export default function MapStudio() {
             </div>
           </Panel>
 
-          <Panel title={`Packages · ${packages.length}`}>
-            <div className="form">
-              {packages.length === 0 && <span className="page-head__sub">No vector packages built yet.</span>}
-              {packages.map((p) => (
-                <div key={p.name} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+          <Panel title={`Streaming packages · ${packages.length}`}>
+            <div className="form" style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+              {packages.length === 0 && <span className="page-head__sub">No streaming packages built yet.</span>}
+              {packages.map((p, idx) => (
+                <div key={p.name} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6,
+                  borderTop: idx ? '1px solid var(--border, #30363d)' : 'none', paddingTop: idx ? 12 : 0, marginTop: idx ? 12 : 0 }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                     <span className="data-table__mono">{p.name}</span>
                     <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
@@ -413,7 +431,7 @@ export default function MapStudio() {
                   )}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
-                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => makeAtakMapForPackage(p)} title="Build a raster ATAK map (Offline Maps) from this package's area" disabled={!Array.isArray(p.bounds)}>Make ATAK map</button>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => makeAtakMapForPackage(p)} title="Build a raster ATAK map (Offline Maps) from this package's area" disabled={!Array.isArray(p.bounds)}>Make ATAK Map (Offline)</button>
                     <button
                       type="button"
                       className="toggle-btn toggle-btn--off"
@@ -423,7 +441,7 @@ export default function MapStudio() {
                     >
                       to ATAK (3D)
                     </button>
-                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(p.name)} title="Publish as a data package (vector tiles + ATAK StreamingTiles descriptor)">Publish</button>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(p.name)} title="Package as a data package ATAK can import/download (vector tiles + ATAK StreamingTiles descriptor)">To data package</button>
                     {pkgAttachFor === p.name ? (
                       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                         <select
@@ -453,7 +471,12 @@ export default function MapStudio() {
                   </div>
                 </div>
               ))}
-              <p className="note">Served at <code>/api/mapstudio/tiles/&lt;name&gt;/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.pbf</code> — a vector basemap &amp; 3D Buildings layer on the operator map.</p>
+              <p className="note">
+                <b>Vectors</b> are vector tile sets served by the built-in <b>streaming tile server</b>
+                (<code>/api/mapstudio/tiles/&lt;name&gt;/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.pbf</code>): the web map&apos;s
+                3D&nbsp;Buildings layer renders from them, and <b>to ATAK (3D)</b> streams them live to ATAK.
+                To hand ATAK a file it <i>imports/downloads</i>, use <b>To data package</b> (or <b>Make ATAK map</b> for a raster basemap).
+              </p>
             </div>
           </Panel>
         </div>

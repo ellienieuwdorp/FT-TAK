@@ -210,6 +210,16 @@ export default function MapStudioContent({ map }) {
     setMenu({ x: e.clientX, y: e.clientY, kind, item });
   };
 
+  // Build the ATAK 3D-vector import link (with the tile key, if set) for a
+  // streaming package and pop the QR; also copies the link to the clipboard.
+  const showQr = (name) => {
+    const key = tileToken ? `?key=${encodeURIComponent(tileToken)}` : '';
+    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(name)}/descriptor.json${key}`;
+    const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
+    navigator.clipboard?.writeText(link);
+    setQr({ name, link, descriptor });
+  };
+
   return (
     <div className="studio-tab">
       <p className="studio-panel__note" style={{ margin: '0 0 4px' }}>
@@ -305,14 +315,15 @@ export default function MapStudioContent({ map }) {
         );
       })}
 
-      {/* ---- Packages ---- */}
-      <div className="studio-panel__sec">Packages · {packages.length}</div>
+      {/* ---- Streaming packages ---- */}
+      <div className="studio-panel__sec">Streaming packages · {packages.length}</div>
       {packages.length === 0 && <div className="studio-panel__note">No vector packages yet.</div>}
       {packages.map((p) => (
         <div key={p.name} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'package', p)}>
           <span className="data-table__mono">{p.name}</span>
           <span className="studio-panel__dim">{fmtBytes(p.sizeBytes)}</span>
           <span style={{ flex: 1 }} />
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => showQr(p.name)}>Show QR</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => {
             // eslint-disable-next-line no-alert
             if (window.confirm(`Delete package "${p.name}"?`)) deleteMapPackage(p.name).then(load);
@@ -334,14 +345,7 @@ export default function MapStudioContent({ map }) {
           <div className="map-menu__head">{menu.item.name}</div>
           {menu.kind === 'package' && (
             <>
-              <button type="button" className="map-menu__item" onClick={() => {
-                const key = tileToken ? `?key=${encodeURIComponent(tileToken)}` : '';
-                const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(menu.item.name)}/descriptor.json${key}`;
-                const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
-                navigator.clipboard?.writeText(link);
-                setQr({ name: menu.item.name, link, descriptor });
-                setMenu(null);
-              }}>Show ATAK QR (3D)</button>
+              <button type="button" className="map-menu__item" onClick={() => { showQr(menu.item.name); setMenu(null); }}>Show ATAK QR (3D)</button>
               <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(tilesUrl(menu.item.name)); setMenu(null); }}>Copy tiles URL</button>
               <button type="button" className="map-menu__item" onClick={() => {
                 // eslint-disable-next-line no-alert
