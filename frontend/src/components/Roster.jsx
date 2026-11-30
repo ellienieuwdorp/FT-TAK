@@ -1565,10 +1565,14 @@ export default function Roster({
   ];
 
   // If the viewed alert tab empties out (last casevac cancelled), fall back.
+  // But DON'T bounce off a conditional tab (gateways) while its data is still
+  // loading on a refresh — gateways is null until the first fetch returns, so
+  // the tab isn't in the strip yet; wait for it before deciding it's gone.
   useEffect(() => {
+    if (tab === 'gateways' && gateways == null) return;
     if (!TABS.some((t) => t.id === tab)) setTab('members');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, casevacList.length, activeAlerts.length]);
+  }, [tab, casevacList.length, activeAlerts.length, gateways]);
 
   const contacts = useMemo(
     () =>
