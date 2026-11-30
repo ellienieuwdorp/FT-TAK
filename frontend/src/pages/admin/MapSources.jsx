@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
-import { Field, SelectField } from '../../components/Field.jsx';
+import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getMapSources,
@@ -24,6 +24,8 @@ import {
   getImageOverlays,
   updateImageOverlay,
   deleteImageOverlay,
+  getSettings,
+  updateSettings,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -50,6 +52,10 @@ export default function MapSources() {
   const [overlays, setOverlays] = useState(null);
   const ovlTimers = useRef(new Map()); // overlay id -> opacity save debounce
 
+  // Global enrollment switch: bundles Map Sources into the enrollment profile
+  // at all. Per-source "Enrollment" chips (below) only matter while this is on.
+  const [deployOnEnrollment, setDeployOnEnrollment] = useState(true);
+
   const load = async () => {
     const s = await getMapSources();
     if (s) setSources(s);
@@ -63,7 +69,13 @@ export default function MapSources() {
   useEffect(() => {
     load();
     loadOverlays();
+    getSettings().then((s) => { if (s) setDeployOnEnrollment(s.enrollmentDeployMapSources ?? true); });
   }, []);
+
+  const toggleDeployOnEnrollment = async (checked) => {
+    setDeployOnEnrollment(checked);
+    await updateSettings({ enrollmentDeployMapSources: checked });
+  };
 
   const toggleOverlay = async (o) => {
     setOverlays((prev) => prev.map((x) => (x.id === o.id ? { ...x, enabled: !o.enabled } : x)));
@@ -242,6 +254,16 @@ export default function MapSources() {
           </button>
         }
       >
+        <CheckField
+          label="Deploy map sources to ATAK on enrollment"
+          checked={deployOnEnrollment}
+          onChange={toggleDeployOnEnrollment}
+        />
+        <p className="note">
+          Bundles the sources below into the enrollment profile so a freshly enrolled device
+          imports the same basemaps as the web map. Only applies at enrollment, not on every
+          reconnect. Turn individual sources off below without touching this switch.
+        </p>
         <DataTable columns={columns} rows={sources} rowKey={(s) => s.id} empty="No map sources." />
       </Panel>
 

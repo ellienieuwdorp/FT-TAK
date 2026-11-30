@@ -41,6 +41,9 @@ public static class SettingsEndpoints
             retentionLastSweepAt = retention.LastSweepAt,
             retentionLastSweepDeleted = retention.LastSweepDeleted,
             enrollmentDeployMapSources = options.Enrollment.DeployMapSources,
+            // Experimental: gate the update server + Map Studio tiles on the
+            // caller's existing device certificate instead of being public.
+            requireDeviceCert = options.RequireDeviceCert,
             // read-only context so the UI can show the effective connection params
             tlsPort = options.Tls.Port,
             tcpPort = options.Tcp.Port,
@@ -122,6 +125,12 @@ public static class SettingsEndpoints
             {
                 options.Enrollment.DeployMapSources = deployMaps;
                 Persist(options, "Enrollment", JsonSerializer.SerializeToNode(options.Enrollment));
+            }
+
+            if (req.RequireDeviceCert is { } requireDeviceCert)
+            {
+                options.RequireDeviceCert = requireDeviceCert;
+                Persist(options, "RequireDeviceCert", options.RequireDeviceCert);
             }
 
             return Results.Ok(new { baseHostname = options.BaseHostname, certValidityDays = options.CertValidityDays });
@@ -276,4 +285,4 @@ internal sealed record UpdateSettingsRequest(
     bool? RetentionEnabled, int? RetentionCotMaxAgeDays,
     bool? RetentionKeepLatestPerUid, int? RetentionSweepMinutes, int? RetentionMaxPointsPerUid,
     string? EnrollmentCertType, string? EnrollmentCertFile, string? EnrollmentKeyFile,
-    bool? EnrollmentDeployMapSources);
+    bool? EnrollmentDeployMapSources, bool? RequireDeviceCert);

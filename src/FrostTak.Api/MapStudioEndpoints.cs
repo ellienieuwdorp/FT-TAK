@@ -33,8 +33,20 @@ public static class MapStudioEndpoints
         var jobsDir = Path.Combine(root, "jobs");
         var pkgDir = Path.Combine(root, "packages");
         var pkg3dDir = Path.Combine(root, "packages3d");
+        var revocation = app.Services.GetRequiredService<Security.ICertificateRevocationService>();
 
         static bool IsAdmin(HttpContext ctx) => ctx.Items["AuthToken"] is AuthToken { Role: "administrator" };
+
+        // Experimental: when options.RequireDeviceCert is on, the device-facing
+        // tile + descriptor routes below additionally require the caller's
+        // existing mTLS client certificate (issued by the FT-TAK CA, not
+        // revoked) — same check as the update server. Off by default, so
+        // today's fully-public behavior (these routes are allowlisted in
+        // AuthMiddleware) is unchanged. NOTE: in production these URLs are
+        // served over the plain-HTTP nginx path (see BaseUrl below), which
+        // carries no client certificate — this only has effect when reached
+        // directly on the mTLS port (:8443), for testing.
+        bool DeviceOk(HttpContext ctx) => !options.RequireDeviceCert || Security.DeviceCertAuth.Ok(ctx, revocation);
 
         // Unified sources view: the tile-proxy aliases + generated vector packages.
         api.MapGet("/sources", (HttpContext ctx) =>
@@ -487,6 +499,11 @@ public static class MapStudioEndpoints
         api.MapGet("/tiles/{name}/{z:int}/{x:int}/{y:int}.pbf", async (
             HttpContext ctx, string name, int z, int x, int y) =>
         {
+            if (!DeviceOk(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
             var f = SafePackage(pkgDir, name);
             if (f is null || !File.Exists(f))
             {
@@ -540,6 +557,11 @@ public static class MapStudioEndpoints
         // buildAtakVectorDescriptor.
         api.MapGet("/atak/{name}/descriptor.json", (HttpContext ctx, string name, Security.TileTokenService tokens) =>
         {
+            if (!DeviceOk(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
             var f = SafePackage(pkgDir, name);
             if (f is null || !File.Exists(f))
             {

@@ -47,6 +47,15 @@ public sealed class FtTakOptions
     /// </summary>
     public int CertValidityDays { get; set; } = 730;
 
+    /// <summary>
+    /// Experimental: when true, the ATAK update server (<c>/api/packages/*</c>)
+    /// and the Map Studio tile/descriptor routes require the caller's existing
+    /// mTLS client certificate to be valid (issued by the FT-TAK CA) and not
+    /// revoked, instead of being fully public. No new secret — reuses the
+    /// per-device certificate already issued at enrollment.
+    /// </summary>
+    public bool RequireDeviceCert { get; set; } = false;
+
     public RetentionOptions Retention { get; set; } = new();
 
     public NetworkOptions Network { get; set; } = new();

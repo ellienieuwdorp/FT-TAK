@@ -23,20 +23,35 @@ public static class UpdateServerEndpoints
         var packagesDir = Path.Combine(options.DataDir, "packages");
         var repo = new JsonFileRepository<ProductPackage>(Path.Combine(packagesDir, "packages.json"));
         app.Services.GetRequiredService<ILoggerFactory>(); // ensure logging infra up
+        var revocation = app.Services.GetRequiredService<Security.ICertificateRevocationService>();
 
         // --- device-facing (ATAK app sync; cert-authed transport, no bearer) ---
+
+        // Experimental: when options.RequireDeviceCert is on, these routes
+        // additionally require the caller's existing mTLS client certificate
+        // (issued by the FT-TAK CA, not revoked) — reusing the identity the
+        // secure Marti API (:8443) already trusts, rather than a new secret.
+        // Off by default, so today's fully-public behavior is unchanged.
+        bool DeviceOk(HttpContext ctx) => !options.RequireDeviceCert || Security.DeviceCertAuth.Ok(ctx, revocation);
 
         // An EMPTY repo is a valid repo: serve an empty product list rather than
         // 404 (OTS 404s here, and ATAK then shows "Last Sync: not found" — a
         // server with no packages yet should still sync clean).
-        app.MapMethods("/api/packages/product.infz", ["GET", "HEAD"], () =>
-            BuildInfz(repo.List(), packagesDir));
+        app.MapMethods("/api/packages/product.infz", ["GET", "HEAD"], (HttpContext ctx) =>
+            DeviceOk(ctx) ? BuildInfz(repo.List(), packagesDir) : Results.StatusCode(403));
 
-        app.MapMethods("/api/packages/{atakVersion}/product.infz", ["GET", "HEAD"], (string atakVersion) =>
-            BuildInfz(repo.List().Where(p => p.AtakVersion == atakVersion).ToList(), packagesDir));
+        app.MapMethods("/api/packages/{atakVersion}/product.infz", ["GET", "HEAD"], (HttpContext ctx, string atakVersion) =>
+            DeviceOk(ctx)
+                ? BuildInfz(repo.List().Where(p => p.AtakVersion == atakVersion).ToList(), packagesDir)
+                : Results.StatusCode(403));
 
-        app.MapMethods("/api/packages/repositories.inf", ["GET", "HEAD"], () =>
+        app.MapMethods("/api/packages/repositories.inf", ["GET", "HEAD"], (HttpContext ctx) =>
         {
+            if (!DeviceOk(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
             var versions = repo.List()
                 .Select(p => p.AtakVersion)
                 .Where(v => !string.IsNullOrWhiteSpace(v))
@@ -45,11 +60,11 @@ public static class UpdateServerEndpoints
             return Results.Text(versions.Count == 0 ? "" : string.Join("\n", versions) + "\n");
         });
 
-        app.MapGet("/api/packages/{fileName}", (string fileName) =>
-            ServeFile(packagesDir, fileName, "application/vnd.android.package-archive"));
+        app.MapGet("/api/packages/{fileName}", (HttpContext ctx, string fileName) =>
+            DeviceOk(ctx) ? ServeFile(packagesDir, fileName, "application/vnd.android.package-archive") : Results.StatusCode(403));
 
-        app.MapGet("/api/packages/{atakVersion}/{fileName}", (string atakVersion, string fileName) =>
-            ServeFile(packagesDir, fileName, "application/vnd.android.package-archive"));
+        app.MapGet("/api/packages/{atakVersion}/{fileName}", (HttpContext ctx, string atakVersion, string fileName) =>
+            DeviceOk(ctx) ? ServeFile(packagesDir, fileName, "application/vnd.android.package-archive") : Results.StatusCode(403));
 
         // --- admin management (bearer-gated: exact /api/packages is NOT in the
         // middleware's public prefix, only the sub-paths above are) ---
