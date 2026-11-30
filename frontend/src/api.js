@@ -1237,6 +1237,20 @@ export function clearTileToken() {
   return sendJson('DELETE', '/mapstudio/tiletoken');
 }
 
+/** Generated 3D buildings packages (3D Tiles + ATAK overlay). */
+export function getMapPackages3d() {
+  return getJson('/mapstudio/packages3d');
+}
+
+export function downloadMapPackage3d(name) {
+  return downloadPath(`/mapstudio/packages3d/${encodeURIComponent(name)}/download`, `${name}-3dbuildings.zip`);
+}
+
+/** Publish a 3D buildings package as a shareable data package. */
+export function publishMapPackage3d(name) {
+  return sendJson('POST', `/mapstudio/packages3d/${encodeURIComponent(name)}/publish`);
+}
+
 /** Register a video stream; returns the created stream. */
 export function createVideo(body) {
   return sendJson('POST', '/videos', body);

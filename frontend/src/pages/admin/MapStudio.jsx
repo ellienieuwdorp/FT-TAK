@@ -13,6 +13,7 @@ import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
   getTileToken, regenerateTileToken, clearTileToken,
+  getMapPackages3d, downloadMapPackage3d, publishMapPackage3d,
 } from '../../api.js';
 
 // A handful of common Geofabrik regions as presets; any valid Geofabrik path
@@ -40,7 +41,8 @@ export default function MapStudio() {
   const [missions, setMissions] = useState([]);
   const [pkgAttachFor, setPkgAttachFor] = useState(null); // package name whose mission picker is open
   const [pkgAttachSel, setPkgAttachSel] = useState('');
-  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
+  const [packages3d, setPackages3d] = useState([]);
+  const [form, setForm] = useState({ name: '', mode: 'region', format: 'vector', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
   const [pkgMission, setPkgMission] = useState(''); // searchable mission picker in the import panel
@@ -55,10 +57,11 @@ export default function MapStudio() {
   const navigate = useNavigate();
 
   const load = async () => {
-    const [s, j, p] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages()]);
+    const [s, j, p, p3] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages(), getMapPackages3d()]);
     if (Array.isArray(s)) setSources(s);
     if (Array.isArray(j)) setJobs(j);
     if (Array.isArray(p)) setPackages(p);
+    if (Array.isArray(p3)) setPackages3d(p3);
   };
 
   useEffect(() => {
@@ -126,6 +129,7 @@ export default function MapStudio() {
       }
       body.bounds = form.bounds.trim();
     }
+    body.format = form.format;
     setBusy(true);
     const res = await createMapBuild(body);
     setBusy(false);
@@ -219,6 +223,13 @@ export default function MapStudio() {
     if (res.ok) setPkgMission('');
   };
 
+  const publishPackage3d = async (name) => {
+    setFeedback(null);
+    const res = await publishMapPackage3d(name);
+    if (res.ok) { setFeedback({ ok: true, msg: `Published "${name}" as a data package.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
+  };
+
   return (
     <>
       <div className="page-head">
@@ -244,6 +255,15 @@ export default function MapStudio() {
                 label="Trim to a box (optional)"
                 value={form.bounds} onChange={set('bounds')}
                 placeholder="blank = whole region · or minLon,minLat,maxLon,maxLat for just a slice"
+              />
+              <SelectField
+                label="Output"
+                value={form.format}
+                onChange={set('format')}
+                options={[
+                  { value: 'vector', label: 'Vector tiles (MBTiles)' },
+                  { value: '3dbuildings', label: '3D buildings package (3D Tiles + ATAK overlay)' },
+                ]}
               />
               <div className="video-tool__grid2">
                 <Field label="Min zoom" type="number" value={form.minZoom} onChange={set('minZoom')} />
@@ -477,6 +497,22 @@ export default function MapStudio() {
                 3D&nbsp;Buildings layer renders from them, and <b>to ATAK (3D)</b> streams them live to ATAK.
                 To hand ATAK a file it <i>imports/downloads</i>, use <b>To data package</b> (or <b>Make ATAK map</b> for a raster basemap).
               </p>
+            </div>
+          </Panel>
+
+          <Panel title={`3D buildings packages · ${packages3d.length}`}>
+            <div className="form">
+              {packages3d.length === 0 && <span className="page-head__sub">No 3D buildings packages built yet.</span>}
+              {packages3d.map((p) => (
+                <div key={p.name} className="studio__row">
+                  <span className="data-table__mono">{p.name}</span>
+                  <span className="page-head__sub">{fmtBytes(p.sizeBytes)}{p.builtAt ? ` · ${new Date(p.builtAt).toLocaleString()}` : ''}</span>
+                  <span style={{ flex: 1 }} />
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => downloadMapPackage3d(p.name)}>Download</button>
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPackage3d(p.name)}>Publish as data package</button>
+                </div>
+              ))}
+              <p className="note">Zipped <b>3D Tiles</b> for the web map plus an <b>ATAK overlay</b> — download it or publish it as a data package to share with the field.</p>
             </div>
           </Panel>
         </div>

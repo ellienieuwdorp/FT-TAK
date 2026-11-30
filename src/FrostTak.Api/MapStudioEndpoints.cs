@@ -32,6 +32,7 @@ public static class MapStudioEndpoints
         var root = Path.Combine(options.DataDir, "mapbuilder");
         var jobsDir = Path.Combine(root, "jobs");
         var pkgDir = Path.Combine(root, "packages");
+        var pkg3dDir = Path.Combine(root, "packages3d");
 
         static bool IsAdmin(HttpContext ctx) => ctx.Items["AuthToken"] is AuthToken { Role: "administrator" };
 
@@ -124,6 +125,8 @@ public static class MapStudioEndpoints
                 // "building" = 3D-buildings overlay only; "all" = full OpenMapTiles
                 // map that paints the globe standalone in ATAK (like a Map Room map).
                 layers = req.Full == true ? "all" : "building",
+                // "vector" = OpenMapTiles pipeline; "3dbuildings" = glTF extrusion.
+                format = string.IsNullOrWhiteSpace(req.Format) ? "vector" : req.Format.Trim().ToLowerInvariant(),
             };
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.json"), JsonSerializer.Serialize(job), ct);
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.status"), "{\"state\":\"queued\"}", ct);
@@ -332,6 +335,96 @@ public static class MapStudioEndpoints
             audit.Record(actor, "mapstudio.mission.attach", name,
                 $"package {pkg.Name} → mission {mission.Name}", Security.ClientIp.From(ctx), "web");
             return Results.Ok(new { mission = mission.Name, package = pkg.Name });
+        });
+
+        // 3D-buildings packages: built glTF/3D-Tiles zips, listed/downloaded/published
+        // separately from the vector .mbtiles packages above.
+        api.MapGet("/packages3d", (HttpContext ctx) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            if (!Directory.Exists(pkg3dDir))
+            {
+                return Results.Ok(Array.Empty<object>());
+            }
+
+            var files = new DirectoryInfo(pkg3dDir).EnumerateFiles("*.zip")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Select(f => new
+                {
+                    name = Path.GetFileNameWithoutExtension(f.Name),
+                    sizeBytes = f.Length,
+                    builtAt = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero),
+                })
+                .ToList();
+            return Results.Ok(files);
+        });
+
+        api.MapGet("/packages3d/{name}/download", (HttpContext ctx, string name) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var f = SafePackage3d(pkg3dDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var slug = Path.GetFileNameWithoutExtension(f);
+            return Results.File(f, "application/zip", $"{slug}-3dbuildings.zip");
+        });
+
+        // Register a built 3D-buildings zip as a data package so it shows up on
+        // the Data Packages admin page and syncs to EUDs like any other package.
+        api.MapPost("/packages3d/{name}/publish", async (HttpContext ctx, string name,
+            IAdminStore<DataPackage> packages, AuditLog audit, ISystemClock clock, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var f = SafePackage3d(pkg3dDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var slug = Path.GetFileNameWithoutExtension(f);
+            var dir = Path.Combine(options.DataDir, "datapackages");
+            Directory.CreateDirectory(dir);
+
+            string hash;
+            await using (var stream = File.OpenRead(f))
+            {
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+            }
+
+            var finalPath = Path.Combine(dir, hash);
+            if (!File.Exists(finalPath))
+            {
+                File.Copy(f, finalPath);
+            }
+
+            var pkg = new DataPackage
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                Name = $"{slug}-3dbuildings.zip",
+                Hash = hash,
+                SizeBytes = new FileInfo(finalPath).Length,
+                MimeType = "application/zip",
+                CreatedAt = clock.UtcNow,
+            };
+            await packages.AddAsync(pkg, ct);
+            audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.publish3d", slug,
+                $"data package {pkg.Name}", Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { id = pkg.Id, name = pkg.Name });
         });
 
         // Serve vector tiles from a package — XYZ request, TMS row in MBTiles.
@@ -795,13 +888,26 @@ public static class MapStudioEndpoints
 
         return Path.Combine(pkgDir, slug + ".mbtiles");
     }
+
+    private static string? SafePackage3d(string pkg3dDir, string name)
+    {
+        var slug = Path.GetFileName(name); // strip any path parts
+        if (slug.Length == 0 || slug.Contains("..") || slug.Contains('/') || slug.Contains('\\'))
+        {
+            return null;
+        }
+
+        return Path.Combine(pkg3dDir, slug + ".zip");
+    }
 }
 
 /// <summary>A Map Studio build request: a Geofabrik region OR a bounds box.
 /// <paramref name="Full"/> = build the whole OpenMapTiles map (standalone, paints
-/// the globe in ATAK) rather than the default 3D-buildings-only overlay.</summary>
+/// the globe in ATAK) rather than the default 3D-buildings-only overlay.
+/// <paramref name="Format"/> = "vector" (OpenMapTiles .mbtiles) or "3dbuildings"
+/// (glTF/3D-Tiles extrusion); defaults to "vector".</summary>
 public sealed record MapBuildRequest(
-    string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom, bool? Full = null);
+    string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom, bool? Full = null, string? Format = null);
 
 /// <summary>Attach a published vector/buildings package to a mission by name or id.</summary>
 public sealed record AttachMapPackageRequest(string? Mission);
