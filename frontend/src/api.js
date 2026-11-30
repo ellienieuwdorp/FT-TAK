@@ -856,6 +856,11 @@ export function deleteGateway(id) {
   return sendJson('DELETE', `/gateways/${encodeURIComponent(id)}`);
 }
 
+/** Tail of a gateway's streamed daemon log → { exists, log, bytes, truncated }. */
+export function getGatewayLog(id) {
+  return getJson(`/gateways/${encodeURIComponent(id)}/logs`);
+}
+
 /** { latest, autoUpdate, releases: [{ tag, name, publishedAt, prerelease }] }
  * — available ft-cot-gateway releases for the self-update version picker. */
 export function getGatewayReleases() {

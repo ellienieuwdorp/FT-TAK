@@ -352,6 +352,37 @@ public static class GatewayEndpoints
             return Results.Ok(new { ok = true, config = ParseJson(gateway.ConfigJson) });
         });
 
+        // Daemon log push → per-gateway rolling log for the admin viewer. Authed
+        // by the gateway's own API key (ResolveGateway scopes it to that gateway);
+        // body is plain text appended to {DataDir}/gateways/logs/{id}.log.
+        api.MapPost("/gateways/logs", async (
+            HttpContext ctx, IAdminStore<Gateway> store, FtTakOptions options, CancellationToken ct) =>
+        {
+            var gateway = await ResolveGateway(ctx, store, ct);
+            if (gateway is null)
+            {
+                return Results.NotFound();
+            }
+
+            using var reader = new StreamReader(ctx.Request.Body);
+            var text = await reader.ReadToEndAsync(ct);
+            GatewayLogStore.Append(options, gateway.Id, text);
+            return Results.Ok();
+        });
+
+        // Admin tail of a gateway's streamed log (same shape as the Map Studio
+        // build log) — drives the roster's right-click "Logs" live viewer.
+        api.MapGet("/gateways/{id}/logs", (string id, HttpContext ctx, FtTakOptions options) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var (log, exists, bytes, truncated) = GatewayLogStore.ReadTail(options, id);
+            return Results.Ok(new { id, exists, log, bytes, truncated });
+        });
+
         api.MapGet("/gateways/config", async (
             HttpContext ctx, IAdminStore<Gateway> store, GatewayReleaseService releases,
             JsonFileRepository<GatewaySettings> settings, CancellationToken ct) =>
