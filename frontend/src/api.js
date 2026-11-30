@@ -668,6 +668,18 @@ export function createOfflineMap(body) {
   return sendJson('POST', '/offlinemaps', body);
 }
 
+/** Composer: one bbox + a set of layers. Body:
+ *  { name, minLat, minLon, maxLat, maxLon, tiles?: {source,minZoom,maxZoom},
+ *    dtedLevel?, buildingsPackage?, overlayIds?: [], groups?: [], delivery, mission? }. */
+export function composeOfflinePackage(body) {
+  return sendJson('POST', '/offlinemaps/compose', body);
+}
+
+/** Estimate a composer build → { tiles, approxMb, dtedTiles, maxTiles, maxDted }. */
+export function estimateOfflinePackage(body) {
+  return sendJson('POST', '/offlinemaps/compose/estimate', body);
+}
+
 export function cancelOfflineMap(id) {
   return sendJson('POST', `/offlinemaps/${encodeURIComponent(id)}/cancel`);
 }

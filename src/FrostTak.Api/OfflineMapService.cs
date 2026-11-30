@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using FrostTak.Api.Events;
+using FrostTak.Api.Import;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
 using FrostTak.Application.Messaging;
@@ -60,7 +61,75 @@ public sealed class OfflineMapJob
 
     /// <summary>Mission the package was last attached to (for UI feedback).</summary>
     public string? MissionName { get; set; }
+
+    // ---- composer (multi-layer build) -------------------------------------
+
+    /// <summary>
+    /// The layers this build bundles into one combined ATAK data package —
+    /// base tiles, DTED elevation, 3D-building vector tiles, and image overlays,
+    /// all over the one bounding box. A map created the old (tiles-only) way is
+    /// migrated to a single synthesized <c>tiles</c> ingredient on load, so the
+    /// list renders uniformly.
+    /// </summary>
+    public List<OfflineMapIngredient> Ingredients { get; set; } = [];
+
+    /// <summary>Chips summary of what the package contains, computed when the
+    /// build finishes, e.g. "Tiles z10–14 · DTED2 · Buildings · 2 overlays".</summary>
+    public string? ContentLabel { get; set; }
+
+    /// <summary>RBAC groups the combined data package is scoped to (empty = all).</summary>
+    public List<string> Groups { get; set; } = [];
+
+    /// <summary>none | package | mission — what to do with the combined package when the build finishes.</summary>
+    public string Delivery { get; set; } = "none";
+
+    /// <summary>What the worker is on while building a multi-layer package
+    /// (e.g. "tiles", "DTED 3/8", "buildings", "overlays", "packaging").</summary>
+    public string? Stage { get; set; }
 }
+
+/// <summary>
+/// One layer folded into an offline-map build. The parent build runs each
+/// ingredient over the shared bounding box and bundles every produced artifact
+/// into a single combined data package.
+/// </summary>
+public sealed class OfflineMapIngredient
+{
+    /// <summary>tiles | dted | buildings | overlay.</summary>
+    public string Type { get; set; } = "";
+
+    /// <summary>Human label for the UI chip — "OSM z10–14", "DTED2", the package
+    /// or overlay name.</summary>
+    public string Label { get; set; } = "";
+
+    // tiles
+    public string? Source { get; set; }
+    public string? SourceLabel { get; set; }
+    public int? MinZoom { get; set; }
+    public int? MaxZoom { get; set; }
+
+    // dted
+    public int? Level { get; set; }
+
+    /// <summary>Buildings: the Map Studio vector package name. Overlay: the
+    /// <see cref="ImageOverlay"/> id.</summary>
+    public string? Ref { get; set; }
+
+    /// <summary>pending | running | done | failed | skipped.</summary>
+    public string Status { get; set; } = "pending";
+    public long SizeBytes { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>A composer build: one bounding box + the set of layers to bundle,
+/// the RBAC scope, and what to do with the finished combined package.</summary>
+public sealed record OfflineComposeSpec(
+    string Name,
+    double MinLat, double MinLon, double MaxLat, double MaxLon,
+    IReadOnlyList<OfflineMapIngredient> Ingredients,
+    IReadOnlyList<string> Groups,
+    string Delivery,
+    string? Mission);
 
 /// <summary>
 /// Downloads map areas for disconnected operation — the TAK way. Tiles are
@@ -76,7 +145,8 @@ public sealed class OfflineMapJob
 public sealed class OfflineMapService(
     FtTakOptions options, ISystemClock clock, ILogger<OfflineMapService> logger,
     IAdminStore<DataPackage> packageStore, IAdminStore<Mission> missionStore,
-    MissionDataService missionData, ICotBroker cotBroker, ICotStore cotStore, AuditLog audit)
+    MissionDataService missionData, ICotBroker cotBroker, ICotStore cotStore, AuditLog audit,
+    ElevationService elevation)
     : BackgroundService
 {
     /// <summary>Refuse jobs bigger than this many tiles — keeps a fat-fingered
@@ -115,31 +185,73 @@ public sealed class OfflineMapService(
         return (tiles, tiles * ApproxTileKb / 1024);
     }
 
+    /// <summary>Legacy tiles-only create — a thin shim over <see cref="EnqueueComposite"/>
+    /// with a single base-tiles ingredient, so the old endpoint and the Map Studio
+    /// prefill keep working unchanged.</summary>
     public OfflineMapJob Enqueue(string name, string source, string sourceLabel, string contentType,
         int minZoom, int maxZoom, double minLat, double minLon, double maxLat, double maxLon,
         string? createdBy = null, bool autoPackage = false, string? autoMission = null)
     {
-        var (tiles, _) = Estimate(minZoom, maxZoom, minLat, minLon, maxLat, maxLon);
         var mission = string.IsNullOrWhiteSpace(autoMission) ? null : autoMission.Trim();
+        var delivery = mission is not null ? "mission" : autoPackage ? "package" : "none";
+        var tiles = new OfflineMapIngredient
+        {
+            Type = "tiles",
+            Label = $"{sourceLabel} z{minZoom}–{maxZoom}",
+            Source = source,
+            SourceLabel = sourceLabel,
+            MinZoom = minZoom,
+            MaxZoom = maxZoom,
+        };
+        return EnqueueComposite(new OfflineComposeSpec(
+            name, minLat, minLon, maxLat, maxLon, [tiles], [], delivery, mission), createdBy);
+    }
+
+    /// <summary>
+    /// Queues a multi-layer build: the one bounding box plus a set of ingredients
+    /// (base tiles, DTED, 3D-building package, image overlays). The worker runs
+    /// each over the shared box and bundles every produced artifact into one
+    /// combined ATAK data package. The tiles ingredient (if any) mirrors into the
+    /// legacy single-source fields so the web layer, <c>.mbtiles</c> download and
+    /// <c>/layers</c> keep working.
+    /// </summary>
+    public OfflineMapJob EnqueueComposite(OfflineComposeSpec spec, string? createdBy)
+    {
+        var tiles = spec.Ingredients.FirstOrDefault(i => i.Type == "tiles");
+        var mission = string.IsNullOrWhiteSpace(spec.Mission) ? null : spec.Mission.Trim();
+
+        var contentType = "image/png";
+        if (tiles?.Source is { Length: > 0 } src)
+        {
+            TileProxyEndpoints.TryResolveSource(src, options, out _, out contentType, out _);
+        }
+
+        var tileCount = tiles is not null
+            ? Estimate(tiles.MinZoom ?? 0, tiles.MaxZoom ?? 0, spec.MinLat, spec.MinLon, spec.MaxLat, spec.MaxLon).Tiles
+            : 0;
+
         var job = new OfflineMapJob
         {
             Id = Guid.NewGuid().ToString("N")[..12],
-            Name = name,
-            Source = source,
-            SourceLabel = sourceLabel,
+            Name = spec.Name,
+            Source = tiles?.Source ?? "",
+            SourceLabel = tiles?.SourceLabel ?? "",
             ContentType = contentType,
-            MinZoom = minZoom,
-            MaxZoom = maxZoom,
-            MinLat = minLat,
-            MinLon = minLon,
-            MaxLat = maxLat,
-            MaxLon = maxLon,
-            TilesTotal = tiles,
+            MinZoom = tiles?.MinZoom ?? 0,
+            MaxZoom = tiles?.MaxZoom ?? 0,
+            MinLat = spec.MinLat,
+            MinLon = spec.MinLon,
+            MaxLat = spec.MaxLat,
+            MaxLon = spec.MaxLon,
+            TilesTotal = tileCount,
+            Ingredients = spec.Ingredients.ToList(),
+            Groups = spec.Groups.ToList(),
+            Delivery = spec.Delivery,
             CreatedAt = clock.UtcNow,
             CreatedBy = createdBy,
             // Attaching to a mission needs a package, so a mission choice implies one.
-            AutoPackage = autoPackage || mission is not null,
-            AutoMission = mission,
+            AutoPackage = spec.Delivery is "package" or "mission",
+            AutoMission = spec.Delivery == "mission" ? mission : null,
         };
         _jobs.Add(job);
         _queue.Writer.TryWrite(job.Id);
@@ -309,35 +421,72 @@ public sealed class OfflineMapService(
     /// contentType "External Native Data") and registers it in the data-package
     /// store, so EUDs pull it through the normal package sync.
     /// </summary>
+    /// <summary>One file destined for the combined data package: either copied
+    /// from <paramref name="SourcePath"/> or written from an in-memory
+    /// <paramref name="Payload"/> (built overlay KMZ, descriptor).</summary>
+    private sealed record PackageContent(
+        string ZipEntry, string DisplayName, string? ContentType,
+        CompressionLevel Compression, string? SourcePath, byte[]? Payload);
+
+    /// <summary>
+    /// Bundles every finished ingredient of a build — base tiles, DTED tiles,
+    /// a 3D-building vector package, image-overlay KMZs — into ONE mission data
+    /// package (MANIFEST/manifest.xml + one <c>&lt;Content&gt;</c> per artifact)
+    /// and registers it (RBAC-scoped to the build's groups) so EUDs pull the
+    /// whole area in a single sync. A tiles-only build yields exactly the old
+    /// single <c>imagery/*.mbtiles</c> package, so the legacy path is unchanged.
+    /// </summary>
     public async Task<DataPackage> PublishPackageAsync(
         OfflineMapJob job, IAdminStore<DataPackage> packages, CancellationToken ct)
     {
-        var safe = string.Concat(job.Name.Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
-        if (safe.Length == 0)
+        var safe = Safe(job.Name, "offline-map");
+        var contents = await ResolveContentsAsync(job, ct);
+        if (contents.Count == 0)
         {
-            safe = "offline-map";
+            throw new InvalidOperationException("nothing to package — no finished layers for this build");
         }
 
         var dir = Path.Combine(options.DataDir, "datapackages");
         Directory.CreateDirectory(dir);
         var tmp = Path.Combine(dir, $".tmp-{Guid.NewGuid():N}");
 
-        var manifest = $"""
+        var label = string.IsNullOrWhiteSpace(job.ContentLabel) ? ComputeContentLabel(job) : job.ContentLabel!;
+        var manifest = new StringBuilder($"""
             <?xml version="1.0" encoding="UTF-8"?>
             <MissionPackageManifest version="2">
                <Configuration>
                   <Parameter name="uid" value="{Guid.NewGuid()}"/>
                   <Parameter name="name" value="{System.Security.SecurityElement.Escape(job.Name)}"/>
-                  <Parameter name="remarks" value="Offline map {System.Security.SecurityElement.Escape(job.SourceLabel)} z{job.MinZoom}-{job.MaxZoom}"/>
+                  <Parameter name="remarks" value="{System.Security.SecurityElement.Escape(label)}"/>
                </Configuration>
                <Contents>
-                  <Content ignore="false" zipEntry="imagery/{safe}.mbtiles">
-                     <Parameter name="name" value="{System.Security.SecurityElement.Escape(job.Name)}"/>
-                     <Parameter name="contentType" value="External Native Data"/>
-                  </Content>
+            """);
+        foreach (var c in contents)
+        {
+            manifest.Append($"""
+
+                      <Content ignore="false" zipEntry="{System.Security.SecurityElement.Escape(c.ZipEntry)}">
+                         <Parameter name="name" value="{System.Security.SecurityElement.Escape(c.DisplayName)}"/>
+                """);
+            if (c.ContentType is { Length: > 0 })
+            {
+                manifest.Append($"""
+
+                         <Parameter name="contentType" value="{System.Security.SecurityElement.Escape(c.ContentType)}"/>
+                """);
+            }
+
+            manifest.Append("""
+
+                      </Content>
+                """);
+        }
+
+        manifest.Append("""
+
                </Contents>
             </MissionPackageManifest>
-            """;
+            """);
 
         await using (var stream = File.Create(tmp))
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
@@ -345,14 +494,23 @@ public sealed class OfflineMapService(
             var entry = zip.CreateEntry("MANIFEST/manifest.xml");
             await using (var writer = entry.Open())
             {
-                await writer.WriteAsync(Encoding.UTF8.GetBytes(manifest), ct);
+                await writer.WriteAsync(Encoding.UTF8.GetBytes(manifest.ToString()), ct);
             }
 
-            // Tile images are already compressed — don't recompress 100s of MB.
-            var tilesEntry = zip.CreateEntry($"imagery/{safe}.mbtiles", CompressionLevel.NoCompression);
-            await using var tilesWriter = tilesEntry.Open();
-            await using var mbtiles = File.OpenRead(FilePath(job));
-            await mbtiles.CopyToAsync(tilesWriter, ct);
+            foreach (var c in contents)
+            {
+                var zipEntry = zip.CreateEntry(c.ZipEntry, c.Compression);
+                await using var dst = zipEntry.Open();
+                if (c.Payload is not null)
+                {
+                    await dst.WriteAsync(c.Payload, ct);
+                }
+                else
+                {
+                    await using var src = File.OpenRead(c.SourcePath!);
+                    await src.CopyToAsync(dst, ct);
+                }
+            }
         }
 
         string hash;
@@ -378,6 +536,7 @@ public sealed class OfflineMapService(
             Hash = hash,
             SizeBytes = new FileInfo(finalPath).Length,
             MimeType = "application/zip",
+            Groups = job.Groups.ToList(),
             CreatedAt = clock.UtcNow,
         };
         await packages.AddAsync(pkg, ct);
@@ -389,6 +548,216 @@ public sealed class OfflineMapService(
         });
 
         return pkg;
+    }
+
+    /// <summary>
+    /// The files that go into a build's combined package, one per finished
+    /// ingredient. DTED is re-resolved cache-first (the worker already produced
+    /// it, so this is disk reads); buildings pull the Map Studio vector package;
+    /// overlays are rebuilt as KMZ GroundOverlays. Falls back to the legacy
+    /// single-tiles layer when a job predates ingredients.
+    /// </summary>
+    private async Task<List<PackageContent>> ResolveContentsAsync(OfflineMapJob job, CancellationToken ct)
+    {
+        var ingredients = job.Ingredients.Count > 0
+            ? job.Ingredients.Where(i => i.Status == "done").ToList()
+            : [LegacyTilesIngredient(job)];
+        var safe = Safe(job.Name, "offline-map");
+        var contents = new List<PackageContent>();
+
+        foreach (var ing in ingredients)
+        {
+            switch (ing.Type)
+            {
+                case "tiles":
+                    var mb = FilePath(job);
+                    if (File.Exists(mb))
+                    {
+                        // Tile images are already compressed — don't recompress 100s of MB.
+                        contents.Add(new($"imagery/{safe}.mbtiles", job.Name, "External Native Data",
+                            CompressionLevel.NoCompression, mb, null));
+                    }
+
+                    break;
+
+                case "dted":
+                    var dted = await elevation.ProduceDtedAsync(
+                        job.MinLat, job.MinLon, job.MaxLat, job.MaxLon, ing.Level ?? 0, null, null, ct);
+                    foreach (var (entry, path) in dted)
+                    {
+                        contents.Add(new(entry, Path.GetFileName(entry), null, CompressionLevel.Optimal, path, null));
+                    }
+
+                    break;
+
+                case "buildings":
+                    var pkgFile = BuildingPackagePath(ing.Ref);
+                    if (pkgFile is not null && File.Exists(pkgFile))
+                    {
+                        contents.Add(new($"mapstudio/{Path.GetFileName(pkgFile)}", ing.Ref ?? "3D buildings",
+                            "External Native Data", CompressionLevel.NoCompression, pkgFile, null));
+                    }
+
+                    break;
+
+                case "overlay":
+                    var ov = ImageOverlayEndpoints.Repository(options).List().FirstOrDefault(o => o.Id == ing.Ref);
+                    if (ov is not null)
+                    {
+                        var kmz = await BuildOverlayKmzAsync(ov, ct);
+                        if (kmz is not null)
+                        {
+                            contents.Add(new($"overlays/{Safe(ov.Name, "overlay")}.kmz", ov.Name, null,
+                                CompressionLevel.NoCompression, null, kmz));
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return contents;
+    }
+
+    /// <summary>
+    /// A KMZ GroundOverlay (doc.kml + the image) for an imported image overlay —
+    /// the same shape ATAK imports back. Uses <c>gx:LatLonQuad</c> when the
+    /// overlay has explicit corners (GRG), else a rotated LatLonBox; opacity maps
+    /// to the overlay's KML colour alpha. Null when the image file is gone.
+    /// </summary>
+    private async Task<byte[]?> BuildOverlayKmzAsync(ImageOverlay ov, CancellationToken ct)
+    {
+        var imgPath = Path.Combine(ImageOverlayEndpoints.ImageDir(options), ov.ImageFile);
+        if (!File.Exists(imgPath))
+        {
+            return null;
+        }
+
+        var imgName = Path.GetFileName(ov.ImageFile);
+        var doc = OverlayKmlDoc(ov, $"files/{imgName}");
+
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var kml = zip.CreateEntry("doc.kml");
+            await using (var w = kml.Open())
+            {
+                await w.WriteAsync(Encoding.UTF8.GetBytes(doc), ct);
+            }
+
+            var img = zip.CreateEntry($"files/{imgName}", CompressionLevel.NoCompression);
+            await using var dst = img.Open();
+            await using var src = File.OpenRead(imgPath);
+            await src.CopyToAsync(dst, ct);
+        }
+
+        return ms.ToArray();
+    }
+
+    /// <summary>
+    /// The doc.kml for an image overlay's GroundOverlay: <c>gx:LatLonQuad</c> when
+    /// the overlay has explicit corners (GRG; stored TL·TR·BR·BL, emitted
+    /// counter-clockwise from lower-left as lon,lat), else a rotated
+    /// <c>LatLonBox</c>. Opacity maps to the KML colour alpha (aabbggrr).
+    /// <paramref name="imageHref"/> is the href the KMZ uses for the image.
+    /// </summary>
+    public static string OverlayKmlDoc(ImageOverlay ov, string imageHref)
+    {
+        string geom;
+        if (ov.Quad is { Count: 4 } q)
+        {
+            string C(double[] p) => $"{Inv(p[1])},{Inv(p[0])}";
+            geom = $"<gx:LatLonQuad><coordinates>{C(q[3])} {C(q[2])} {C(q[1])} {C(q[0])}</coordinates></gx:LatLonQuad>";
+        }
+        else
+        {
+            geom = $"<LatLonBox><north>{Inv(ov.North)}</north><south>{Inv(ov.South)}</south>" +
+                   $"<east>{Inv(ov.East)}</east><west>{Inv(ov.West)}</west><rotation>{Inv(ov.RotationDeg)}</rotation></LatLonBox>";
+        }
+
+        var alpha = ((int)Math.Round(Math.Clamp(ov.OpacityPct, 0, 100) / 100.0 * 255)).ToString("x2");
+        return $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+              <GroundOverlay>
+                <name>{System.Security.SecurityElement.Escape(ov.Name)}</name>
+                <color>{alpha}ffffff</color>
+                <Icon><href>{System.Security.SecurityElement.Escape(imageHref)}</href></Icon>
+                {geom}
+              </GroundOverlay>
+            </kml>
+            """;
+    }
+
+    /// <summary>Chips summary of the finished layers, for the admin list and the
+    /// package manifest remarks, e.g. "Tiles z10–14 · DTED2 · Buildings · 2 overlays".</summary>
+    public static string ComputeContentLabel(OfflineMapJob job)
+    {
+        var done = job.Ingredients.Count > 0
+            ? job.Ingredients.Where(i => i.Status == "done").ToList()
+            : [LegacyTilesIngredient(job)];
+        var parts = new List<string>();
+        if (done.FirstOrDefault(i => i.Type == "tiles") is { } t)
+        {
+            parts.Add($"Tiles z{t.MinZoom}–{t.MaxZoom}");
+        }
+
+        if (done.FirstOrDefault(i => i.Type == "dted") is { } d)
+        {
+            parts.Add($"DTED{d.Level}");
+        }
+
+        if (done.Any(i => i.Type == "buildings"))
+        {
+            parts.Add("Buildings");
+        }
+
+        var overlays = done.Count(i => i.Type == "overlay");
+        if (overlays == 1)
+        {
+            parts.Add("1 overlay");
+        }
+        else if (overlays > 1)
+        {
+            parts.Add($"{overlays} overlays");
+        }
+
+        return parts.Count > 0 ? string.Join(" · ", parts) : "Empty";
+    }
+
+    /// <summary>The synthesized tiles ingredient standing in for a map created the
+    /// old (single-source) way, so legacy jobs render and re-package uniformly.</summary>
+    private static OfflineMapIngredient LegacyTilesIngredient(OfflineMapJob job) => new()
+    {
+        Type = "tiles",
+        Label = $"{job.SourceLabel} z{job.MinZoom}–{job.MaxZoom}",
+        Source = job.Source,
+        SourceLabel = job.SourceLabel,
+        MinZoom = job.MinZoom,
+        MaxZoom = job.MaxZoom,
+        Status = job.Status == "done" ? "done" : "pending",
+        SizeBytes = job.SizeBytes,
+    };
+
+    private static string Safe(string name, string fallback)
+    {
+        var safe = string.Concat(name.Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
+        return safe.Length == 0 ? fallback : safe;
+    }
+
+    private static string Inv(IFormattable value) =>
+        value.ToString(null, System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Path to a Map Studio vector package by name (traversal-guarded).</summary>
+    private string? BuildingPackagePath(string? name)
+    {
+        var slug = Path.GetFileName(name ?? "");
+        if (slug.Length == 0 || slug.Contains(".."))
+        {
+            return null;
+        }
+
+        return Path.Combine(options.DataDir, "mapbuilder", "packages", slug + ".mbtiles");
     }
 
     /// <summary>
@@ -494,6 +863,18 @@ public sealed class OfflineMapService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Migrate maps created before layered builds: synthesize a single
+        // base-tiles ingredient + content label so the list renders uniformly.
+        foreach (var job in _jobs.List().Where(j => j.Ingredients.Count == 0 && !string.IsNullOrEmpty(j.Source)))
+        {
+            _jobs.Update(j => j.Id == job.Id, j =>
+            {
+                j.Ingredients = [LegacyTilesIngredient(j)];
+                j.ContentLabel = ComputeContentLabel(j);
+                return j;
+            });
+        }
+
         // Re-queue work that a restart interrupted; the primed tile cache makes
         // the re-run mostly disk reads.
         foreach (var job in _jobs.List().Where(j => j.Status is "queued" or "running"))
@@ -552,7 +933,196 @@ public sealed class OfflineMapService(
         }
     }
 
+    /// <summary>
+    /// Runs a layered build: each ingredient over the shared bbox (base tiles via
+    /// <see cref="DownloadTilesAsync"/>, DTED via <see cref="ElevationService"/>,
+    /// buildings/overlays resolved from their stores), then — for any build with
+    /// a non-tiles layer — assembles the one combined data package. Partial
+    /// failures don't sink the build: each layer records its own status and the
+    /// content label reflects what actually made it in.
+    /// </summary>
     private async Task RunJobAsync(OfflineMapJob job, CancellationToken ct)
+    {
+        _jobs.Update(j => j.Id == job.Id, j =>
+        {
+            j.Status = "running";
+            j.Error = null;
+            j.Stage = null;
+            return j;
+        });
+
+        long totalSize = 0;
+        foreach (var ing in job.Ingredients)
+        {
+            ct.ThrowIfCancellationRequested();
+            ing.Status = "running";
+            ing.Error = null;
+            PersistIngredients(job);
+            try
+            {
+                switch (ing.Type)
+                {
+                    case "tiles":
+                        SetStage(job, "tiles");
+                        var (_, _, size) = await DownloadTilesAsync(job, ct);
+                        ing.SizeBytes = size;
+                        ing.Status = "done";
+                        totalSize += size;
+                        break;
+
+                    case "dted":
+                        SetStage(job, "DTED");
+                        var produced = await elevation.ProduceDtedAsync(
+                            job.MinLat, job.MinLon, job.MaxLat, job.MaxLon, ing.Level ?? 0,
+                            stage => SetStage(job, $"DTED ({stage})"),
+                            (d, t, _) => SetStage(job, $"DTED {d}/{t}"),
+                            ct);
+                        if (produced.Count == 0)
+                        {
+                            ing.Status = "failed";
+                            ing.Error = "no DEM tiles — the area is open ocean";
+                        }
+                        else
+                        {
+                            ing.SizeBytes = produced.Sum(p => FileLength(p.Path));
+                            ing.Status = "done";
+                            totalSize += ing.SizeBytes;
+                        }
+
+                        break;
+
+                    case "buildings":
+                        SetStage(job, "buildings");
+                        var pkgFile = BuildingPackagePath(ing.Ref);
+                        if (pkgFile is null || !File.Exists(pkgFile))
+                        {
+                            ing.Status = "failed";
+                            ing.Error = $"Map Studio package '{ing.Ref}' not found";
+                        }
+                        else
+                        {
+                            ing.SizeBytes = FileLength(pkgFile);
+                            ing.Status = "done";
+                            totalSize += ing.SizeBytes;
+                        }
+
+                        break;
+
+                    case "overlay":
+                        SetStage(job, "overlays");
+                        var ov = ImageOverlayEndpoints.Repository(options).List().FirstOrDefault(o => o.Id == ing.Ref);
+                        if (ov is null)
+                        {
+                            ing.Status = "failed";
+                            ing.Error = "overlay not found";
+                        }
+                        else
+                        {
+                            var img = Path.Combine(ImageOverlayEndpoints.ImageDir(options), ov.ImageFile);
+                            ing.SizeBytes = File.Exists(img) ? FileLength(img) : 0;
+                            ing.Status = "done";
+                            totalSize += ing.SizeBytes;
+                        }
+
+                        break;
+
+                    default:
+                        ing.Status = "skipped";
+                        ing.Error = $"unknown layer type '{ing.Type}'";
+                        break;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                ing.Status = "failed";
+                ing.Error = ex.Message;
+                logger.LogWarning(ex, "Offline map '{Name}': layer {Type} failed", job.Name, ing.Type);
+            }
+
+            PersistIngredients(job);
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        job.ContentLabel = ComputeContentLabel(job);
+        var anyDone = job.Ingredients.Any(i => i.Status == "done");
+        var hasNonTiles = job.Ingredients.Any(i => i.Type != "tiles" && i.Status == "done");
+
+        // DTED/buildings/overlays only reach a device inside the combined
+        // package, so a multi-layer build always assembles one. A tiles-only
+        // build keeps the old opt-in publish via ApplyDestinationsAsync.
+        if (hasNonTiles && anyDone)
+        {
+            SetStage(job, "packaging");
+            try
+            {
+                await PublishPackageAsync(job, packageStore, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Offline map '{Name}': packaging the combined area failed", job.Name);
+            }
+        }
+
+        _jobs.Update(j => j.Id == job.Id, j =>
+        {
+            j.Status = anyDone ? "done" : "failed";
+            j.Stage = null;
+            j.Ingredients = job.Ingredients;
+            j.ContentLabel = job.ContentLabel;
+            j.SizeBytes = totalSize;
+            j.Error = anyDone ? null
+                : job.Ingredients.FirstOrDefault(i => i.Error is not null)?.Error ?? "all layers failed";
+            j.CompletedAt = clock.UtcNow;
+            return j;
+        });
+        logger.LogInformation("Offline map '{Name}' done: {Label}", job.Name, job.ContentLabel);
+
+        // Deliver on the fly: publish the data package and/or attach it to the
+        // mission the operator chose when queuing this build.
+        await ApplyDestinationsAsync(job.Id, ct);
+    }
+
+    private void SetStage(OfflineMapJob job, string? stage)
+    {
+        job.Stage = stage;
+        _jobs.Update(j => j.Id == job.Id, j =>
+        {
+            j.Stage = stage;
+            return j;
+        });
+    }
+
+    private void PersistIngredients(OfflineMapJob job) =>
+        _jobs.Update(j => j.Id == job.Id, j =>
+        {
+            j.Ingredients = job.Ingredients;
+            return j;
+        });
+
+    private static long FileLength(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Downloads the base-tiles layer for a build into its MBTiles (the same file
+    /// the web layer and <c>.mbtiles</c> download use). Returns (done, failed,
+    /// bytes). Progress persists to the job's tile counters as it goes.
+    /// </summary>
+    private async Task<(long Done, long Failed, long SizeBytes)> DownloadTilesAsync(
+        OfflineMapJob job, CancellationToken ct)
     {
         if (!TileProxyEndpoints.TryResolveSource(job.Source, options, out var template, out _, out _))
         {
@@ -561,8 +1131,6 @@ public sealed class OfflineMapService(
 
         _jobs.Update(j => j.Id == job.Id, j =>
         {
-            j.Status = "running";
-            j.Error = null;
             j.TilesDone = 0;
             j.TilesFailed = 0;
             return j;
@@ -670,19 +1238,13 @@ public sealed class OfflineMapService(
         var sizeBytes = new FileInfo(file).Length;
         _jobs.Update(j => j.Id == job.Id, j =>
         {
-            j.Status = "done";
             j.TilesDone = done;
             j.TilesFailed = failed;
-            j.SizeBytes = sizeBytes;
-            j.CompletedAt = clock.UtcNow;
             return j;
         });
-        logger.LogInformation("Offline map '{Name}' done: {Done} tiles ({Failed} failed), {Mb} MB",
+        logger.LogInformation("Offline map '{Name}': {Done} tiles ({Failed} failed), {Mb} MB",
             job.Name, done, failed, sizeBytes / 1024 / 1024);
-
-        // Deliver on the fly: publish the data package and/or attach it to the
-        // mission the operator chose when queuing this map.
-        await ApplyDestinationsAsync(job.Id, ct);
+        return (done, failed, sizeBytes);
     }
 
     /// <summary>

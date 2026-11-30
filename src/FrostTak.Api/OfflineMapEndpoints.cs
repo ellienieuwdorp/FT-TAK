@@ -1,4 +1,5 @@
 using FrostTak.Api.Events;
+using FrostTak.Api.Import;
 using FrostTak.Application.Admin;
 using FrostTak.Application.Options;
 using FrostTak.Domain.DataPackages;
@@ -24,6 +25,7 @@ public static class OfflineMapEndpoints
                 : Results.Ok(new
                 {
                     maxTiles = OfflineMapService.MaxTilesPerJob,
+                    maxDted = ElevationService.MaxTilesPerJob,
                     sources = TileProxyEndpoints.ListSources(options)
                         .Select(s => new { id = s.Id, label = s.Label, maxZoom = s.MaxZoom }),
                     jobs = maps.List(),
@@ -88,6 +90,101 @@ public static class OfflineMapEndpoints
                 : req.PublishPackage == true ? ", → data package" : "";
             audit.Record(Actor(ctx), "offlinemap.create", job.Name,
                 $"{sourceLabel} z{job.MinZoom}-{job.MaxZoom}, {tiles:N0} tiles{dest}");
+            return Results.Created($"/api/offlinemaps/{job.Id}", job);
+        });
+
+        // Multi-layer composer: one bbox + a tick-list of layers (base tiles,
+        // DTED, a 3D-buildings package, image overlays) → one combined ATAK data
+        // package, with a content label describing what's inside.
+        api.MapPost("/compose/estimate", (ComposeOfflineRequest req, HttpContext ctx, FtTakOptions options) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            if (BadBbox(req))
+            {
+                return Results.BadRequest(new { error = "bounding box must have minLat < maxLat and minLon < maxLon within WGS84" });
+            }
+
+            long tiles = 0;
+            double approxMb = 0;
+            if (req.Tiles is { } t)
+            {
+                if (!TileProxyEndpoints.TryResolveSource(t.Source ?? "", options, out _, out _, out var sourceMax))
+                {
+                    return Results.BadRequest(new { error = "unknown tile source" });
+                }
+
+                if (t.MinZoom < 0 || t.MaxZoom > sourceMax || t.MinZoom > t.MaxZoom)
+                {
+                    return Results.BadRequest(new { error = $"zoom range must be within 0-{sourceMax} and min <= max" });
+                }
+
+                (tiles, approxMb) = OfflineMapService.Estimate(
+                    t.MinZoom, t.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon);
+            }
+
+            var dtedTiles = req.DtedLevel is not null
+                ? ElevationService.Cells(req.MinLat, req.MinLon, req.MaxLat, req.MaxLon).Count
+                : 0;
+            return Results.Ok(new
+            {
+                tiles,
+                approxMb,
+                dtedTiles,
+                maxTiles = OfflineMapService.MaxTilesPerJob,
+                maxDted = ElevationService.MaxTilesPerJob,
+            });
+        });
+
+        api.MapPost("/compose", async (ComposeOfflineRequest req, HttpContext ctx, FtTakOptions options,
+            OfflineMapService maps, IAdminStore<Domain.Missions.Mission> missions, AuditLog audit,
+            CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var ingredients = BuildComposeIngredients(req, options, out var error);
+            if (error is not null || ingredients is null)
+            {
+                return Results.BadRequest(new { error = error ?? "invalid request" });
+            }
+
+            var delivery = (req.Delivery ?? "none").Trim().ToLowerInvariant();
+            if (delivery is not ("none" or "package" or "mission"))
+            {
+                return Results.BadRequest(new { error = "delivery must be none, package or mission" });
+            }
+
+            var mission = string.IsNullOrWhiteSpace(req.Mission) ? null : req.Mission.Trim();
+            if (delivery == "mission")
+            {
+                if (mission is null)
+                {
+                    return Results.BadRequest(new { error = "a mission is required for mission delivery" });
+                }
+
+                if (!(await missions.ListAsync(ct)).Any(m =>
+                        string.Equals(m.Name, mission, StringComparison.OrdinalIgnoreCase) || m.Id == mission))
+                {
+                    return Results.BadRequest(new { error = $"mission '{mission}' not found" });
+                }
+            }
+
+            var groups = (req.Groups ?? [])
+                .Where(g => !string.IsNullOrWhiteSpace(g)).Select(g => g.Trim()).Distinct().ToList();
+            var spec = new OfflineComposeSpec(req.Name.Trim(),
+                req.MinLat, req.MinLon, req.MaxLat, req.MaxLon, ingredients, groups, delivery, mission);
+            var job = maps.EnqueueComposite(spec, Actor(ctx));
+
+            var dest = delivery == "mission" ? $", → mission {mission}"
+                : delivery == "package" ? ", → data package" : "";
+            audit.Record(Actor(ctx), "offlinemap.compose", job.Name,
+                $"{string.Join(" + ", ingredients.Select(i => i.Label))}{dest}");
             return Results.Created($"/api/offlinemaps/{job.Id}", job);
         });
 
@@ -302,6 +399,124 @@ public static class OfflineMapEndpoints
         return null;
     }
 
+    private static bool BadBbox(ComposeOfflineRequest req) =>
+        req.MinLat is < -85.1 or > 85.1 || req.MaxLat is < -85.1 or > 85.1
+        || req.MinLon is < -180 or > 180 || req.MaxLon is < -180 or > 180
+        || req.MinLat >= req.MaxLat || req.MinLon >= req.MaxLon;
+
+    /// <summary>
+    /// Validates a composer request and turns it into the ordered ingredient
+    /// list (tiles → DTED → buildings → overlays). Returns null + sets
+    /// <paramref name="error"/> on the first problem; at least one layer required.
+    /// </summary>
+    private static List<OfflineMapIngredient>? BuildComposeIngredients(
+        ComposeOfflineRequest req, FtTakOptions options, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(req.Name))
+        {
+            error = "name is required";
+            return null;
+        }
+
+        if (BadBbox(req))
+        {
+            error = "bounding box must have minLat < maxLat and minLon < maxLon within WGS84";
+            return null;
+        }
+
+        var list = new List<OfflineMapIngredient>();
+
+        if (req.Tiles is { } t)
+        {
+            if (!TileProxyEndpoints.TryResolveSource(t.Source ?? "", options, out _, out _, out var sourceMax))
+            {
+                error = "unknown tile source";
+                return null;
+            }
+
+            if (t.MinZoom < 0 || t.MaxZoom > sourceMax || t.MinZoom > t.MaxZoom)
+            {
+                error = $"zoom range must be within 0-{sourceMax} and min <= max";
+                return null;
+            }
+
+            var (tiles, _) = OfflineMapService.Estimate(t.MinZoom, t.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon);
+            if (tiles > OfflineMapService.MaxTilesPerJob)
+            {
+                error = $"{tiles:N0} tiles exceeds the {OfflineMapService.MaxTilesPerJob:N0}-tile cap — shrink the area or lower the max zoom";
+                return null;
+            }
+
+            var label = TileProxyEndpoints.ListSources(options)
+                .FirstOrDefault(s => string.Equals(s.Id, t.Source, StringComparison.OrdinalIgnoreCase)).Label ?? t.Source;
+            list.Add(new OfflineMapIngredient
+            {
+                Type = "tiles",
+                Source = t.Source,
+                SourceLabel = label,
+                MinZoom = t.MinZoom,
+                MaxZoom = t.MaxZoom,
+                Label = $"{label} z{t.MinZoom}–{t.MaxZoom}",
+            });
+        }
+
+        if (req.DtedLevel is { } level)
+        {
+            if (level is < 0 or > 2)
+            {
+                error = "DTED level must be 0, 1 or 2";
+                return null;
+            }
+
+            var cells = ElevationService.Cells(req.MinLat, req.MinLon, req.MaxLat, req.MaxLon).Count;
+            if (cells > ElevationService.MaxTilesPerJob)
+            {
+                error = $"{cells} DTED tiles exceeds the {ElevationService.MaxTilesPerJob}-tile cap — shrink the area";
+                return null;
+            }
+
+            list.Add(new OfflineMapIngredient { Type = "dted", Level = level, Label = $"DTED{level}" });
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.BuildingsPackage))
+        {
+            var slug = Path.GetFileName(req.BuildingsPackage.Trim());
+            var pkg = Path.Combine(options.DataDir, "mapbuilder", "packages", slug + ".mbtiles");
+            if (slug.Contains("..") || !File.Exists(pkg))
+            {
+                error = $"3D-buildings package '{req.BuildingsPackage}' not found";
+                return null;
+            }
+
+            list.Add(new OfflineMapIngredient { Type = "buildings", Ref = slug, Label = slug });
+        }
+
+        if (req.OverlayIds is { Length: > 0 } ids)
+        {
+            var overlays = ImageOverlayEndpoints.Repository(options).List();
+            foreach (var id in ids.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())
+            {
+                var ov = overlays.FirstOrDefault(o => o.Id == id);
+                if (ov is null)
+                {
+                    error = $"overlay '{id}' not found";
+                    return null;
+                }
+
+                list.Add(new OfflineMapIngredient { Type = "overlay", Ref = ov.Id, Label = ov.Name });
+            }
+        }
+
+        if (list.Count == 0)
+        {
+            error = "pick at least one layer — base tiles, DTED, 3D buildings, or an overlay";
+            return null;
+        }
+
+        return list;
+    }
+
     private static bool IsAdmin(HttpContext ctx) =>
         ctx.Items["AuthToken"] is AuthToken token && token.Role == "administrator";
 
@@ -317,3 +532,19 @@ public sealed record CreateOfflineMapRequest(
     bool? PublishPackage = null, string? Mission = null);
 
 public sealed record AttachOfflineMapToMissionRequest(string? Mission);
+
+/// <summary>The multi-layer composer request: one bbox + the layers to bundle.
+/// Any layer field left null is simply not included.</summary>
+public sealed record ComposeOfflineRequest(
+    string Name,
+    double MinLat, double MinLon, double MaxLat, double MaxLon,
+    ComposeTilesSpec? Tiles = null,
+    int? DtedLevel = null,
+    string? BuildingsPackage = null,
+    string[]? OverlayIds = null,
+    string[]? Groups = null,
+    string? Delivery = null,
+    string? Mission = null);
+
+/// <summary>Base-tiles layer of a composer request: a tile source + zoom range.</summary>
+public sealed record ComposeTilesSpec(string Source, int MinZoom, int MaxZoom);

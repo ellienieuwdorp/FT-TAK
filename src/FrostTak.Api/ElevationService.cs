@@ -338,34 +338,19 @@ public sealed class ElevationService(
         logger.LogInformation("Elevation '{Name}': {Tiles} tile(s) at DTED{Level}",
             job.Name, cells.Count, job.Level);
 
-        var produced = new List<(string Entry, string Path)>();
-        int done = 0, missing = 0;
-        foreach (var (lat, lon) in cells)
-        {
-            ct.ThrowIfCancellationRequested();
-            var dted = await EnsureDtedAsync(lat, lon, job.Level, stage =>
-                _jobs.Update(j => j.Id == job.Id, j =>
-                {
-                    j.Stage = stage;
-                    return j;
-                }), ct);
-            if (dted is null)
+        var produced = await ProduceDtedAsync(job.South, job.West, job.North, job.East, job.Level,
+            stage => _jobs.Update(j => j.Id == job.Id, j =>
             {
-                missing++;
-            }
-            else
-            {
-                produced.Add((DtedEntry(lat, lon, job.Level), dted));
-            }
-
-            done++;
-            _jobs.Update(j => j.Id == job.Id, j =>
+                j.Stage = stage;
+                return j;
+            }),
+            (done, _, missing) => _jobs.Update(j => j.Id == job.Id, j =>
             {
                 j.TilesDone = done;
                 j.TilesMissing = missing;
                 return j;
-            });
-        }
+            }),
+            ct);
 
         if (produced.Count == 0)
         {
@@ -384,14 +369,51 @@ public sealed class ElevationService(
         {
             j.Status = "done";
             j.Stage = null;
-            j.TilesMissing = missing;
+            j.TilesMissing = cells.Count - produced.Count;
             j.SizeBytes = pkg.SizeBytes;
             j.PackageId = pkg.Id;
             j.CompletedAt = clock.UtcNow;
             return j;
         });
         logger.LogInformation("Elevation '{Name}' done: {Count} DTED{Level} tile(s) ({Missing} ocean), package {Pkg}",
-            job.Name, produced.Count, job.Level, missing, pkg.Name);
+            job.Name, produced.Count, job.Level, cells.Count - produced.Count, pkg.Name);
+    }
+
+    /// <summary>
+    /// Produces the DTED tiles covering a bbox at one level (cache-first — see
+    /// <see cref="EnsureDtedAsync"/>) and returns the ATAK-layout (entry, path)
+    /// pairs <b>without</b> building or registering a data package. This is the
+    /// shared primitive behind both a standalone elevation job and the offline-map
+    /// composer, which folds the same DTED into one combined package.
+    /// <paramref name="stage"/> reports the current per-tile step
+    /// (downloading/converting); <paramref name="progress"/> reports
+    /// (done, total, missing). An empty result means the whole bbox is ocean.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Entry, string Path)>> ProduceDtedAsync(
+        double south, double west, double north, double east, int level,
+        Action<string>? stage, Action<int, int, int>? progress, CancellationToken ct)
+    {
+        var cells = Cells(south, west, north, east);
+        var produced = new List<(string Entry, string Path)>();
+        int done = 0, missing = 0;
+        foreach (var (lat, lon) in cells)
+        {
+            ct.ThrowIfCancellationRequested();
+            var dted = await EnsureDtedAsync(lat, lon, level, stage ?? (_ => { }), ct);
+            if (dted is null)
+            {
+                missing++;
+            }
+            else
+            {
+                produced.Add((DtedEntry(lat, lon, level), dted));
+            }
+
+            done++;
+            progress?.Invoke(done, cells.Count, missing);
+        }
+
+        return produced;
     }
 
     /// <summary>
@@ -513,7 +535,7 @@ public sealed class ElevationService(
     /// groups) so it lists on Data Packages and syncs to devices.
     /// </summary>
     private async Task<DataPackage> PackageAsync(
-        ElevationJob job, List<(string Entry, string Path)> files, CancellationToken ct)
+        ElevationJob job, IReadOnlyList<(string Entry, string Path)> files, CancellationToken ct)
     {
         var safe = string.Concat(job.Name.Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
         if (safe.Length == 0)

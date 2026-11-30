@@ -1,28 +1,26 @@
-// Offline Maps: bulk-download a map area (bounding box + zoom range) to the
-// server so the deployment can run disconnected. The result is a standard
-// MBTiles file — download it for ATAK/iTAK (atak/layers or Import Manager),
-// or publish it as a data package (imagery/*.mbtiles, the same shape ATAK
-// exports) so devices pull it over the normal package sync. The downloaded
-// tiles also prime the server's web tile cache, so the web map keeps working
-// without internet.
-//   GET    /api/offlinemaps
-//   POST   /api/offlinemaps/estimate | /api/offlinemaps
-//   POST   /api/offlinemaps/{id}/cancel | /{id}/package | /{id}/mission
-//   GET    /api/offlinemaps/{id}/file
+// Offline Maps — the composer: draw/enter ONE area, then tick the layers to
+// bundle (base map tiles + zoom range, DTED elevation, 3D-building package,
+// image overlays). The server runs each layer over the shared bbox and bundles
+// every produced artifact into ONE ATAK data package; each download shows a
+// content label of exactly what's inside. Replaces the old three-door flow
+// (tiles-only download + separate DTED page + an orphaned buildings panel).
+//   GET    /api/offlinemaps                     (sources, caps, jobs)
+//   POST   /api/offlinemaps/compose[/estimate]  (the composer)
+//   POST   /api/offlinemaps/{id}/cancel | /package | /mission
+//   GET    /api/offlinemaps/{id}/file           (base-tiles MBTiles)
 //   DELETE /api/offlinemaps/{id}
-// The create form and per-row actions can also publish a data package and/or
-// attach it to a mission on the fly; "Make ATAK map" in Map Studio deep-links
-// here with a build's bounds prefilled.
+// "Make ATAK map" in Map Studio / the Elevation map tool deep-link here with a
+// bbox prefilled.
 
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
-import { Field, SelectField } from '../../components/Field.jsx';
+import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import {
   getOfflineMaps,
-  estimateOfflineMap,
-  createOfflineMap,
+  estimateOfflinePackage,
+  composeOfflinePackage,
   cancelOfflineMap,
   deleteOfflineMap,
   packageOfflineMap,
@@ -31,28 +29,90 @@ import {
   uploadOfflineMap,
   getMissions,
   getMapPackages,
+  getImageOverlays,
+  getTeams,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
 const EMPTY_FORM = {
-  name: '', source: 'osm', minZoom: '10', maxZoom: '14',
+  name: '',
   minLat: '', minLon: '', maxLat: '', maxLon: '',
-  publishPackage: false, mission: '',
+  tilesOn: true, source: 'osm', minZoom: '10', maxZoom: '14',
+  dtedOn: false, dtedLevel: '1',
+  buildingsOn: false, buildingsPkg: '',
+  overlaysOn: false, overlayIds: [],
+  delivery: 'none', mission: '',
 };
 
-const mb = (bytes) => (bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : '—');
+const DTED_LEVELS = [
+  { value: '0', label: 'DTED0 — ~1 km posts' },
+  { value: '1', label: 'DTED1 — ~100 m posts' },
+  { value: '2', label: 'DTED2 — ~30 m posts' },
+];
+
+const mb = (bytes) => (bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes === 0 ? '0 B' : '—');
+
+// Content chip per finished/failed layer — green = in the package, red = failed,
+// amber = building, grey = queued.
+const CHIP_CLASS = { done: 'chip--ok', running: 'chip--warn', failed: 'chip--fault', pending: 'chip--off', skipped: 'chip--off' };
+
+function chipLabel(ing) {
+  if (ing.type === 'tiles') return `Tiles z${ing.minZoom}–${ing.maxZoom}`;
+  if (ing.type === 'dted') return `DTED${ing.level}`;
+  if (ing.type === 'buildings') return 'Buildings';
+  if (ing.type === 'overlay') return ing.label || 'Overlay';
+  return ing.type;
+}
+
+/** Multi-select team/group picker (checkbox list). Empty = public. */
+function GroupPicker({ groups, selected, onToggle }) {
+  if (groups.length === 0) return null;
+  return (
+    <div className="field">
+      <span className="field__label">Groups (RBAC scope)</span>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
+        {groups.map((g) => (
+          <label key={g.name} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" checked={selected.includes(g.name)} onChange={() => onToggle(g.name)} />
+            {g.name}
+          </label>
+        ))}
+      </div>
+      <span className="panel__note" style={{ paddingTop: 4 }}>
+        {selected.length === 0 ? 'Public — visible to every device.' : `Visible to: ${selected.join(', ')}`}
+      </span>
+    </div>
+  );
+}
+
+// One layer block: a toggle plus its controls (shown indented when enabled).
+function Layer({ on, onToggle, label, hint, disabled, disabledNote, children }) {
+  return (
+    <div className="field" style={{ opacity: disabled ? 0.55 : 1 }}>
+      <CheckField label={label} checked={on && !disabled} onChange={disabled ? () => {} : onToggle} />
+      {hint && <span className="panel__note" style={{ marginTop: 2 }}>{disabled ? disabledNote || hint : hint}</span>}
+      {on && !disabled && (
+        <div style={{ paddingLeft: 24, paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 8 }}>{children}</div>
+      )}
+    </div>
+  );
+}
 
 export default function OfflineMaps() {
   const [sources, setSources] = useState([]);
+  const [caps, setCaps] = useState({ maxTiles: 250000, maxDted: 24 });
   const [jobs, setJobs] = useState(null);
   const [missions, setMissions] = useState([]);
-  const [buildingPkgs, setBuildingPkgs] = useState([]); // Map Studio vector packages (3D buildings)
+  const [buildingPkgs, setBuildingPkgs] = useState([]);
+  const [overlays, setOverlays] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [selGroups, setSelGroups] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
   const [estimate, setEstimate] = useState(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [upBusy, setUpBusy] = useState(false);
-  const [attachFor, setAttachFor] = useState(null); // job id whose mission picker is open
+  const [attachFor, setAttachFor] = useState(null);
   const [attachSel, setAttachSel] = useState('');
   const pollRef = useRef(null);
   const upRef = useRef(null);
@@ -63,6 +123,7 @@ export default function OfflineMaps() {
     const r = await getOfflineMaps();
     if (!r) return;
     setSources(r.sources);
+    setCaps({ maxTiles: r.maxTiles, maxDted: r.maxDted });
     setJobs(r.jobs);
   };
 
@@ -70,24 +131,12 @@ export default function OfflineMaps() {
     load();
     getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
     getMapPackages().then((p) => { if (Array.isArray(p)) setBuildingPkgs(p); });
+    getImageOverlays().then((o) => { if (Array.isArray(o)) setOverlays(o); });
+    getTeams().then((t) => { if (Array.isArray(t)) setGroups(t); });
   }, []);
 
-  // Stream a Map Studio vector package into ATAK as 3D buildings (render_height
-  // extrusion) — the companion to a raster offline map. Copies the tak:// import
-  // deep link for the ATAK vector-streaming descriptor.
-  const atakBuildings = async (name) => {
-    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(name)}/descriptor.json`;
-    const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
-    try {
-      await navigator.clipboard.writeText(link);
-      setFeedback({ ok: true, msg: `3D buildings "${name}" — ATAK import link copied. Import it alongside this map's imagery (or ATAK → Import Manager → URL → ${descriptor}).` });
-    } catch {
-      setFeedback({ ok: true, msg: link });
-    }
-  };
-
-  // "Make ATAK map" in Map Studio navigates here with the build's bbox so the
-  // operator only has to pick a raster source + zoom, then Download Area.
+  // "Make ATAK map" (Map Studio) / the Elevation map tool deep-link here with a
+  // bbox so the operator only ticks layers and builds.
   useEffect(() => {
     const p = location.state?.prefill;
     if (!p || prefilled.current) return;
@@ -100,10 +149,10 @@ export default function OfflineMaps() {
       maxLat: p.maxLat != null ? String(p.maxLat) : f.maxLat,
       maxLon: p.maxLon != null ? String(p.maxLon) : f.maxLon,
     }));
-    setFeedback({ ok: true, msg: `Area from Map Studio${p.name ? ` "${p.name}"` : ''} — pick a map source and zoom, then Download Area.` });
+    setFeedback({ ok: true, msg: `Area from Map Studio${p.name ? ` "${p.name}"` : ''} — tick the layers you want, then Build Package.` });
   }, [location.state]);
 
-  // Poll while anything is queued/running so progress bars move.
+  // Poll while anything is queued/running so progress + content chips update.
   useEffect(() => {
     const active = (jobs ?? []).some((j) => j.status === 'queued' || j.status === 'running');
     clearInterval(pollRef.current);
@@ -111,30 +160,37 @@ export default function OfflineMaps() {
     return () => clearInterval(pollRef.current);
   }, [jobs]);
 
-  const set = (k) => (v) => {
-    setForm((f) => ({ ...f, [k]: v }));
-    setEstimate(null);
-  };
-
-  const body = () => ({
-    name: form.name.trim(),
-    source: form.source,
-    minZoom: Number(form.minZoom),
-    maxZoom: Number(form.maxZoom),
-    minLat: Number(form.minLat),
-    minLon: Number(form.minLon),
-    maxLat: Number(form.maxLat),
-    maxLon: Number(form.maxLon),
-    publishPackage: !!form.publishPackage,
-    mission: form.mission || undefined,
-  });
+  const set = (k) => (v) => { setForm((f) => ({ ...f, [k]: v })); setEstimate(null); };
+  const toggle = (k) => () => { setForm((f) => ({ ...f, [k]: !f[k] })); setEstimate(null); };
+  const toggleGroup = (name) =>
+    setSelGroups((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
+  const toggleOverlay = (id) =>
+    setForm((f) => ({ ...f, overlayIds: f.overlayIds.includes(id) ? f.overlayIds.filter((x) => x !== id) : [...f.overlayIds, id] }));
 
   const bboxFilled = [form.minLat, form.minLon, form.maxLat, form.maxLon]
     .every((v) => v !== '' && Number.isFinite(Number(v)));
+  const anyLayer = form.tilesOn || form.dtedOn || (form.buildingsOn && form.buildingsPkg)
+    || (form.overlaysOn && form.overlayIds.length > 0);
+
+  const body = () => {
+    const b = {
+      name: form.name.trim(),
+      minLat: Number(form.minLat), minLon: Number(form.minLon),
+      maxLat: Number(form.maxLat), maxLon: Number(form.maxLon),
+      delivery: form.delivery,
+      groups: selGroups,
+    };
+    if (form.delivery === 'mission') b.mission = form.mission || undefined;
+    if (form.tilesOn) b.tiles = { source: form.source, minZoom: Number(form.minZoom), maxZoom: Number(form.maxZoom) };
+    if (form.dtedOn) b.dtedLevel = Number(form.dtedLevel);
+    if (form.buildingsOn && form.buildingsPkg) b.buildingsPackage = form.buildingsPkg;
+    if (form.overlaysOn && form.overlayIds.length) b.overlayIds = form.overlayIds;
+    return b;
+  };
 
   const runEstimate = async () => {
     setFeedback(null);
-    const res = await estimateOfflineMap({ ...body(), name: form.name.trim() || 'estimate' });
+    const res = await estimateOfflinePackage({ ...body(), name: form.name.trim() || 'estimate' });
     if (res.ok) setEstimate(res.body);
     else setFeedback({ ok: false, msg: res.body?.error || 'Estimate failed.' });
   };
@@ -143,14 +199,15 @@ export default function OfflineMaps() {
     e.preventDefault();
     setBusy(true);
     setFeedback(null);
-    const res = await createOfflineMap(body());
+    const res = await composeOfflinePackage(body());
     setBusy(false);
     if (res.ok) {
-      const dest = form.mission ? ` → mission ${form.mission} when done`
-        : form.publishPackage ? ' → data package when done' : '';
+      const dest = form.delivery === 'mission' ? ` → mission ${form.mission} when done`
+        : form.delivery === 'package' ? ' → data package when done' : '';
       setForm(EMPTY_FORM);
+      setSelGroups([]);
       setEstimate(null);
-      setFeedback({ ok: true, msg: `Queued ${res.body.name} (${res.body.tilesTotal.toLocaleString()} tiles)${dest}.` });
+      setFeedback({ ok: true, msg: `Queued "${res.body.name}"${dest}.` });
       load();
     } else {
       setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
@@ -181,8 +238,6 @@ export default function OfflineMaps() {
     load();
   };
 
-  // Publish (if needed) + attach to a mission — devices subscribed to it pull
-  // the map over sync. Mirrors the admin "attach package to mission" flow.
   const attachMission = async (j, mission) => {
     if (!mission) return;
     const res = await attachOfflineMapToMission(j.id, mission);
@@ -196,23 +251,50 @@ export default function OfflineMaps() {
 
   const remove = async (j) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete offline map ${j.name}? The MBTiles file is removed (published data packages stay).`)) return;
+    if (!window.confirm(`Delete offline package ${j.name}? The build artifacts are removed (any published data package stays).`)) return;
     await deleteOfflineMap(j.id);
     load();
   };
 
+  const hasTiles = (j) => (j.ingredients?.some?.((i) => i.type === 'tiles') ?? !!j.source);
+
   const columns = [
     { key: 'name', header: 'Name', render: (j) => j.name },
-    { key: 'source', header: 'Source', render: (j) => j.sourceLabel || j.source },
-    { key: 'zoom', header: 'Zoom', render: (j) => `${j.minZoom}–${j.maxZoom}` },
+    {
+      key: 'area',
+      header: 'Area',
+      render: (j) => (
+        <span className="data-table__mono" style={{ fontSize: 12 }}>
+          {Number(j.minLat).toFixed(2)},{Number(j.minLon).toFixed(2)} → {Number(j.maxLat).toFixed(2)},{Number(j.maxLon).toFixed(2)}
+        </span>
+      ),
+    },
+    {
+      key: 'contents',
+      header: 'Contents',
+      render: (j) => (
+        (j.ingredients?.length)
+          ? (
+            <span style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }}>
+              {j.ingredients.map((ing, i) => (
+                <span key={i} className={`chip ${CHIP_CLASS[ing.status] || 'chip--off'}`} title={ing.error || undefined}>
+                  {chipLabel(ing)}{ing.status === 'failed' ? ' ✕' : ''}
+                </span>
+              ))}
+            </span>
+          )
+          : <span className="panel__note" style={{ margin: 0 }}>{j.contentLabel || '—'}</span>
+      ),
+    },
     {
       key: 'progress',
       header: 'Progress',
       render: (j) => {
-        const pct = j.tilesTotal > 0 ? Math.min(100, Math.round((j.tilesDone / j.tilesTotal) * 100)) : 0;
-        return j.status === 'running' || j.status === 'queued'
-          ? `${pct}% (${j.tilesDone.toLocaleString()}/${j.tilesTotal.toLocaleString()})`
-          : `${j.tilesDone.toLocaleString()} tiles${j.tilesFailed ? ` (${j.tilesFailed} failed)` : ''}`;
+        if (j.status === 'running' || j.status === 'queued') {
+          const pct = j.tilesTotal > 0 ? `${Math.min(100, Math.round((j.tilesDone / j.tilesTotal) * 100))}%` : null;
+          return [pct, j.stage].filter(Boolean).join(' · ') || 'queued';
+        }
+        return j.tilesFailed ? `${j.tilesFailed} tiles failed` : '';
       },
     },
     { key: 'size', header: 'Size', render: (j) => mb(j.sizeBytes) },
@@ -220,7 +302,7 @@ export default function OfflineMaps() {
       key: 'status',
       header: 'Status',
       render: (j) => (
-        <span className={`chip ${j.status === 'done' ? 'chip--brand' : 'chip--off'}`} title={j.error || undefined}>
+        <span className={`chip ${j.status === 'done' ? 'chip--brand' : j.status === 'failed' ? 'chip--fault' : 'chip--off'}`} title={j.error || undefined}>
           {j.status}
         </span>
       ),
@@ -236,7 +318,7 @@ export default function OfflineMaps() {
               Cancel
             </button>
           )}
-          {j.status === 'done' && (
+          {j.status === 'done' && hasTiles(j) && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => downloadOfflineMap(j.id, j.name)}>
               .mbtiles
             </button>
@@ -283,74 +365,128 @@ export default function OfflineMaps() {
     },
   ];
 
+  const source = sources.find((s) => s.id === form.source);
+
   return (
     <>
       <div className="page-head">
         <h1 className="page-head__title">Offline Maps</h1>
-        <div className="page-head__sub">Download map areas for disconnected operation</div>
+        <div className="page-head__sub">Build one combined package for an area — tiles, elevation, buildings and overlays</div>
       </div>
 
-      <Panel title="Download an Area">
+      <Panel title="Build an Offline Package">
         <p className="panel__note">
-          Tiles are pulled once into a standard <span className="data-table__mono">.mbtiles</span> file —
-          import it on ATAK/iTAK directly, or publish it as a data package so devices fetch it from this
-          server. The same tiles feed the web map&apos;s cache, so this console keeps its basemap without
-          internet. Mind the provider&apos;s terms: keep areas and zoom levels modest.
+          Pick one area, tick the layers you want, and the server bundles them into a single ATAK data
+          package — imagery, DTED elevation, 3D buildings and image overlays for the same box, delivered in
+          one sync. Each download below shows exactly what&apos;s inside. Draw an area on the operator map
+          (Map Studio / Elevation tools) to prefill the box.
         </p>
         <form className="form" onSubmit={submit}>
           <Field label="Name" value={form.name} onChange={set('name')} placeholder="AO Southampton" required />
-          <SelectField
-            label="Map source"
-            value={form.source}
-            onChange={set('source')}
-            options={sources.map((s) => ({ value: s.id, label: `${s.label} (max z${s.maxZoom})` }))}
-          />
-          <Field label="Min zoom" value={form.minZoom} onChange={set('minZoom')} placeholder="10" />
-          <Field label="Max zoom" value={form.maxZoom} onChange={set('maxZoom')} placeholder="14" />
+
+          <div className="field">
+            <span className="field__label">Area (bounding box)</span>
+            <span className="panel__note" style={{ marginTop: 2 }}>
+              {bboxFilled && (Number(form.minLat) >= Number(form.maxLat) || Number(form.minLon) >= Number(form.maxLon))
+                ? '⚠ South/West must be below North/East.'
+                : 'South-West and North-East corners, decimal degrees (WGS84).'}
+            </span>
+          </div>
           <Field label="South latitude" value={form.minLat} onChange={set('minLat')} placeholder="50.85" />
           <Field label="West longitude" value={form.minLon} onChange={set('minLon')} placeholder="-1.52" />
           <Field label="North latitude" value={form.maxLat} onChange={set('maxLat')} placeholder="50.96" />
           <Field label="East longitude" value={form.maxLon} onChange={set('maxLon')} placeholder="-1.30" />
+
           <div className="field">
-            <span className="field__label">When finished (ATAK delivery)</span>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', paddingTop: 4 }}>
-              <input
-                type="checkbox"
-                checked={form.publishPackage}
-                onChange={(e) => set('publishPackage')(e.target.checked)}
-              />
-              Publish as a data package when the download completes
-            </label>
+            <span className="field__label">Layers to include</span>
           </div>
+
+          <Layer on={form.tilesOn} onToggle={toggle('tilesOn')} label="Base map tiles" hint="Raster imagery (MBTiles) for the area.">
+            <SelectField
+              label="Map source"
+              value={form.source}
+              onChange={set('source')}
+              options={sources.map((s) => ({ value: s.id, label: `${s.label} (max z${s.maxZoom})` }))}
+            />
+            <Field label="Min zoom" value={form.minZoom} onChange={set('minZoom')} placeholder="10" />
+            <Field label="Max zoom" value={form.maxZoom} onChange={set('maxZoom')} placeholder="14" />
+          </Layer>
+
+          <Layer on={form.dtedOn} onToggle={toggle('dtedOn')} label="DTED elevation" hint="Copernicus GLO-30 → DTED, for terrain/LOS in ATAK.">
+            <SelectField label="DTED level" value={form.dtedLevel} onChange={set('dtedLevel')} options={DTED_LEVELS} />
+          </Layer>
+
+          <Layer
+            on={form.buildingsOn}
+            onToggle={toggle('buildingsOn')}
+            label="3D buildings"
+            hint="Bundle a Map Studio vector package (building footprints, ATAK extrudes render_height in 3D)."
+            disabled={buildingPkgs.length === 0}
+            disabledNote="No Map Studio vector packages yet — build one in Map Studio first."
+          >
+            <SelectField
+              label="Buildings package"
+              value={form.buildingsPkg}
+              onChange={set('buildingsPkg')}
+              options={[{ value: '', label: '— select a package —' },
+                ...buildingPkgs.map((p) => ({ value: p.name, label: `${p.name} (${mb(p.sizeBytes)})` }))]}
+            />
+          </Layer>
+
+          <Layer
+            on={form.overlaysOn}
+            onToggle={toggle('overlaysOn')}
+            label="Image overlays"
+            hint="Imported KMZ GroundOverlays (GRGs) bundled as KMZ in the package."
+            disabled={overlays.length === 0}
+            disabledNote="No image overlays imported yet."
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {overlays.map((o) => (
+                <label key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={form.overlayIds.includes(o.id)} onChange={() => { toggleOverlay(o.id); setEstimate(null); }} />
+                  {o.name}
+                </label>
+              ))}
+            </div>
+          </Layer>
+
           <SelectField
-            label="Add to mission (optional)"
-            value={form.mission}
-            onChange={set('mission')}
-            options={[{ value: '', label: '— none (download only) —' },
-              ...missions.map((m) => ({ value: m.name, label: m.name }))]}
+            label="When finished (ATAK delivery)"
+            value={form.delivery}
+            onChange={set('delivery')}
+            options={[
+              { value: 'none', label: '— build only (shows on Data Packages) —' },
+              { value: 'package', label: 'Publish as a data package' },
+              { value: 'mission', label: 'Add to a mission' },
+            ]}
           />
-          {form.mission && (
-            <p className="panel__note" style={{ marginTop: -4 }}>
-              A data package is published and attached to <b>{form.mission}</b> automatically — subscribed
-              devices pull it over sync.
-            </p>
+          {form.delivery === 'mission' && (
+            <SelectField
+              label="Mission"
+              value={form.mission}
+              onChange={set('mission')}
+              options={[{ value: '', label: '— select a mission —' },
+                ...missions.map((m) => ({ value: m.name, label: m.name }))]}
+            />
           )}
+
+          <GroupPicker groups={groups} selected={selGroups} onToggle={toggleGroup} />
+
           <div className="form-actions">
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={runEstimate}
-              disabled={!bboxFilled}
-            >
+            <button type="button" className="btn btn--ghost" onClick={runEstimate} disabled={!bboxFilled || !anyLayer}>
               Estimate
             </button>
-            <button className="btn" type="submit" disabled={busy || !form.name.trim() || !bboxFilled}>
-              {busy ? 'Queuing…' : 'Download Area'}
+            <button className="btn" type="submit" disabled={busy || !form.name.trim() || !bboxFilled || !anyLayer}>
+              {busy ? 'Queuing…' : 'Build Package'}
             </button>
             {estimate && (
-              <span className="form-feedback form-feedback--ok">
-                ≈ {estimate.tiles.toLocaleString()} tiles, ~{Math.max(1, Math.round(estimate.approxMb))} MB
-                {estimate.tiles > estimate.maxTiles ? ' — over the cap, shrink the area or zoom' : ''}
+              <span className={`form-feedback ${estimate.tiles > estimate.maxTiles || estimate.dtedTiles > estimate.maxDted ? 'form-feedback--error' : 'form-feedback--ok'}`}>
+                {form.tilesOn && `≈ ${estimate.tiles.toLocaleString()} tiles, ~${Math.max(1, Math.round(estimate.approxMb))} MB`}
+                {form.tilesOn && estimate.dtedTiles > 0 && ' · '}
+                {estimate.dtedTiles > 0 && `${estimate.dtedTiles} DTED tile${estimate.dtedTiles === 1 ? '' : 's'}`}
+                {estimate.tiles > estimate.maxTiles ? ' — over the tile cap, shrink the area or zoom' : ''}
+                {estimate.dtedTiles > estimate.maxDted ? ` — over the ${estimate.maxDted}-DTED-tile cap, shrink the area` : ''}
               </span>
             )}
             {feedback && (
@@ -378,32 +514,7 @@ export default function OfflineMaps() {
       </Panel>
 
       <Panel title={`Downloads · ${jobs?.length ?? 0}`}>
-        <DataTable columns={columns} rows={jobs} rowKey={(j) => j.id} empty="No offline maps yet." />
-      </Panel>
-
-      <Panel title="3D Buildings for ATAK">
-        <p className="panel__note">
-          Add <b>3D buildings</b> alongside an offline map: pick a Map Studio vector package and import it
-          into ATAK as a vector-streaming source — ATAK extrudes the building footprints in 3D
-          (<span className="data-table__mono">render_height</span>) and drapes your imagery underneath.
-          Build a package in <b>Map Studio</b> for the area first.
-        </p>
-        {buildingPkgs.length === 0 ? (
-          <span className="panel__note" style={{ margin: 0 }}>No Map Studio vector packages yet — build one in Map Studio.</span>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {buildingPkgs.map((p) => (
-              <div key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span className="data-table__mono">{p.name}</span>
-                <span style={{ flex: 1 }} />
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => atakBuildings(p.name)}
-                  title="Copy the ATAK import link to stream these buildings into ATAK as 3D vector">
-                  Copy ATAK buildings link
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        <DataTable columns={columns} rows={jobs} rowKey={(j) => j.id} empty="No offline packages yet." />
       </Panel>
     </>
   );
