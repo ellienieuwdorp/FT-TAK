@@ -2040,7 +2040,11 @@ export default function Roster({
                   </div>
                 </form>
               ) : (
-                <div key={p.id} className="member obj-row">
+                <div
+                  key={p.id}
+                  className="member obj-row"
+                  onContextMenu={(e) => { e.preventDefault(); openCtxMenu('package', p, e); }}
+                >
                   <div className="member__main">
                     <div className="member__name">{p.name}</div>
                     <div className="member__meta">
@@ -2427,6 +2431,7 @@ export default function Roster({
             : kind === 'missionItem' ? (item.f.callsign || item.f.uid)
             : kind === 'overlay' ? `OVERLAY · ${item.name}`
             : kind === 'gateway' ? `GATEWAY · ${item.name}`
+            : kind === 'package' ? `PACKAGE · ${item.name}`
             : item.callsign || item.uid;
           return (
             <div
@@ -2574,6 +2579,30 @@ export default function Roster({
                   <a className="member-menu__item" href="/admin/gateways" onClick={close}>
                     ⚙ Configure in admin
                   </a>
+                </>
+              )}
+              {kind === 'package' && (
+                <>
+                  <button type="button" className="member-menu__item" onClick={act(() => togglePkgOnMap(item))}>
+                    {pkgShown.has(item.id) ? '◉ Hide contents from map' : '◌ Show contents on map'}
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => downloadDataPackage(item.id, item.name))}>
+                    ⇓ Download package
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => setPkgEdit({
+                    id: item.id,
+                    name: item.name || '',
+                    groups: (item.assignedGroups ?? item.groups ?? []).join(', '),
+                  }))}>
+                    ✎ Edit name / groups
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item member-menu__item--danger"
+                    onClick={act(() => removePkg(item))}
+                  >
+                    ✕ Delete
+                  </button>
                 </>
               )}
               {kind === 'mission' && (
