@@ -162,12 +162,11 @@ export default function MapSources() {
       render: (s) => (
         <button
           type="button"
-          className={`chip ${s.installOnEnrollment ? 'chip--brand' : 'chip--off'}`}
-          style={{ cursor: 'pointer' }}
-          title="Toggle whether this source is bundled into ATAK's enrollment profile"
+          className={`toggle-btn ${s.installOnEnrollment ? 'toggle-btn--on' : 'toggle-btn--off'}`}
+          title="Click to toggle whether this source is bundled into ATAK's enrollment profile"
           onClick={() => toggleEnrollment(s)}
         >
-          {s.installOnEnrollment ? 'deploys' : 'skipped'}
+          {s.installOnEnrollment ? 'deploys' : 'excluded'}
         </button>
       ),
     },
