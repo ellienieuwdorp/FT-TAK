@@ -12,6 +12,7 @@ using FrostTak.Application.Options;
 using FrostTak.Api.HostedServices;
 using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Identity;
+using FrostTak.Infrastructure.Persistence;
 
 namespace FrostTak.Api;
 
@@ -150,6 +151,11 @@ public static class GatewayEndpoints
                 gateway.Enabled = enabled;
             }
 
+            if (req.TargetVersion is not null)
+            {
+                gateway.TargetVersion = req.TargetVersion.Trim();
+            }
+
             await store.UpdateAsync(gateway, ct);
             audit.Record(caller.Username, "GATEWAY_UPDATE", gateway.Name,
                 $"gateway {gateway.Id}", Security.ClientIp.From(ctx), "web");
@@ -183,6 +189,107 @@ public static class GatewayEndpoints
                 $"gateway {gateway.Id}", Security.ClientIp.From(ctx), "web");
             Push(hub, gateway, clock.UtcNow);
             return Results.NoContent();
+        });
+
+        // Available releases + global auto-update state, for the admin version
+        // picker. GET is gated to administrators in-handler.
+        api.MapGet("/gateways/releases", async (
+            HttpContext ctx, GatewayReleaseService releases, JsonFileRepository<GatewaySettings> settings,
+            CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var latest = await releases.ResolveLatestAsync(ct);
+            var list = await releases.ListReleasesAsync(ct);
+            var auto = settings.List().FirstOrDefault()?.AutoUpdate ?? false;
+            return Results.Ok(new
+            {
+                latest,
+                autoUpdate = auto,
+                releases = list.Select(r => new
+                {
+                    tag = r.Tag,
+                    name = r.Name,
+                    publishedAt = r.PublishedAt,
+                    prerelease = r.Prerelease,
+                }),
+            });
+        });
+
+        // Toggle the fleet-wide "track latest" setting (admin-write enforced).
+        api.MapPut("/gateways/settings", async (
+            GatewaySettingsRequest req, HttpContext ctx, JsonFileRepository<GatewaySettings> settings,
+            AuditLog audit, CancellationToken ct) =>
+        {
+            var caller = Caller(ctx);
+            if (caller is null || !IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var current = settings.List().FirstOrDefault() ?? new GatewaySettings();
+            current.AutoUpdate = req.AutoUpdate;
+            if (!settings.Update(s => s.Id == GatewaySettings.SingletonId, _ => current))
+            {
+                settings.Add(current);
+            }
+
+            audit.Record(caller.Username, "GATEWAY_SETTINGS", "autoUpdate",
+                req.AutoUpdate ? "on" : "off", Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { autoUpdate = current.AutoUpdate });
+        });
+
+        // Pin a target version (default "latest") on all gateways, or just the
+        // given ids. The daemons self-update on their next config poll.
+        api.MapPost("/gateways/upgrade", async (
+            UpgradeRequest req, HttpContext ctx, IAdminStore<Gateway> store, GatewayReleaseService releases,
+            IHubContext<CotHub> hub, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
+        {
+            var caller = Caller(ctx);
+            if (caller is null || !IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var version = string.IsNullOrWhiteSpace(req.Version) ? "latest" : req.Version.Trim();
+
+            // "Upgrade [all] to latest" is a ONE-TIME bump: resolve latest to a
+            // concrete tag now and pin THAT, so a click doesn't silently enrol the
+            // gateway in perpetual latest-tracking (that's the global auto-update
+            // toggle, or a per-gateway "latest" pin set under Configure).
+            if (version.Equals("latest", StringComparison.OrdinalIgnoreCase))
+            {
+                var resolved = await releases.ResolveLatestAsync(ct);
+                if (string.IsNullOrWhiteSpace(resolved))
+                {
+                    return Results.BadRequest(new { error = "could not resolve the latest release (GitHub unreachable)" });
+                }
+
+                version = resolved;
+            }
+            else if (!IsValidTag(version))
+            {
+                return Results.BadRequest(new { error = "invalid version tag" });
+            }
+
+            var all = await store.ListAsync(ct);
+            var targets = req.Ids is { Length: > 0 }
+                ? all.Where(g => req.Ids.Contains(g.Id)).ToList()
+                : all.ToList();
+
+            foreach (var g in targets)
+            {
+                g.TargetVersion = version;
+                await store.UpdateAsync(g, ct);
+                Push(hub, g, clock.UtcNow);
+            }
+
+            audit.Record(caller.Username, "GATEWAY_UPGRADE", version,
+                $"{targets.Count} gateway(s) → {version}", Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { updated = targets.Count, version });
         });
 
         // --- GATEWAY-FACING (API-key auth; exempt from admin-write enforcement) ---
@@ -246,12 +353,17 @@ public static class GatewayEndpoints
         });
 
         api.MapGet("/gateways/config", async (
-            HttpContext ctx, IAdminStore<Gateway> store, CancellationToken ct) =>
+            HttpContext ctx, IAdminStore<Gateway> store, GatewayReleaseService releases,
+            JsonFileRepository<GatewaySettings> settings, CancellationToken ct) =>
         {
             var gateway = await ResolveGateway(ctx, store, ct);
-            return gateway is null
-                ? Results.NotFound()
-                : Results.Ok(ParseJson(gateway.ConfigJson));
+            if (gateway is null)
+            {
+                return Results.NotFound();
+            }
+
+            var update = await ResolveUpdateAsync(ctx, gateway, releases, settings, ct);
+            return Results.Ok(new { config = ParseJson(gateway.ConfigJson), update });
         });
 
         // --- PUBLIC (no auth; install-token gated; allowlisted in AuthMiddleware) ---
@@ -288,14 +400,101 @@ public static class GatewayEndpoints
     private static IResult Forbidden() =>
         Results.Json(new { error = "administrator role required" }, statusCode: StatusCodes.Status403Forbidden);
 
-    // The public base URL baked into the install command + script. Kestrel sits
-    // behind nginx and does NOT honour X-Forwarded-Proto, so ctx.Request.Scheme
-    // is "http" even on the TLS front — use the configured public hostname
-    // (https) when set, falling back to the request only in bare/dev setups.
-    private static string BaseUrl(HttpContext ctx, FtTakOptions options) =>
-        !string.IsNullOrWhiteSpace(options.BaseHostname)
-            ? $"https://{options.BaseHostname}"
-            : $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+    // The public base URL baked into the install command + the installer's
+    // config.yaml. nginx terminates TLS and forwards plain http to Kestrel, so
+    // ctx.Request.Scheme is "http" even on an https front; baking that would make
+    // the daemon POST to http://, eat nginx's 301→https, and — because Go's HTTP
+    // client downgrades POST→GET on a 301 — hit the POST-only /register as a GET
+    // (HTTP 405). So derive the PUBLIC scheme from X-Forwarded-Proto (set by
+    // nginx) first; absent it a configured BaseHostname implies a canonical TLS
+    // front (https); otherwise fall back to the raw request scheme (bare/dev).
+    private static string BaseUrl(HttpContext ctx, FtTakOptions options)
+    {
+        var host = !string.IsNullOrWhiteSpace(options.BaseHostname)
+            ? options.BaseHostname
+            : ctx.Request.Host.Value;
+        var forwardedProto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault();
+        var scheme = !string.IsNullOrWhiteSpace(forwardedProto)
+            ? forwardedProto.Split(',', 2)[0].Trim()
+            : !string.IsNullOrWhiteSpace(options.BaseHostname)
+                ? "https"
+                : ctx.Request.Scheme;
+        return $"{scheme}://{host}";
+    }
+
+    /// <summary>
+    /// Build the self-update instruction for a polling gateway, or null when it
+    /// should stay put. Resolution: an explicit per-gateway pin wins; else a
+    /// <c>latest</c> pin OR the global auto-update toggle tracks the newest
+    /// release. We only ever return an instruction we can back with a verified
+    /// SHA256 for the daemon's arch, and never one matching its running version.
+    /// </summary>
+    private static async Task<object?> ResolveUpdateAsync(
+        HttpContext ctx, Gateway gateway, GatewayReleaseService releases,
+        JsonFileRepository<GatewaySettings> settings, CancellationToken ct)
+    {
+        var arch = (ctx.Request.Headers["X-Gateway-Arch"].FirstOrDefault() ?? "").Trim().ToLowerInvariant();
+        if (arch is not ("amd64" or "arm64" or "armv7"))
+        {
+            return null; // unknown/absent arch → no matching release asset
+        }
+
+        // The LIVE reported version (header) beats the stored one, so a freshly
+        // installed gateway that hasn't registered yet isn't told to "upgrade"
+        // to the version it already runs.
+        var current = (ctx.Request.Headers["X-Gateway-Version"].FirstOrDefault() ?? gateway.Version ?? "").Trim();
+
+        var pin = (gateway.TargetVersion ?? "").Trim();
+        var auto = settings.List().FirstOrDefault()?.AutoUpdate ?? false;
+
+        // A "hold" pin freezes this gateway — never auto-update, even with the
+        // global toggle on. This is the only way to keep a known-good edge node
+        // pinned to its current build while the rest of the fleet tracks latest.
+        if (pin.Equals("hold", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string? target;
+        if (pin.Length > 0 && !pin.Equals("latest", StringComparison.OrdinalIgnoreCase))
+        {
+            target = pin;
+        }
+        else if (pin.Equals("latest", StringComparison.OrdinalIgnoreCase) || auto)
+        {
+            target = await releases.ResolveLatestAsync(ct);
+        }
+        else
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(target) || !IsValidTag(target)
+            || string.Equals(target, current, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var asset = $"ft-cot-gateway-linux-{arch}";
+        var sha = await releases.Sha256Async(target, asset, ct);
+        if (string.IsNullOrWhiteSpace(sha))
+        {
+            return null; // no verified checksum → never instruct an update
+        }
+
+        return new
+        {
+            version = target,
+            url = $"https://github.com/{GatewayReleaseService.Repo}/releases/download/{target}/{asset}",
+            sha256 = sha,
+        };
+    }
+
+    // A conservative release-tag allowlist so a pinned value can't inject path
+    // segments (or anything else) into the download URL.
+    private static bool IsValidTag(string tag) =>
+        tag.Length is > 0 and <= 64
+        && tag.All(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' or '+');
 
     /// <summary>
     /// Match the authenticated API-key principal to its gateway. The synthetic
@@ -339,6 +538,7 @@ public static class GatewayEndpoints
         health = Health(g, now),
         lastHeartbeat = g.LastHeartbeat,
         version = g.Version,
+        targetVersion = g.TargetVersion,
         config = ParseJson(g.ConfigJson),
         status = ParseJson(g.StatusJson),
     };
@@ -383,8 +583,10 @@ public static class GatewayEndpoints
 
     /// <summary>
     /// Self-contained POSIX-sh installer with the gateway's real key baked in:
-    /// detect arch, download the ft-cot-gateway binary, write config.yaml, then
-    /// install + enable + start the systemd unit.
+    /// detect arch, create a dedicated unprivileged service user, download the
+    /// ft-cot-gateway binary into a service-owned dir (so it can self-update
+    /// under ProtectSystem=strict), write config.yaml, then install + enable +
+    /// start the hardened systemd unit.
     /// </summary>
     private static string InstallScript(string baseUrl, Gateway g) =>
         $$"""
@@ -396,6 +598,9 @@ public static class GatewayEndpoints
         FTTAK_API_KEY="{{g.ApiKeyPlain}}"
         FTTAK_GATEWAY_ID="{{g.Id}}"
         FTTAK_GATEWAY_TYPE="{{g.Type}}"
+        SVC_USER=ft-cot-gateway
+        BIN_DIR=/opt/ft-cot-gateway
+        CONF_DIR=/etc/ft-cot-gateway
 
         if [ "$(id -u)" -ne 0 ]; then
             echo "This installer must run as root (pipe it to: sudo sh)." >&2
@@ -409,19 +614,35 @@ public static class GatewayEndpoints
             *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
         esac
 
+        # Dedicated unprivileged service account (in dialout for USB serial access).
+        if ! id -u "$SVC_USER" >/dev/null 2>&1; then
+            useradd --system --no-create-home --shell /usr/sbin/nologin "$SVC_USER" 2>/dev/null \
+                || adduser --system --no-create-home --shell /usr/sbin/nologin "$SVC_USER" 2>/dev/null || true
+        fi
+        if getent group dialout >/dev/null 2>&1; then
+            usermod -aG dialout "$SVC_USER" 2>/dev/null || true
+        fi
+
+        # Binary lives in a service-user-owned dir so the daemon can self-update
+        # (download + atomic rename) under ProtectSystem=strict, which keeps /usr
+        # read-only. The unit grants write via ReadWritePaths below.
         BIN_URL="https://github.com/mattronix/ft-cot-gateway/releases/latest/download/ft-cot-gateway-linux-${ARCH}"
         echo "Downloading ft-cot-gateway (${ARCH}) from ${BIN_URL}"
-        install -d /usr/local/bin /etc/ft-cot-gateway
-        curl -fsSL "$BIN_URL" -o /usr/local/bin/ft-cot-gateway
-        chmod 0755 /usr/local/bin/ft-cot-gateway
+        install -d "$BIN_DIR" "$CONF_DIR"
+        curl -fsSL "$BIN_URL" -o "$BIN_DIR/ft-cot-gateway"
+        chmod 0755 "$BIN_DIR/ft-cot-gateway"
+        chown -R "$SVC_USER":"$SVC_USER" "$BIN_DIR"
 
         umask 077
-        cat > /etc/ft-cot-gateway/config.yaml <<EOF
+        cat > "$CONF_DIR/config.yaml" <<EOF
         server: "${FTTAK_SERVER}"
         apiKey: "${FTTAK_API_KEY}"
         gatewayId: "${FTTAK_GATEWAY_ID}"
         type: "${FTTAK_GATEWAY_TYPE}"
         EOF
+        chown -R "$SVC_USER":"$SVC_USER" "$CONF_DIR"
+        chmod 0750 "$CONF_DIR"
+        chmod 0640 "$CONF_DIR/config.yaml"
 
         cat > /etc/systemd/system/ft-cot-gateway.service <<EOF
         [Unit]
@@ -431,12 +652,20 @@ public static class GatewayEndpoints
 
         [Service]
         Type=simple
-        Environment=FTTAK_SERVER=${FTTAK_SERVER}
-        Environment=FTTAK_API_KEY=${FTTAK_API_KEY}
-        Environment=FTTAK_GATEWAY_ID=${FTTAK_GATEWAY_ID}
-        ExecStart=/usr/local/bin/ft-cot-gateway --config /etc/ft-cot-gateway/config.yaml
+        User=${SVC_USER}
+        Group=${SVC_USER}
+        SupplementaryGroups=dialout
+        ExecStart=${BIN_DIR}/ft-cot-gateway --config ${CONF_DIR}/config.yaml
         Restart=always
         RestartSec=5
+        StartLimitIntervalSec=0
+        NoNewPrivileges=true
+        ProtectSystem=strict
+        ProtectHome=true
+        PrivateTmp=true
+        ReadWritePaths=${CONF_DIR} ${BIN_DIR}
+        DeviceAllow=char-ttyUSB rw
+        DeviceAllow=char-ttyACM rw
 
         [Install]
         WantedBy=multi-user.target
@@ -448,15 +677,19 @@ public static class GatewayEndpoints
             systemctl restart ft-cot-gateway
             echo "ft-cot-gateway installed and started."
         else
-            echo "systemd not found; start /usr/local/bin/ft-cot-gateway manually." >&2
+            echo "systemd not found; start ${BIN_DIR}/ft-cot-gateway manually." >&2
         fi
         """;
 }
 
 public sealed record CreateGatewayRequest(string Name, string? Type, JsonElement? Config);
 
-public sealed record UpdateGatewayRequest(string? Name, JsonElement? Config, bool? Enabled);
+public sealed record UpdateGatewayRequest(string? Name, JsonElement? Config, bool? Enabled, string? TargetVersion);
 
 public sealed record GatewayRegisterRequest(string? Type, string? Version, string? Host);
 
 public sealed record GatewayHeartbeatRequest(string? Status, string? Version, JsonElement? Detail);
+
+public sealed record UpgradeRequest(string[]? Ids, string? Version);
+
+public sealed record GatewaySettingsRequest(bool AutoUpdate);

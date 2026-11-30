@@ -49,7 +49,15 @@ public sealed class Gateway
 
     public string? Version { get; set; }
 
-    /// <summary>Free-form JSON the daemon reports: connection/nodes/lastError.</summary>
+    /// <summary>
+    /// Admin-pinned desired release tag (e.g. <c>v0.2.0</c>), the literal
+    /// <c>latest</c> to track the newest release, or null/empty to leave this
+    /// gateway on its current version. Drives the self-update instruction the
+    /// daemon receives with its config.
+    /// </summary>
+    public string? TargetVersion { get; set; }
+
+    /// <summary>Free-form JSON the daemon reports: connection/nodes/lastError/update.</summary>
     public string? StatusJson { get; set; }
 
     /// <summary>A sane default config for the given gateway type.</summary>

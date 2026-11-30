@@ -12,7 +12,10 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
-import { getGateways, createGateway, updateGateway, deleteGateway } from '../../api.js';
+import {
+  getGateways, createGateway, updateGateway, deleteGateway,
+  getGatewayReleases, setGatewaySettings, upgradeGateways,
+} from '../../api.js';
 import { relativeTime } from '../../format.js';
 
 const TYPES = [{ value: 'meshtastic', label: 'Meshtastic' }];
@@ -71,6 +74,8 @@ export default function Gateways() {
   const [cfg, setCfg] = useState(MESH_DEFAULT);
   const [editName, setEditName] = useState('');
   const [copied, setCopied] = useState(false);
+  const [meta, setMeta] = useState(null); // { latest, autoUpdate, releases }
+  const [editTarget, setEditTarget] = useState(''); // per-gateway version pin (Configure panel)
 
   const load = async () => {
     const g = await getGateways();
@@ -79,6 +84,7 @@ export default function Gateways() {
 
   useEffect(() => {
     load();
+    getGatewayReleases().then((m) => { if (m) setMeta(m); });
     // Live refresh on heartbeat (App re-announces hub 'gateway' on this event)
     // plus a slow poll so health flips to offline without a push.
     const onChange = () => load();
@@ -86,6 +92,26 @@ export default function Gateways() {
     const t = setInterval(load, 10000);
     return () => { window.removeEventListener('fttak:gateways-changed', onChange); clearInterval(t); };
   }, []);
+
+  const toggleAutoUpdate = async (next) => {
+    const res = await setGatewaySettings({ autoUpdate: next });
+    if (res.ok) setMeta((m) => ({ ...(m || {}), autoUpdate: next }));
+    else setFeedback({ ok: false, msg: res.body?.error || 'Could not change auto-update.' });
+  };
+
+  const upgradeAll = async () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm('Upgrade ALL gateways to the latest release? Each self-updates on its next poll.')) return;
+    const res = await upgradeGateways({ version: 'latest' });
+    if (res.ok) { setFeedback({ ok: true, msg: `Upgrading ${res.body?.updated ?? 'all'} gateway(s) to latest.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || 'Upgrade failed.' });
+  };
+
+  const upgradeOne = async (g) => {
+    const res = await upgradeGateways({ ids: [g.id], version: 'latest' });
+    if (res.ok) { setFeedback({ ok: true, msg: `${g.name}: upgrading to latest on next poll.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || 'Upgrade failed.' });
+  };
 
   const create = async (e) => {
     e.preventDefault();
@@ -107,6 +133,7 @@ export default function Gateways() {
     setEditingId(g.id);
     setEditName(g.name || '');
     setCfg({ ...MESH_DEFAULT, ...(g.config || {}) });
+    setEditTarget(g.targetVersion || '');
     setFeedback(null);
   };
 
@@ -119,6 +146,8 @@ export default function Gateways() {
     setBusy(true);
     const body = {
       name: editName.trim() || undefined,
+      // Self-update pin: '' clears it, 'latest' tracks newest, else a tag.
+      targetVersion: editTarget,
       config: {
         ...cfg,
         tcpPort: Number(cfg.tcpPort) || 4403,
@@ -161,7 +190,22 @@ export default function Gateways() {
       key: 'lastHeartbeat', header: 'Last beat',
       render: (g) => (g.lastHeartbeat ? relativeTime(g.lastHeartbeat) : 'never'),
     },
-    { key: 'version', header: 'Version', render: (g) => <span className="data-table__mono">{g.version || '—'}</span> },
+    {
+      key: 'version', header: 'Version',
+      render: (g) => (
+        <div>
+          <span className="data-table__mono">{g.version || '—'}</span>
+          {g.targetVersion === 'hold' ? (
+            <span className="chip" style={{ marginLeft: 6 }}>frozen</span>
+          ) : g.targetVersion && g.targetVersion !== g.version ? (
+            <span className="chip" style={{ marginLeft: 6 }}>→ {g.targetVersion}</span>
+          ) : null}
+          {g.status?.update && (
+            <div className="panel__note" style={{ margin: '2px 0 0' }}>{g.status.update}</div>
+          )}
+        </div>
+      ),
+    },
     {
       key: 'enabled', header: 'Enabled',
       render: (g) => (
@@ -175,6 +219,7 @@ export default function Gateways() {
       key: 'actions', header: '',
       render: (g) => (
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => upgradeOne(g)}>Upgrade</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => startConfig(g)}>Configure</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(g)}>Delete</button>
         </div>
@@ -264,6 +309,14 @@ export default function Gateways() {
             <Field label="Location latitude (blank = off the map)" value={cfg.lat} onChange={setC('lat')} placeholder="52.37" />
             <Field label="Location longitude" value={cfg.lon} onChange={setC('lon')} placeholder="4.89" />
             <CheckField label="Forward Meshtastic text as GeoChat" checked={cfg.forwardText} onChange={setC('forwardText')} />
+            <SelectField
+              label="Target version (self-update)" value={editTarget} onChange={setEditTarget}
+              options={[
+                { value: '', label: 'Follow fleet auto-update setting' },
+                { value: 'hold', label: 'Freeze — never auto-update' },
+                { value: 'latest', label: `Always latest${meta?.latest ? ` (now ${meta.latest})` : ''}` },
+                ...((meta?.releases) || []).map((r) => ({ value: r.tag, label: r.tag + (r.prerelease ? ' (pre-release)' : '') })),
+              ]} />
             <div className="form-actions">
               <button className="btn" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save Config'}</button>
               <button className="btn btn--ghost" type="button" onClick={cancelConfig}>Cancel</button>
@@ -274,6 +327,27 @@ export default function Gateways() {
           </form>
         </Panel>
       )}
+
+      <Panel title="Software updates">
+        <p className="panel__note">
+          Gateways self-update to a target release — the daemon downloads the matching binary, verifies its
+          SHA256, and restarts — on their next config poll. Pin a version per-gateway under Configure, or track
+          the latest across the whole fleet here.
+        </p>
+        <div className="form" style={{ gap: 10 }}>
+          <CheckField
+            label={`Auto-update: gateways without a pin track the latest release${meta?.latest ? ` (currently ${meta.latest})` : ''}`}
+            checked={!!meta?.autoUpdate} onChange={toggleAutoUpdate} />
+          <div className="form-actions">
+            <button type="button" className="btn btn--ghost btn--sm" onClick={upgradeAll} disabled={!gateways?.length}>
+              Upgrade all to latest
+            </button>
+            {meta?.latest
+              ? <span className="panel__note" style={{ margin: 0 }}>Latest release: <code>{meta.latest}</code></span>
+              : <span className="panel__note" style={{ margin: 0 }}>Release list unavailable (GitHub unreachable).</span>}
+          </div>
+        </div>
+      </Panel>
 
       <Panel title={`Gateways · ${gateways?.length ?? 0}`}>
         <DataTable columns={columns} rows={gateways} rowKey={(g) => g.id} empty="No gateways yet. Create one above." />

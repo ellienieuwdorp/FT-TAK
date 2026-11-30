@@ -847,6 +847,23 @@ export function deleteGateway(id) {
   return sendJson('DELETE', `/gateways/${encodeURIComponent(id)}`);
 }
 
+/** { latest, autoUpdate, releases: [{ tag, name, publishedAt, prerelease }] }
+ * — available ft-cot-gateway releases for the self-update version picker. */
+export function getGatewayReleases() {
+  return getJson('/gateways/releases');
+}
+
+/** Toggle the fleet-wide "track latest release" setting: { autoUpdate: bool }. */
+export function setGatewaySettings(body) {
+  return sendJson('PUT', '/gateways/settings', body);
+}
+
+/** Pin a target version on all gateways (or the given ids): { version?, ids? }.
+ * version defaults to 'latest'. Daemons self-update on their next poll. */
+export function upgradeGateways(body) {
+  return sendJson('POST', '/gateways/upgrade', body);
+}
+
 // ---- device profiles (preferences pushed to TAK devices) ------------------
 
 /** [{ id, preferenceKey, preferenceValue, valueClass, enrollment, connection, active, eudUid, publishTime }]. */
