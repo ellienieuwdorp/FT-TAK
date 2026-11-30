@@ -297,6 +297,9 @@ export default function ElevationTool({ map }) {
       setFeedback({ ok: true, msg: `Building ${res.body.name} — ${res.body.tilesTotal} tile(s) at DTED${res.body.level}.` });
       setPanelOpen(true);
       loadJobs();
+      // Let the Tools-tab roster list (a separate component) learn about the
+      // new job so its progress poll starts without waiting for a remount.
+      window.dispatchEvent(new CustomEvent('fttak:elevation-changed'));
     } else {
       setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
     }
@@ -314,7 +317,7 @@ export default function ElevationTool({ map }) {
         type="button"
         className={`map-rail__tool ${active ? 'map-rail__tool--active' : ''}`}
         onClick={onRailClick}
-        title="Elevation — draw an area, build a DTED data package for devices"
+        title="Elevation — draw an area, build DTED terrain data for devices"
         aria-label="Elevation package"
       >
         ⛰
@@ -326,8 +329,8 @@ export default function ElevationTool({ map }) {
         <ElevationPanel title="Elevation packages" onClose={() => setPanelOpen(false)}>
           <div style={{ display: 'grid', gap: 10 }}>
             <div style={{ fontSize: 13 }}>
-              Draw an area to build a DTED elevation data package from Copernicus GLO-30 —
-              it lands on Data Packages and syncs to devices.
+              Draw an area to build DTED terrain from Copernicus GLO-30. The build makes
+              the data — add it to a data package or mission afterwards (Tools tab) to sync it to devices.
             </div>
             {feedback && (
               <div style={{ fontSize: 12, color: feedback.ok ? '#35c3b0' : '#ef4444' }}>{feedback.msg}</div>
@@ -342,7 +345,7 @@ export default function ElevationTool({ map }) {
                     <span style={{ opacity: 0.7 }}>
                       {j.status === 'running' || j.status === 'queued'
                         ? `${j.tilesDone}/${j.tilesTotal}${j.stage ? ` ${j.stage}` : ''}`
-                        : j.status === 'done' ? 'done → Data Packages' : j.status}
+                        : j.status === 'done' ? 'done · add in Tools' : j.status}
                     </span>
                     {(j.status === 'running' || j.status === 'queued') && (
                       <button
@@ -365,14 +368,14 @@ export default function ElevationTool({ map }) {
       )}
 
       {box && (
-        <ElevationPanel title="Build elevation package" onClose={resetDraft}>
+        <ElevationPanel title="Build DTED terrain" onClose={resetDraft}>
           <form className="form" onSubmit={submit}>
             <div style={{ fontSize: 12, opacity: 0.8, marginBottom: 6 }}>
               {box.south.toFixed(3)},{box.west.toFixed(3)} → {box.north.toFixed(3)},{box.east.toFixed(3)}
               {tiles != null && <> · {tiles} tile{tiles === 1 ? '' : 's'}, ≈{approxMb < 1 ? approxMb.toFixed(2) : Math.round(approxMb)} MB</>}
             </div>
             <label className="field">
-              <span className="field__label">Package name</span>
+              <span className="field__label">Name</span>
               <input
                 className="field__input"
                 autoFocus
@@ -409,7 +412,7 @@ export default function ElevationTool({ map }) {
             )}
             <div className="form-actions">
               <button className="btn" type="submit" disabled={busy || !form.name.trim()}>
-                {busy ? 'Queuing…' : 'Build package'}
+                {busy ? 'Queuing…' : 'Build DTED'}
               </button>
               <button className="btn btn--ghost" type="button" onClick={resetDraft}>Cancel</button>
             </div>

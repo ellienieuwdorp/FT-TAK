@@ -157,6 +157,34 @@ public static class ElevationEndpoints
             return Results.Ok(new { package = pkg, job = elevation.Get(id) });
         });
 
+        // Fold a finished job's DTED into an EXISTING data package (picked in the
+        // UI) instead of minting a new one — re-hashes the target and repoints it.
+        api.MapPost("/jobs/{id}/package/into", async (string id, MergeElevationRequest req, HttpContext ctx,
+            ElevationService elevation, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            if (string.IsNullOrWhiteSpace(req.PackageId))
+            {
+                return Results.BadRequest(new { error = "packageId is required" });
+            }
+
+            var pkg = await elevation.AddToPackageAsync(id, req.PackageId.Trim(), ct);
+            if (pkg is null)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "job not found/finished, target package missing, or no DTED data to add",
+                });
+            }
+
+            audit.Record(Actor(ctx), "elevation.package.merge", elevation.Get(id)?.Name ?? id, pkg.Name);
+            return Results.Ok(new { package = pkg, job = elevation.Get(id) });
+        });
+
         // Delete the data package a finished job produced (record + blob when
         // unshared, same safety as the admin datapackages delete) and clear
         // the job's package reference so the UI stops offering it.
@@ -283,3 +311,5 @@ public sealed record CreateElevationPackageRequest(
     string Name, int Level, double South, double West, double North, double East, List<string>? Groups);
 
 public sealed record AttachElevationToMissionRequest(string? Mission);
+
+public sealed record MergeElevationRequest(string? PackageId);

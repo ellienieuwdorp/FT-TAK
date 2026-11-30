@@ -413,6 +413,167 @@ public sealed class ElevationService(
     }
 
     /// <summary>
+    /// Merges a finished job's DTED into an EXISTING data package: produces the
+    /// tiles (cache-first — no re-download), streams the target package's current
+    /// zip into a new one, appends the DTED entries (skipping any already present)
+    /// and their &lt;Content&gt; manifest lines, re-hashes, and repoints the record
+    /// at the new blob. The old blob is deleted only if nothing else references it
+    /// (same safety as the package delete path). Returns the updated package, or
+    /// null if the job/target is missing, the job isn't done, or there's no data.
+    /// Unlike <see cref="PublishAsync"/> this does NOT touch the job's own
+    /// <see cref="ElevationJob.PackageId"/> — it folds into an unrelated package.
+    /// </summary>
+    public async Task<DataPackage?> AddToPackageAsync(string jobId, string packageId, CancellationToken ct)
+    {
+        var job = Get(jobId);
+        if (job is null || job.Status != "done")
+        {
+            return null;
+        }
+
+        var target = await packages.GetAsync(packageId, ct);
+        if (target?.Hash is not { Length: 64 } oldHash || !oldHash.All(Uri.IsHexDigit))
+        {
+            return null;
+        }
+
+        var dir = Path.Combine(options.DataDir, "datapackages");
+        var oldBlob = Path.Combine(dir, oldHash.ToLowerInvariant());
+        if (!File.Exists(oldBlob))
+        {
+            return null;
+        }
+
+        var produced = await ProduceDtedAsync(job.South, job.West, job.North, job.East, job.Level, null, null, ct);
+        if (produced.Count == 0)
+        {
+            return null;
+        }
+
+        Directory.CreateDirectory(dir);
+        var tmp = Path.Combine(dir, $".tmp-{Guid.NewGuid():N}");
+
+        // Stream the old zip into a fresh one (Create mode — no whole-archive
+        // buffering like Update mode), inject the new DTED tiles, then rewrite the
+        // manifest with the extra <Content> lines.
+        await using (var oldStream = File.OpenRead(oldBlob))
+        using (var oldZip = new ZipArchive(oldStream, ZipArchiveMode.Read))
+        {
+            var existing = oldZip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            string manifestXml = "";
+            var manifestSrc = oldZip.GetEntry("MANIFEST/manifest.xml");
+            if (manifestSrc is not null)
+            {
+                await using var r = manifestSrc.Open();
+                using var sr = new StreamReader(r);
+                manifestXml = await sr.ReadToEndAsync(ct);
+            }
+
+            var added = produced.Where(p => !existing.Contains(p.Entry)).ToList();
+
+            // Every tile is already in the target — nothing to merge. Return it
+            // untouched rather than re-zipping, which would change the hash (and
+            // force every subscribed device to re-download an identical package).
+            if (added.Count == 0)
+            {
+                return target;
+            }
+
+            await using var newStream = File.Create(tmp);
+            using var newZip = new ZipArchive(newStream, ZipArchiveMode.Create);
+
+            foreach (var e in oldZip.Entries)
+            {
+                if (e.FullName.Equals("MANIFEST/manifest.xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue; // re-emitted below, merged
+                }
+
+                var copy = newZip.CreateEntry(e.FullName, CompressionLevel.Optimal);
+                await using var src = e.Open();
+                await using var dst = copy.Open();
+                await src.CopyToAsync(dst, ct);
+            }
+
+            foreach (var (entry, path) in added)
+            {
+                var ze = newZip.CreateEntry(entry, CompressionLevel.Optimal);
+                await using var dst = ze.Open();
+                await using var src = File.OpenRead(path);
+                await src.CopyToAsync(dst, ct);
+            }
+
+            // Splice the new <Content> rows in before </Contents>; if the target
+            // had no (recognisable) manifest, synthesise a minimal one so ATAK
+            // still indexes the added tiles.
+            var inject = new StringBuilder();
+            foreach (var (entry, _) in added)
+            {
+                inject.Append(
+                    $"<Content ignore=\"false\" zipEntry=\"{entry}\">" +
+                    $"<Parameter name=\"name\" value=\"{Path.GetFileName(entry)}\"/></Content>");
+            }
+
+            var idx = manifestXml.LastIndexOf("</Contents>", StringComparison.OrdinalIgnoreCase);
+            string merged;
+            if (idx >= 0)
+            {
+                merged = manifestXml.Insert(idx, inject.ToString());
+            }
+            else
+            {
+                merged = $"""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <MissionPackageManifest version="2">
+                       <Configuration>
+                          <Parameter name="uid" value="{Guid.NewGuid()}"/>
+                          <Parameter name="name" value="{System.Security.SecurityElement.Escape(target.Name)}"/>
+                       </Configuration>
+                       <Contents>{inject}</Contents>
+                    </MissionPackageManifest>
+                    """;
+            }
+
+            var manifestEntry = newZip.CreateEntry("MANIFEST/manifest.xml");
+            await using var mw = manifestEntry.Open();
+            await mw.WriteAsync(Encoding.UTF8.GetBytes(merged), ct);
+        }
+
+        string newHash;
+        await using (var stream = File.OpenRead(tmp))
+        {
+            newHash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+        }
+
+        var finalPath = Path.Combine(dir, newHash);
+        if (File.Exists(finalPath))
+        {
+            File.Delete(tmp);
+        }
+        else
+        {
+            File.Move(tmp, finalPath);
+        }
+
+        target.Hash = newHash;
+        target.SizeBytes = new FileInfo(finalPath).Length;
+        await packages.UpdateAsync(target, ct);
+
+        // Reclaim the old blob only when nothing else still points at it.
+        if (!string.Equals(newHash, oldHash, StringComparison.OrdinalIgnoreCase)
+            && !(await packages.ListAsync(ct)).Any(p =>
+                string.Equals(p.Hash, oldHash, StringComparison.OrdinalIgnoreCase))
+            && File.Exists(oldBlob))
+        {
+            File.Delete(oldBlob);
+        }
+
+        logger.LogInformation("Elevation '{Name}' merged into package {Pkg}", job.Name, target.Name);
+        return target;
+    }
+
+    /// <summary>
     /// Produces the DTED tiles covering a bbox at one level (cache-first — see
     /// <see cref="EnsureDtedAsync"/>) and returns the ATAK-layout (entry, path)
     /// pairs <b>without</b> building or registering a data package. This is the

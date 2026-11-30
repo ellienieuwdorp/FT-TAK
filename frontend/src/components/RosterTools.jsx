@@ -20,10 +20,11 @@ import {
   deleteElevationJob,
   deleteElevationJobPackage,
   publishElevationJobPackage,
+  addElevationJobToPackage,
   clearElevationCache,
   addElevationJobToMission,
   getMissions,
-  sendChat,
+  getDataPackages,
   getMe,
 } from '../api.js';
 import { parseAreas, removeAreaLine, renameAreaLine, notifyFocusChanged } from './FocusAreaTool.jsx';
@@ -122,10 +123,19 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   }, []);
 
   // Jobs: load when admin, poll while anything runs (tab unmounts on switch).
+  // Also re-fetch whenever the ⛰ ElevationTool (armed from here via the "New
+  // package" button, a different component) creates or changes a job — without
+  // this, a freshly-queued build never enters our list and the poll never
+  // starts, so the row stays stale until a tab switch remounts us.
   useEffect(() => {
     if (!isAdmin) return undefined;
     refreshJobs();
-    return () => clearInterval(pollRef.current);
+    const onChanged = () => refreshJobs();
+    window.addEventListener('fttak:elevation-changed', onChanged);
+    return () => {
+      window.removeEventListener('fttak:elevation-changed', onChanged);
+      clearInterval(pollRef.current);
+    };
   }, [isAdmin]);
 
   useEffect(() => {
@@ -265,16 +275,21 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     refreshJobs();
   };
 
-  // The build produces the DTED data only; this publishes it as a data package
-  // on demand (build-then-publish, like Map Studio / offline maps).
+  const notifyChanged = () => {
+    window.dispatchEvent(new CustomEvent('fttak:packages-changed'));
+    window.dispatchEvent(new CustomEvent('fttak:elevation-changed'));
+  };
+
+  // The build produces the DTED data only; this creates a brand-new data package
+  // from it on demand (build-then-publish, like Map Studio / offline maps).
   const publishJob = async (j) => {
-    setElevMsg({ ok: true, msg: `Publishing "${j.name}" as a data package…` });
+    setElevMsg({ ok: true, msg: `Creating a data package from "${j.name}"…` });
     const res = await publishElevationJobPackage(j.id);
     setElevMsg(res.ok
-      ? { ok: true, msg: `Published "${j.name}" — see Data Packages.` }
-      : { ok: false, msg: res.body?.error || 'Publish failed.' });
+      ? { ok: true, msg: `Created "${res.body?.package?.name ?? j.name}" — see Data Packages.` }
+      : { ok: false, msg: res.body?.error || 'Create failed.' });
     refreshJobs();
-    if (res.ok) window.dispatchEvent(new CustomEvent('fttak:packages-changed'));
+    if (res.ok) notifyChanged();
   };
 
   const clearCache = async () => {
@@ -288,13 +303,18 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     refreshJobs();
   };
 
-  // --- add-to-mission picker + chat notice ----------------------------------
+  // --- inline pickers: add to an existing package / attach to a mission ------
+  // Only one is open at a time; both anchor under the job row they belong to.
   const [missionPickFor, setMissionPickFor] = useState(null); // job id | null
   const [missionList, setMissionList] = useState(null);
   const [missionSel, setMissionSel] = useState('');
+  const [pkgPickFor, setPkgPickFor] = useState(null); // job id | null
+  const [pkgList, setPkgList] = useState(null);
+  const [pkgSel, setPkgSel] = useState('');
 
   const openMissionPick = async (j) => {
     setElevMsg(null);
+    setPkgPickFor(null);
     if (missionPickFor === j.id) {
       setMissionPickFor(null);
       return;
@@ -306,23 +326,56 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     setMissionSel(Array.isArray(list) && list.length > 0 ? list[0].name : '');
   };
 
+  // Attach works on ANY finished job: if it has no package yet, mint one first
+  // (the mission attach resolves the job's package server-side), then attach.
   const attachToMission = async (j) => {
     if (!missionSel) return;
+    if (!j.packageId) {
+      setElevMsg({ ok: true, msg: `Packaging "${j.name}" before attaching…` });
+      const pub = await publishElevationJobPackage(j.id);
+      if (!pub.ok) {
+        setElevMsg({ ok: false, msg: pub.body?.error || 'Could not create the package to attach.' });
+        return;
+      }
+    }
     const res = await addElevationJobToMission(j.id, missionSel);
     setElevMsg(res.ok
       ? { ok: true, msg: `Attached to mission ${res.body?.mission ?? missionSel} — subscribed devices sync it.` }
       : { ok: false, msg: res.body?.error || 'Attach failed.' });
-    if (res.ok) setMissionPickFor(null);
+    if (res.ok) {
+      setMissionPickFor(null);
+      refreshJobs();
+      notifyChanged();
+    }
   };
 
-  const sendNotice = async (j) => {
+  const openPkgPick = async (j) => {
     setElevMsg(null);
-    const res = await sendChat(
-      `DTED elevation package "${j.name}" (DTED${j.level}) is ready on ` +
-      'the server — see Data Packages, or sync it via its mission.');
+    setMissionPickFor(null);
+    if (pkgPickFor === j.id) {
+      setPkgPickFor(null);
+      return;
+    }
+    setPkgPickFor(j.id);
+    setPkgList(null);
+    const list = await getDataPackages();
+    const rows = Array.isArray(list) ? list.filter((p) => p.hash) : [];
+    setPkgList(rows);
+    setPkgSel(rows.length > 0 ? rows[0].id : '');
+  };
+
+  const addToExistingPackage = async (j) => {
+    if (!pkgSel) return;
+    setElevMsg({ ok: true, msg: `Adding "${j.name}" to the data package…` });
+    const res = await addElevationJobToPackage(j.id, pkgSel);
     setElevMsg(res.ok
-      ? { ok: true, msg: 'Notice sent to the chat net.' }
-      : { ok: false, msg: res.body?.error || 'Chat send failed.' });
+      ? { ok: true, msg: `Added to "${res.body?.package?.name ?? 'package'}" — devices get the updated package.` }
+      : { ok: false, msg: res.body?.error || 'Add failed.' });
+    if (res.ok) {
+      setPkgPickFor(null);
+      refreshJobs();
+      notifyChanged();
+    }
   };
 
   return (
@@ -441,16 +494,16 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
       ) : (
         <div style={{ padding: '8px 10px 10px', display: 'grid', gap: 8 }}>
           <div style={{ fontSize: 11, opacity: 0.7, lineHeight: 1.4 }}>
-            DTED terrain from Copernicus GLO-30 for a drawn box — finished
-            packages land under{' '}
+            Draw a box to build DTED terrain from Copernicus GLO-30. The build
+            makes the data — then add it to a new or existing{' '}
             <button
               type="button"
               onClick={onShowPackages}
               style={{ background: 'none', border: 'none', padding: 0, color: TEAL, cursor: 'pointer', font: 'inherit' }}
             >
-              Packages
+              data package
             </button>{' '}
-            and sync to devices.
+            or a mission to sync it to devices.
           </div>
 
           {jobs == null ? (
@@ -499,33 +552,42 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                     >
                       ⌖
                     </button>
-                    {j.status === 'done' && !j.packageId && (
-                      <button
-                        type="button"
-                        className="obj-btn"
-                        title="Publish the DTED data as a data package"
-                        aria-label={`Add ${j.name} to a data package`}
-                        onClick={() => publishJob(j)}
-                      >
-                        📦
-                      </button>
-                    )}
-                    {j.status === 'done' && j.packageId && (
-                      <button
-                        type="button"
-                        className={`obj-btn ${missionPickFor === j.id ? 'obj-btn--active' : ''}`}
-                        title="Add to a mission (subscribed devices sync it)"
-                        aria-label={`Add ${j.name} to a mission`}
-                        onClick={() => openMissionPick(j)}
-                      >
-                        ◆
-                      </button>
+                    {j.status === 'done' && (
+                      <>
+                        <button
+                          type="button"
+                          className={`obj-btn ${pkgPickFor === j.id ? 'obj-btn--active' : ''}`}
+                          title="Add to an existing data package"
+                          aria-label={`Add ${j.name} to an existing data package`}
+                          onClick={() => openPkgPick(j)}
+                        >
+                          ➕
+                        </button>
+                        <button
+                          type="button"
+                          className="obj-btn"
+                          title="Create a new data package from this DTED"
+                          aria-label={`Create a new data package from ${j.name}`}
+                          onClick={() => publishJob(j)}
+                        >
+                          📦
+                        </button>
+                        <button
+                          type="button"
+                          className={`obj-btn ${missionPickFor === j.id ? 'obj-btn--active' : ''}`}
+                          title="Add to a mission (subscribed devices sync it)"
+                          aria-label={`Add ${j.name} to a mission`}
+                          onClick={() => openMissionPick(j)}
+                        >
+                          ◆
+                        </button>
+                      </>
                     )}
                     {j.status === 'done' && j.packageId && (
                       <button
                         type="button"
                         className="obj-btn obj-btn--danger"
-                        title="Delete the produced data package"
+                        title="Delete this job's own data package"
                         aria-label={`Delete the data package of ${j.name}`}
                         onClick={() => removePackage(j)}
                       >
@@ -557,6 +619,29 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                 </div>
                 {(j.status === 'running' || j.status === 'queued') && (
                   <Progress done={j.tilesDone ?? 0} total={j.tilesTotal ?? 0} />
+                )}
+                {pkgPickFor === j.id && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', paddingLeft: 28 }}>
+                    {pkgList == null ? (
+                      <span style={{ fontSize: 12, opacity: 0.7 }}>Loading packages…</span>
+                    ) : pkgList.length === 0 ? (
+                      <span style={{ fontSize: 12, opacity: 0.7 }}>No data packages yet — use 📦 to create one.</span>
+                    ) : (
+                      <>
+                        <select
+                          className="field__input"
+                          style={{ flex: 1, minWidth: 0, fontSize: 12, padding: '2px 6px' }}
+                          value={pkgSel}
+                          onChange={(ev) => setPkgSel(ev.target.value)}
+                        >
+                          {pkgList.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                        </select>
+                        <button type="button" className="btn btn--sm" onClick={() => addToExistingPackage(j)}>
+                          Add
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
                 {missionPickFor === j.id && (
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', paddingLeft: 28 }}>
@@ -625,14 +710,15 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
             <>
               <div className="map-menu__head">{rowMenu.item.name}</div>
               <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; onGoTo?.({ bounds: [[j.west, j.south], [j.east, j.north]] }); setRowMenu(null); }}>◎ Go to area</button>
-              {rowMenu.item.status === 'done' && !rowMenu.item.packageId && (
-                <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); publishJob(j); }}>📦 Add to data package</button>
+              {rowMenu.item.status === 'done' && (
+                <>
+                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); openPkgPick(j); }}>➕ Add to data package</button>
+                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); publishJob(j); }}>📦 Create new data package</button>
+                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); openMissionPick(j); }}>◆ Add to mission</button>
+                </>
               )}
               {rowMenu.item.status === 'done' && rowMenu.item.packageId && (
-                <>
-                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); openMissionPick(j); }}>◆ Add to mission</button>
-                  <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); removePackage(j); }}>▣ Delete data package</button>
-                </>
+                <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); removePackage(j); }}>▣ Delete data package</button>
               )}
               {(rowMenu.item.status === 'running' || rowMenu.item.status === 'queued') ? (
                 <button type="button" className="map-menu__item" onClick={() => { cancelElevationJob(rowMenu.item.id).then(refreshJobs); setRowMenu(null); }}>✕ Cancel job</button>

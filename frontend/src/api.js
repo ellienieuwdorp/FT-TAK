@@ -1739,6 +1739,12 @@ export function publishElevationJobPackage(id) {
   return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/package`);
 }
 
+/** Fold a finished job's DTED into an EXISTING data package (merges + re-hashes
+ *  the target). Returns { package, job }. */
+export function addElevationJobToPackage(id, packageId) {
+  return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/package/into`, { packageId });
+}
+
 /** Delete the data package a finished job produced (record + unshared blob);
  *  clears the job's packageId so it isn't offered twice. */
 export function deleteElevationJobPackage(id) {
