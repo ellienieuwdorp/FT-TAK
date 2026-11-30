@@ -37,7 +37,16 @@ public sealed class GatewayPresenceService(
     /// <summary>The channel the gateway markers publish into.</summary>
     public const string Channel = "_gateways_";
 
-    private static readonly string[] OutChannels = [Channel];
+    public static readonly string[] OutChannels = [Channel];
+
+    /// <summary>
+    /// The CoT marker XML for a PLACED gateway (returns null when it has no
+    /// location). Shared so the API can publish a marker IMMEDIATELY on place /
+    /// heartbeat instead of waiting for the 30s timer — the thing that made
+    /// "place on map" feel like it did nothing.
+    /// </summary>
+    public static string? BuildMarkerFor(Gateway g, DateTimeOffset now) =>
+        TryLocation(g.ConfigJson, out var lat, out var lon) ? BuildMarker(g, lat, lon, now) : null;
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Stale = TimeSpan.FromMinutes(5);
 

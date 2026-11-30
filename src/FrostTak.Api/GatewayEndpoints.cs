@@ -6,6 +6,9 @@ using FrostTak.Api.Events;
 using FrostTak.Api.Hubs;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
+using FrostTak.Application.Cot;
+using FrostTak.Application.Cqrs;
+using FrostTak.Api.HostedServices;
 using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Identity;
 
@@ -116,7 +119,8 @@ public static class GatewayEndpoints
 
         api.MapPut("/gateways/{id}", async (
             string id, UpdateGatewayRequest req, HttpContext ctx, IAdminStore<Gateway> store,
-            IHubContext<CotHub> hub, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
+            IHubContext<CotHub> hub, ISystemClock clock, AuditLog audit,
+            ICommandHandler<IngestCotCommand, IngestResult> ingest, CancellationToken ct) =>
         {
             var caller = Caller(ctx);
             if (caller is null || !IsAdmin(ctx))
@@ -149,6 +153,7 @@ public static class GatewayEndpoints
             audit.Record(caller.Username, "GATEWAY_UPDATE", gateway.Name,
                 $"gateway {gateway.Id}", Security.ClientIp.From(ctx), "web");
             Push(hub, gateway, clock.UtcNow);
+            await PublishMarkerAsync(ingest, gateway, clock.UtcNow, ct);
             return Results.Ok(Dto(gateway, clock.UtcNow));
         });
 
@@ -208,7 +213,8 @@ public static class GatewayEndpoints
 
         api.MapPost("/gateways/heartbeat", async (
             GatewayHeartbeatRequest req, HttpContext ctx, IAdminStore<Gateway> store,
-            IHubContext<CotHub> hub, ISystemClock clock, CancellationToken ct) =>
+            IHubContext<CotHub> hub, ISystemClock clock,
+            ICommandHandler<IngestCotCommand, IngestResult> ingest, CancellationToken ct) =>
         {
             var gateway = await ResolveGateway(ctx, store, ct);
             if (gateway is null)
@@ -234,6 +240,7 @@ public static class GatewayEndpoints
 
             await store.UpdateAsync(gateway, ct);
             Push(hub, gateway, clock.UtcNow);
+            await PublishMarkerAsync(ingest, gateway, clock.UtcNow, ct); // flip grey→green promptly
             return Results.Ok(new { ok = true, config = ParseJson(gateway.ConfigJson) });
         });
 
@@ -350,6 +357,21 @@ public static class GatewayEndpoints
     // shape the REST list returns, on the "gateway" SignalR channel.
     private static void Push(IHubContext<CotHub> hub, Gateway g, DateTimeOffset now) =>
         _ = hub.Clients.Group(CotHub.AuthenticatedGroup).SendAsync("gateway", Dto(g, now));
+
+    // Publish the gateway's map marker IMMEDIATELY (on place / heartbeat) so it
+    // appears within ~1s instead of waiting for GatewayPresenceService's 30s
+    // timer — which made "place on map" feel like it did nothing. No-op when the
+    // gateway has no lat/lon.
+    private static async Task PublishMarkerAsync(
+        ICommandHandler<IngestCotCommand, IngestResult> ingest, Gateway g, DateTimeOffset now, CancellationToken ct)
+    {
+        var marker = GatewayPresenceService.BuildMarkerFor(g, now);
+        if (marker is not null)
+        {
+            await ingest.HandleAsync(
+                new IngestCotCommand(marker, GatewayPresenceService.SourceId, GatewayPresenceService.OutChannels, Persist: false), ct);
+        }
+    }
 
     /// <summary>
     /// Self-contained POSIX-sh installer with the gateway's real key baked in:
