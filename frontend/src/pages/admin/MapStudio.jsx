@@ -4,13 +4,13 @@
 // vector MBTiles carry building heights for the map's 3D Buildings layer and
 // are servable at /api/mapstudio/tiles/<name>/{z}/{x}/{y}.pbf.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import {
-  getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
+  getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage,
 } from '../../api.js';
 
@@ -28,7 +28,7 @@ const fmtBytes = (n) => {
   return `${(v / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
 
-const STATE_CHIP = { queued: 'chip--warn', running: 'chip--warn', done: 'chip--ok', failed: 'chip--off', unknown: 'chip--off' };
+const STATE_CHIP = { queued: 'chip--warn', running: 'chip--warn', done: 'chip--ok', failed: 'chip--fault', unknown: 'chip--off' };
 
 export default function MapStudio() {
   const [sources, setSources] = useState([]);
@@ -38,6 +38,11 @@ export default function MapStudio() {
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
   const [busy, setBusy] = useState(false);
+  const [logFor, setLogFor] = useState(null); // build id whose log panel is open
+  const [logText, setLogText] = useState('');
+  const [logMeta, setLogMeta] = useState(null); // { exists, bytes, truncated }
+  const logBoxRef = useRef(null);
+  const logPollRef = useRef(null);
   const navigate = useNavigate();
 
   const load = async () => {
@@ -52,6 +57,31 @@ export default function MapStudio() {
     const t = setInterval(load, 4000); // builds take a while — poll status live
     return () => clearInterval(t);
   }, []);
+
+  // Live-tail the open build's log: pull once on open, then keep polling while
+  // the build is still running (done/failed logs are static — one pull is enough).
+  useEffect(() => {
+    clearInterval(logPollRef.current);
+    if (!logFor) { setLogText(''); setLogMeta(null); return undefined; }
+    let cancelled = false;
+    const pull = async () => {
+      const r = await getMapBuildLog(logFor);
+      if (cancelled || !r) return;
+      setLogText(r.log || '');
+      setLogMeta({ exists: r.exists, bytes: r.bytes, truncated: r.truncated });
+    };
+    pull();
+    const job = jobs.find((j) => j.id === logFor);
+    if (job && (job.state === 'running' || job.state === 'queued')) {
+      logPollRef.current = setInterval(pull, 2000);
+    }
+    return () => { cancelled = true; clearInterval(logPollRef.current); };
+  }, [logFor, jobs]);
+
+  // Keep the live log scrolled to the newest output.
+  useEffect(() => {
+    if (logBoxRef.current) logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+  }, [logText]);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v?.target ? v.target.value : v }));
 
@@ -241,8 +271,27 @@ export default function MapStudio() {
                     <span className="page-head__sub">{j.area || j.bounds || ''}{j.detail ? ` · ${j.detail}` : ''}</span>
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => setLogFor(logFor === j.id ? null : j.id)}>
+                      {logFor === j.id ? 'Hide log' : j.state === 'failed' ? 'Why it failed' : 'Log'}
+                    </button>
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removeBuild(j.id)}>✕ Remove</button>
                   </div>
+                  {logFor === j.id && (
+                    <pre
+                      ref={logBoxRef}
+                      style={{
+                        maxHeight: 260, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+                        background: 'rgba(0,0,0,0.35)', fontSize: 11, lineHeight: 1.45,
+                        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                      }}
+                    >
+                      {logText
+                        || (logMeta && !logMeta.exists
+                          ? 'No log yet — the build hasn’t started writing output.'
+                          : 'Loading…')}
+                      {logMeta?.truncated ? '\n\n— showing the last 256 KB —' : ''}
+                    </pre>
+                  )}
                 </div>
               ))}
             </div>

@@ -1149,6 +1149,11 @@ export function cancelMapBuild(id) {
   return sendJson('DELETE', `/mapstudio/jobs/${encodeURIComponent(id)}`);
 }
 
+/** A build's full sidecar log (tail of the last 256 KB) → { exists, log, bytes, truncated }. */
+export function getMapBuildLog(id) {
+  return getJson(`/mapstudio/jobs/${encodeURIComponent(id)}/log`);
+}
+
 /** Generated vector packages. */
 export function getMapPackages() {
   return getJson('/mapstudio/packages');

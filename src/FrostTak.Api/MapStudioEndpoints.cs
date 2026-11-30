@@ -99,6 +99,51 @@ public static class MapStudioEndpoints
             return Results.Ok(new { removed = safe });
         });
 
+        // The sidecar's full build output for one job (jobs/<id>.log). Lets the
+        // operator see WHY a build failed (Planetiler/buildings3d stderr) and tail
+        // progress live while it runs. Tails the last 256 KB of large logs; reads
+        // shared so it works while the sidecar is still writing.
+        api.MapGet("/jobs/{id}/log", (HttpContext ctx, string id) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var safe = Path.GetFileName(id);
+            if (safe.Length == 0 || safe.Contains(".."))
+            {
+                return Results.NotFound();
+            }
+
+            var logFile = Path.Combine(jobsDir, safe + ".log");
+            if (!File.Exists(logFile))
+            {
+                return Results.Ok(new { id = safe, exists = false, log = "", bytes = 0L, truncated = false });
+            }
+
+            const long maxBytes = 256 * 1024;
+            try
+            {
+                using var fs = new FileStream(
+                    logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var total = fs.Length;
+                if (total > maxBytes)
+                {
+                    fs.Seek(-maxBytes, SeekOrigin.End);
+                }
+
+                using var reader = new StreamReader(fs);
+                var text = reader.ReadToEnd();
+                return Results.Ok(new { id = safe, exists = true, log = text, bytes = total, truncated = total > maxBytes });
+            }
+            catch (IOException)
+            {
+                // momentary lock while the sidecar rotates/writes — caller retries
+                return Results.Ok(new { id = safe, exists = true, log = "", bytes = 0L, truncated = false });
+            }
+        });
+
         // Generated vector packages.
         api.MapGet("/packages", (HttpContext ctx) =>
         {
