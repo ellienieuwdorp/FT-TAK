@@ -41,6 +41,8 @@ import {
   updateGateway,
   deleteVideo,
   sendVideo,
+  addVideoToMission,
+  addVideoToDataPackage,
 } from '../api.js';
 import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
@@ -1108,6 +1110,18 @@ export default function Roster({
     setTimeout(() => setVideoFeedback((f) => (f?.id === v.id ? null : f)), 1500);
   };
 
+  const videoToPackage = async (v) => {
+    const res = await addVideoToDataPackage(v.id);
+    setVideoFeedback({ id: v.id, ok: res.ok, label: res.ok ? 'PACKAGED' : 'FAILED' });
+    setTimeout(() => setVideoFeedback((f) => (f?.id === v.id ? null : f)), 1500);
+  };
+
+  const videoToMission = async (v, mission) => {
+    const res = await addVideoToMission(v.id, mission);
+    setVideoFeedback({ id: v.id, ok: res.ok, label: res.ok ? 'ADDED' : 'FAILED' });
+    setTimeout(() => setVideoFeedback((f) => (f?.id === v.id ? null : f)), 1500);
+  };
+
   const removeVideoRow = async (v) => {
     // eslint-disable-next-line no-alert
     if (!window.confirm(`Delete video feed ${v.alias}?`)) return;
@@ -2102,7 +2116,11 @@ export default function Roster({
               </div>
             ) : (
               videos.map((v) => (
-                <div key={v.id} className="member">
+                <div
+                  key={v.id}
+                  className="member"
+                  onContextMenu={(e) => { e.preventDefault(); openCtxMenu('video', v, e); }}
+                >
                   <span className="member__avatar">▶</span>
                   <div className="member__main">
                     <div className="member__name">{v.alias}</div>
@@ -2432,6 +2450,7 @@ export default function Roster({
             : kind === 'overlay' ? `OVERLAY · ${item.name}`
             : kind === 'gateway' ? `GATEWAY · ${item.name}`
             : kind === 'package' ? `PACKAGE · ${item.name}`
+            : kind === 'video' ? `VIDEO · ${item.alias}`
             : item.callsign || item.uid;
           return (
             <div
@@ -2603,6 +2622,30 @@ export default function Roster({
                   >
                     ✕ Delete
                   </button>
+                </>
+              )}
+              {kind === 'video' && (
+                <>
+                  <button type="button" className="member-menu__item" onClick={act(() => broadcastVideoRow(item))}>
+                    ⇡ Broadcast to all
+                  </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => videoToPackage(item))}>
+                    📦 Add to data package
+                  </button>
+                  {missionList.length === 0 ? (
+                    <div className="member-menu__item" style={{ opacity: 0.55 }}>No missions to add to</div>
+                  ) : (
+                    <>
+                      <div className="member-menu__sep" style={{ opacity: 0.55, fontSize: 11, padding: '4px 10px 2px' }}>Add to mission</div>
+                      <div style={{ maxHeight: 180, overflowY: 'auto' }}>
+                        {missionList.map((m) => (
+                          <button key={m.id || m.name} type="button" className="member-menu__item" onClick={act(() => videoToMission(item, m.name))}>
+                            → {m.name}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
               {kind === 'mission' && (

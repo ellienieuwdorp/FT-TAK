@@ -6,6 +6,7 @@ using FrostTak.Application.Admin;
 using FrostTak.Application.Cot;
 using FrostTak.Application.Cqrs;
 using FrostTak.Application.Options;
+using FrostTak.Domain.DataPackages;
 using FrostTak.Domain.Video;
 using FrostTak.Infrastructure.Persistence;
 
@@ -251,6 +252,25 @@ public static class VideoEndpoints
             return Results.Ok(new { mission = mission.Name, uid = stream.Uid, added });
         });
 
+        // Package the feed as a data package: an ATAK video-manager
+        // <videoConnections> XML inside a MissionPackage zip, registered like any
+        // other data package so it can be downloaded or synced. ATAK imports it
+        // straight into its video manager.
+        api.MapPost("/videos/{id}/package", async (
+            string id, FtTakOptions options, IAdminStore<DataPackage> packages,
+            ISystemClock clock, AuditLog audit, HttpContext ctx, CancellationToken ct) =>
+        {
+            var stream = repo.List().FirstOrDefault(v => v.Id == id);
+            if (stream is null)
+            {
+                return Results.NotFound();
+            }
+
+            var pkg = await PublishVideoPackageAsync(stream, options, packages, clock, ct);
+            audit.Record(Actor(ctx), "video.package", stream.Alias, pkg.Name);
+            return Results.Ok(new { package = pkg });
+        });
+
         // Saved recordings (MediaMTX writes segments here); listed for the web player.
         api.MapGet("/videos/recordings", () =>
         {
@@ -371,6 +391,83 @@ public static class VideoEndpoints
             v.Uid, v.Alias, v.Lat ?? 0, v.Lon ?? 0, url,
             protocol, address, v.Port, v.Path,
             v.RoverPort, v.RtspReliable, v.NetworkTimeout, v.BufferTime, now);
+    }
+
+    private static string Esc(string? s) => System.Security.SecurityElement.Escape(s ?? "") ?? "";
+
+    private static string VideoSlug(string? name)
+    {
+        var s = new string((name ?? "video").Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
+        return s.Length == 0 ? "video" : s.ToLowerInvariant();
+    }
+
+    // ATAK video-manager <videoConnections> XML (what its data-package import
+    // reads). Same protocol/host normalisation as the CoT feed (hls → https).
+    private static string BuildVideoFeedXml(VideoStream v)
+    {
+        var protocol = v.Protocol == "hls" ? "https" : v.Protocol;
+        var address = VideoStream.HostOf(v.Address);
+        var path = (v.Path ?? "").TrimStart('/');
+        return
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+            + "<videoConnections>\n  <feed>\n    <active>true</active>\n"
+            + $"    <alias>{Esc(v.Alias)}</alias>\n    <uid>{Esc(v.Uid)}</uid>\n"
+            + $"    <address>{Esc(address)}</address>\n    <port>{v.Port}</port>\n"
+            + $"    <roverPort>{v.RoverPort ?? -1}</roverPort>\n    <ignoreEmbeddedKLV>false</ignoreEmbeddedKLV>\n"
+            + $"    <protocol>{Esc(protocol)}</protocol>\n    <path>/{Esc(path)}</path>\n"
+            + $"    <buffer>{v.BufferTime}</buffer>\n    <timeout>{v.NetworkTimeout}</timeout>\n"
+            + $"    <rtspReliable>{(v.RtspReliable ? 1 : 0)}</rtspReliable>\n  </feed>\n</videoConnections>\n";
+    }
+
+    private static async Task<DataPackage> PublishVideoPackageAsync(
+        VideoStream v, FtTakOptions options, IAdminStore<DataPackage> packages,
+        ISystemClock clock, CancellationToken ct)
+    {
+        var safe = VideoSlug(v.Alias);
+        var dir = System.IO.Path.Combine(options.DataDir, "datapackages");
+        System.IO.Directory.CreateDirectory(dir);
+        var tmp = System.IO.Path.Combine(dir, $".tmp-{Guid.NewGuid():N}");
+
+        var feed = BuildVideoFeedXml(v);
+        var manifest =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MissionPackageManifest version=\"2\">\n"
+            + $"   <Configuration>\n      <Parameter name=\"uid\" value=\"{Guid.NewGuid()}\"/>\n"
+            + $"      <Parameter name=\"name\" value=\"{Esc(v.Alias)}\"/>\n"
+            + "      <Parameter name=\"remarks\" value=\"FT-TAK video feed\"/>\n   </Configuration>\n"
+            + $"   <Contents>\n      <Content ignore=\"false\" zipEntry=\"video/{safe}.xml\">\n"
+            + $"         <Parameter name=\"name\" value=\"{Esc(v.Alias)}\"/>\n"
+            + "         <Parameter name=\"contentType\" value=\"Video\"/>\n      </Content>\n   </Contents>\n</MissionPackageManifest>\n";
+
+        await using (var fs = System.IO.File.Create(tmp))
+        using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var mEntry = zip.CreateEntry("MANIFEST/manifest.xml");
+            await using (var w = mEntry.Open()) { await w.WriteAsync(Encoding.UTF8.GetBytes(manifest), ct); }
+            var fEntry = zip.CreateEntry($"video/{safe}.xml");
+            await using (var w = fEntry.Open()) { await w.WriteAsync(Encoding.UTF8.GetBytes(feed), ct); }
+        }
+
+        string hash;
+        await using (var fs = System.IO.File.OpenRead(tmp))
+        {
+            hash = Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(fs, ct)).ToLowerInvariant();
+        }
+
+        var finalPath = System.IO.Path.Combine(dir, hash);
+        if (System.IO.File.Exists(finalPath)) { System.IO.File.Delete(tmp); }
+        else { System.IO.File.Move(tmp, finalPath); }
+
+        var pkg = new DataPackage
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = $"{safe}-video.zip",
+            Hash = hash,
+            SizeBytes = new System.IO.FileInfo(finalPath).Length,
+            MimeType = "application/zip",
+            CreatedAt = clock.UtcNow,
+        };
+        await packages.AddAsync(pkg, ct);
+        return pkg;
     }
 
     internal static async Task PublishFeedCotAsync(

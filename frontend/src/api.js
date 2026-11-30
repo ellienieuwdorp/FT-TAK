@@ -1262,6 +1262,11 @@ export function addVideoToMission(id, mission) {
   return sendJson('POST', `/videos/${encodeURIComponent(id)}/mission`, { mission });
 }
 
+/** Package a feed as an ATAK video data package (videoConnections XML). { package }. */
+export function addVideoToDataPackage(id) {
+  return sendJson('POST', `/videos/${encodeURIComponent(id)}/package`);
+}
+
 /** [{ name, path, sizeBytes, recordedAt }]. */
 export function getVideoRecordings() {
   return getJson('/videos/recordings');
