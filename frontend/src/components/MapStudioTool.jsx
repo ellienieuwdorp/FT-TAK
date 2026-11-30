@@ -6,6 +6,7 @@
 // (null until the style loads) used for draw-on-map / use-current-view.
 
 import { useEffect, useRef, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
   getMapPackages, deleteMapPackage,
@@ -61,6 +62,7 @@ export default function MapStudioContent({ map }) {
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [menu, setMenu] = useState(null); // { x, y, kind:'build'|'package', item }
+  const [qr, setQr] = useState(null); // { name, link, descriptor } — ATAK import QR
   const [tick, setTick] = useState(0); // re-render so "updated Xs ago" stays fresh
   const drawRef = useRef(null);
 
@@ -143,10 +145,17 @@ export default function MapStudioContent({ map }) {
   // Tear the draw mode down when the tab unmounts.
   useEffect(() => () => disarmDraw(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Dismiss the right-click menu on any plain click / scroll.
+  // Dismiss the right-click menu on a click outside it / scroll. The same-tick
+  // guard is essential: a Mac trackpad ctrl-click / two-finger tap fires BOTH
+  // contextmenu AND click, so without it the menu closes the instant it opens.
   useEffect(() => {
     if (!menu) return undefined;
-    const close = () => setMenu(null);
+    const openedAt = Date.now();
+    const close = (e) => {
+      if (Date.now() - openedAt < 50) return; // ignore the opening gesture
+      if (e.type === 'click' && e.target.closest?.('.map-menu')) return; // let the item act first
+      setMenu(null);
+    };
     window.addEventListener('click', close);
     window.addEventListener('scroll', close, true);
     return () => { window.removeEventListener('click', close); window.removeEventListener('scroll', close, true); };
@@ -302,6 +311,13 @@ export default function MapStudioContent({ map }) {
           <div className="map-menu__head">{menu.item.name}</div>
           {menu.kind === 'package' && (
             <>
+              <button type="button" className="map-menu__item" onClick={() => {
+                const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(menu.item.name)}/descriptor.json`;
+                const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
+                navigator.clipboard?.writeText(link);
+                setQr({ name: menu.item.name, link, descriptor });
+                setMenu(null);
+              }}>Show ATAK QR (3D)</button>
               <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(tilesUrl(menu.item.name)); setMenu(null); }}>Copy tiles URL</button>
               <button type="button" className="map-menu__item" onClick={() => {
                 // eslint-disable-next-line no-alert
@@ -318,6 +334,32 @@ export default function MapStudioContent({ map }) {
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {qr && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setQr(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: '#12161c', border: '1px solid var(--border-panel, #2a3340)', borderRadius: 8, padding: 18, maxWidth: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}
+          >
+            <div style={{ alignSelf: 'stretch', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+              <b>ATAK 3D · <span className="data-table__mono">{qr.name}</span></b>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setQr(null)}>Close</button>
+            </div>
+            <div style={{ background: '#fff', padding: 10, borderRadius: 8, lineHeight: 0 }}>
+              <QRCodeSVG value={qr.link} size={200} level="M" marginSize={1} />
+            </div>
+            <div className="studio-panel__note" style={{ textAlign: 'center', margin: 0 }}>
+              Scan in ATAK (or the device camera) to stream these buildings as 3D vector — link also copied to the clipboard.
+            </div>
+            <div className="data-table__mono" style={{ fontSize: 10, opacity: 0.5, wordBreak: 'break-all', textAlign: 'center' }}>{qr.descriptor}</div>
+          </div>
         </div>
       )}
     </div>
