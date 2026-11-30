@@ -14,6 +14,7 @@ import {
   getMapPackages3d, downloadMapPackage3d,
 } from '../api.js';
 import { SelectField } from './Field.jsx';
+import RegionCombo from './RegionCombo.jsx';
 import { useConfirm } from './ConfirmDialog.jsx';
 
 // Common Geofabrik area slugs for the search box. The combobox also accepts any
