@@ -2145,7 +2145,8 @@ export default function Roster({
                       <span className="member__sep">•</span>
                       <span>{g.health || 'unknown'}</span>
                       {g.status?.nodes != null && (<><span className="member__sep">•</span><span>{g.status.nodes} nodes</span></>)}
-                      <span className="member__sep">•</span>
+                    </div>
+                    <div className="member__meta">
                       <span>{g.lastHeartbeat ? `seen ${relativeTime(g.lastHeartbeat)}` : 'never seen'}</span>
                     </div>
                   </div>
