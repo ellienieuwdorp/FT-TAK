@@ -4,8 +4,8 @@ import {
 } from '../api.js';
 
 // Operator map tool for DTED elevation packages: one rail button (admin only —
-// the backend endpoint is admin-gated) arms a two-corner box draw. Click one
-// corner, move for a live rectangle preview, click the opposite corner, then a
+// the backend endpoint is admin-gated) arms a box draw. Press a corner and DRAG
+// to the opposite corner (map panning is suspended while armed), release, then a
 // small panel asks for DTED level / package name / RBAC groups and submits to
 // the same POST /api/elevation/package the Admin → Elevation page uses. Job
 // progress polls GET /api/elevation/jobs; a finished job points at the Data
@@ -158,32 +158,39 @@ export default function ElevationTool({ map }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, corner, cursor, box]);
 
-  // --- map interaction: corner click → live rectangle → corner click ---------
+  // --- map interaction: DRAG a box (press one corner, drag, release) ----------
+  // dragPan is disabled while armed (crosshair effect below) so the drag draws
+  // the rectangle instead of panning. The start corner is held in a local so a
+  // fast press-release still resolves even before the ref updates.
   useEffect(() => {
     if (!map) return undefined;
-    const onClick = (e) => {
+    let start = null;
+    const onDown = (e) => {
       if (!drawingRef.current) return;
-      const p = { lat: e.lngLat.lat, lon: e.lngLat.lng };
-      if (!cornerRef.current) {
-        setCorner(p);
-        setCursor(p);
-      } else {
-        setBox(toBox(cornerRef.current, p));
-        setDrawing(false);
-        setCorner(null);
-        setCursor(null);
-      }
+      start = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+      setCorner(start);
+      setCursor(start);
     };
     const onMove = (e) => {
-      if (drawingRef.current && cornerRef.current) {
+      if (drawingRef.current && start) {
         setCursor({ lat: e.lngLat.lat, lon: e.lngLat.lng });
       }
     };
-    map.on('click', onClick);
+    const onUp = (e) => {
+      if (!drawingRef.current || !start) return;
+      setBox(toBox(start, { lat: e.lngLat.lat, lon: e.lngLat.lng }));
+      setDrawing(false);
+      setCorner(null);
+      setCursor(null);
+      start = null;
+    };
+    map.on('mousedown', onDown);
     map.on('mousemove', onMove);
+    map.on('mouseup', onUp);
     return () => {
-      map.off('click', onClick);
+      map.off('mousedown', onDown);
       map.off('mousemove', onMove);
+      map.off('mouseup', onUp);
     };
   }, [map]);
 
@@ -220,13 +227,19 @@ export default function ElevationTool({ map }) {
     return () => window.removeEventListener('fttak:elevation-draw', arm);
   }, [isAdmin]);
 
-  // Crosshair cursor while armed.
+  // Crosshair cursor while armed — and disable map panning so a drag draws the
+  // box instead of dragging the map (re-enabled when the draw ends/cancels).
   useEffect(() => {
     if (!map || !drawing) return undefined;
     const canvas = map.getCanvas();
     const prev = canvas.style.cursor;
     canvas.style.cursor = 'crosshair';
-    return () => { canvas.style.cursor = prev; };
+    const dragWasEnabled = map.dragPan.isEnabled();
+    map.dragPan.disable();
+    return () => {
+      canvas.style.cursor = prev;
+      if (dragWasEnabled) map.dragPan.enable();
+    };
   }, [map, drawing]);
 
   if (!isAdmin) return null;
