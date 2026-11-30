@@ -6,7 +6,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
-import { getLogs } from '../../api.js';
+import { getLogs, getAudit } from '../../api.js';
+import { dateTime } from '../../format.js';
 
 const LEVELS = ['Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical'];
 const LEVEL_RANK = Object.fromEntries(LEVELS.map((l, i) => [l, i]));
@@ -18,6 +19,7 @@ const PAGE = 500;
 // session-only.
 const LEVEL_KEY = 'fttak.logs.level';
 const Q_KEY = 'fttak.logs.q';
+const TAB_KEY = 'fttak.logs.tab';
 
 function readStored(key, fallback) {
   try {
@@ -68,6 +70,17 @@ export default function Logs() {
   const [q, setQ] = useState(() => readStored(Q_KEY, ''));
   const [error, setError] = useState(false);
 
+  // Audit tab: the persisted admin AUDIT feed (who did what), searched
+  // SERVER-SIDE via /api/audit?q= — unlike the in-memory log tail above, this
+  // reaches the backend's retained ring so a search covers history, not just
+  // what the browser has buffered.
+  const [tab, setTab] = useState(() => (readStored(TAB_KEY, 'stream') === 'audit' ? 'audit' : 'stream'));
+  const [auditRows, setAuditRows] = useState(null); // null = not loaded yet
+  const [auditQ, setAuditQ] = useState('');
+  const [auditErr, setAuditErr] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditNonce, setAuditNonce] = useState(0); // manual Refresh trigger
+
   const cursorRef = useRef(0); // lastSeq we've consumed
   const scrollRef = useRef(null);
   const atBottomRef = useRef(true);
@@ -110,6 +123,32 @@ export default function Logs() {
     return () => clearInterval(timer);
   }, [paused]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Fetch audit records when the tab is open: on first open, on a (debounced)
+  // search change, and on manual Refresh. Empty query → the recent page;
+  // otherwise the backend searches its whole retained ring and returns matches.
+  useEffect(() => {
+    if (tab !== 'audit') return undefined;
+    let alive = true;
+    setAuditLoading(true);
+    const needle = auditQ.trim();
+    const t = setTimeout(async () => {
+      const r = await getAudit(500, needle || undefined);
+      if (!alive) return;
+      setAuditLoading(false);
+      if (r == null) {
+        setAuditErr(true);
+        setAuditRows((prev) => prev ?? []);
+      } else {
+        setAuditErr(false);
+        setAuditRows(r);
+      }
+    }, needle ? 350 : 0);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [tab, auditQ, auditNonce]);
+
   const filtered = useMemo(() => {
     const min = LEVEL_RANK[minLevel] ?? 0;
     const needle = q.trim().toLowerCase();
@@ -139,9 +178,30 @@ export default function Logs() {
     <>
       <div className="page-head">
         <h1 className="page-head__title">Logs</h1>
-        <div className="page-head__sub">Live server log tail — in-memory ring buffer</div>
+        <div className="page-head__sub">
+          {tab === 'audit'
+            ? 'Audit log — who did what, searched server-side'
+            : 'Live server log tail — in-memory ring buffer'}
+        </div>
       </div>
 
+      <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+        {[['stream', 'Live stream'], ['audit', 'Audit']].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`btn btn--sm ${tab === key ? '' : 'btn--ghost'}`}
+            onClick={() => {
+              setTab(key);
+              writeStored(TAB_KEY, key);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'stream' && (
       <Panel title={`Log stream · ${filtered.length}${paused ? ' · paused' : ''}`}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
           <select
@@ -226,6 +286,83 @@ export default function Logs() {
           and polls every 2 seconds while live.
         </p>
       </Panel>
+      )}
+
+      {tab === 'audit' && (
+      <Panel title={`Audit · ${(auditRows ?? []).length}${auditLoading ? ' · …' : ''}${auditQ.trim() ? ' · search' : ''}`}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+          <input
+            className="field__input"
+            style={{ flex: 1, minWidth: 220 }}
+            placeholder="Search actor, action, target, detail, IP, client…"
+            value={auditQ}
+            onChange={(e) => setAuditQ(e.target.value)}
+          />
+          {auditQ && (
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAuditQ('')}>
+              Clear
+            </button>
+          )}
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAuditNonce((n) => n + 1)}>
+            Refresh
+          </button>
+        </div>
+
+        {auditErr && (
+          <div style={{ marginBottom: 8 }}>
+            <span className="form-feedback form-feedback--error">Audit fetch failed — try Refresh.</span>
+          </div>
+        )}
+
+        <div
+          style={{
+            maxHeight: '65vh',
+            minHeight: 240,
+            overflowY: 'auto',
+            border: '1px solid var(--border-panel)',
+            borderRadius: 2,
+            padding: 8,
+          }}
+        >
+          {auditRows == null ? (
+            <div style={{ opacity: 0.6, fontSize: 13, padding: 8 }}>Loading audit records…</div>
+          ) : auditRows.length === 0 ? (
+            <div style={{ opacity: 0.6, fontSize: 13, padding: 8 }}>
+              {auditQ.trim() ? 'No audit records match your search.' : 'No audit records yet.'}
+            </div>
+          ) : (
+            auditRows.map((a) => (
+              <div
+                key={a.id}
+                style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '3px 0' }}
+              >
+                <span className="data-table__mono" style={{ opacity: 0.55, flexShrink: 0 }} title={a.at}>
+                  {dateTime(a.at)}
+                </span>
+                <span className="chip chip--brand" style={{ flexShrink: 0 }}>
+                  {a.actor || 'system'}
+                </span>
+                <span className="data-table__mono" style={{ flexShrink: 0, fontWeight: 600 }}>
+                  {a.action}
+                </span>
+                <span style={{ flex: 1, wordBreak: 'break-word' }}>
+                  <span className="data-table__mono">{a.target}</span>
+                  {a.detail ? <span style={{ opacity: 0.7 }}> — {a.detail}</span> : null}
+                  {a.ip ? <span style={{ opacity: 0.5 }}> · ip {a.ip}</span> : null}
+                  {a.client && a.client !== 'web' ? <span style={{ opacity: 0.5 }}> · {a.client}</span> : null}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <p className="panel__note" style={{ marginTop: 8 }}>
+          Server-side search across the retained audit ring (~1000 most recent actions) — user, channel,
+          mission, cert, settings and plugin changes, newest first. Unlike the live tail, this reaches the
+          backend so a search covers history the browser never buffered.
+        </p>
+      </Panel>
+      )}
     </>
   );
 }
