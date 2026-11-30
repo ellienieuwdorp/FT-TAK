@@ -324,6 +324,14 @@ public static class MapStudioEndpoints
                 return Results.NotFound();
             }
 
+            // ATAK's native importer (what reads this once it's a data package on a
+            // device) goes by the standard mbtiles `type` key, not the live
+            // DescriptorObject(). That key is Planetiler's own default until an
+            // admin explicitly flips the per-package BASE dropdown — re-resolve and
+            // persist it here so a package that was never touched still ships with
+            // the right overlay/baselayer classification.
+            WriteOverlayMode(f, ReadOverlayMode(f));
+
             var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options), tokens.Current));
             var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
             audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.package", name,
@@ -363,6 +371,9 @@ public static class MapStudioEndpoints
             {
                 return Results.NotFound(new { error = $"mission '{wanted}' not found" });
             }
+
+            // Same re-resolve-and-persist as the plain /package route — see its comment.
+            WriteOverlayMode(f, ReadOverlayMode(f));
 
             var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options), tokens.Current));
             var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
