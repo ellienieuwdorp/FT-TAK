@@ -31,68 +31,6 @@ public static class OfflineMapEndpoints
                     jobs = maps.List(),
                 }));
 
-        api.MapPost("/estimate", (CreateOfflineMapRequest req, HttpContext ctx, FtTakOptions options) =>
-        {
-            if (!IsAdmin(ctx))
-            {
-                return Forbidden();
-            }
-
-            var error = Validate(req, options, out _, out _);
-            if (error is not null)
-            {
-                return Results.BadRequest(new { error });
-            }
-
-            var (tiles, approxMb) = OfflineMapService.Estimate(
-                req.MinZoom, req.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon);
-            return Results.Ok(new { tiles, approxMb, maxTiles = OfflineMapService.MaxTilesPerJob });
-        });
-
-        api.MapPost("", async (CreateOfflineMapRequest req, HttpContext ctx, FtTakOptions options,
-            OfflineMapService maps, IAdminStore<Domain.Missions.Mission> missions, AuditLog audit,
-            CancellationToken ct) =>
-        {
-            if (!IsAdmin(ctx))
-            {
-                return Forbidden();
-            }
-
-            var error = Validate(req, options, out var sourceLabel, out var contentType);
-            if (error is not null)
-            {
-                return Results.BadRequest(new { error });
-            }
-
-            var (tiles, _) = OfflineMapService.Estimate(
-                req.MinZoom, req.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon);
-            if (tiles > OfflineMapService.MaxTilesPerJob)
-            {
-                return Results.BadRequest(new
-                {
-                    error = $"{tiles:N0} tiles exceeds the {OfflineMapService.MaxTilesPerJob:N0}-tile cap — shrink the area or lower the max zoom",
-                });
-            }
-
-            // A chosen mission must exist up front, so the operator gets an
-            // immediate error rather than a silent no-op when the job finishes.
-            var mission = string.IsNullOrWhiteSpace(req.Mission) ? null : req.Mission.Trim();
-            if (mission is not null && !(await missions.ListAsync(ct)).Any(m =>
-                    string.Equals(m.Name, mission, StringComparison.OrdinalIgnoreCase) || m.Id == mission))
-            {
-                return Results.BadRequest(new { error = $"mission '{mission}' not found" });
-            }
-
-            var job = maps.Enqueue(req.Name.Trim(), req.Source, sourceLabel, contentType,
-                req.MinZoom, req.MaxZoom, req.MinLat, req.MinLon, req.MaxLat, req.MaxLon,
-                createdBy: Actor(ctx), autoPackage: req.PublishPackage == true, autoMission: mission);
-            var dest = mission is not null ? $", → mission {mission}"
-                : req.PublishPackage == true ? ", → data package" : "";
-            audit.Record(Actor(ctx), "offlinemap.create", job.Name,
-                $"{sourceLabel} z{job.MinZoom}-{job.MaxZoom}, {tiles:N0} tiles{dest}");
-            return Results.Created($"/api/offlinemaps/{job.Id}", job);
-        });
-
         // Multi-layer composer: one bbox + a tick-list of layers (base tiles,
         // DTED, a 3D-buildings package, image overlays) → one combined ATAK data
         // package, with a content label describing what's inside.
@@ -366,39 +304,6 @@ public static class OfflineMapEndpoints
         });
     }
 
-    private static string? Validate(CreateOfflineMapRequest req, FtTakOptions options,
-        out string sourceLabel, out string contentType)
-    {
-        sourceLabel = req.Source;
-        contentType = "image/png";
-        if (string.IsNullOrWhiteSpace(req.Name))
-        {
-            return "name is required";
-        }
-
-        if (!TileProxyEndpoints.TryResolveSource(req.Source ?? "", options, out _, out contentType, out var sourceMax))
-        {
-            return "unknown tile source";
-        }
-
-        sourceLabel = TileProxyEndpoints.ListSources(options)
-            .FirstOrDefault(s => string.Equals(s.Id, req.Source, StringComparison.OrdinalIgnoreCase)).Label ?? req.Source!;
-
-        if (req.MinZoom < 0 || req.MaxZoom > sourceMax || req.MinZoom > req.MaxZoom)
-        {
-            return $"zoom range must be within 0-{sourceMax} and min <= max";
-        }
-
-        if (req.MinLat is < -85.1 or > 85.1 || req.MaxLat is < -85.1 or > 85.1
-            || req.MinLon is < -180 or > 180 || req.MaxLon is < -180 or > 180
-            || req.MinLat >= req.MaxLat || req.MinLon >= req.MaxLon)
-        {
-            return "bounding box must have minLat < maxLat and minLon < maxLon within WGS84";
-        }
-
-        return null;
-    }
-
     private static bool BadBbox(ComposeOfflineRequest req) =>
         req.MinLat is < -85.1 or > 85.1 || req.MaxLat is < -85.1 or > 85.1
         || req.MinLon is < -180 or > 180 || req.MaxLon is < -180 or > 180
@@ -525,11 +430,6 @@ public static class OfflineMapEndpoints
     private static IResult Forbidden() =>
         Results.Json(new { error = "administrator required" }, statusCode: 403);
 }
-
-public sealed record CreateOfflineMapRequest(
-    string Name, string Source, int MinZoom, int MaxZoom,
-    double MinLat, double MinLon, double MaxLat, double MaxLon,
-    bool? PublishPackage = null, string? Mission = null);
 
 public sealed record AttachOfflineMapToMissionRequest(string? Mission);
 

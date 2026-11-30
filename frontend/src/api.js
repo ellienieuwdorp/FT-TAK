@@ -679,15 +679,6 @@ export function getOfflineMaps() {
   return getJson('/offlinemaps');
 }
 
-/** Body: { name, source, minZoom, maxZoom, minLat, minLon, maxLat, maxLon }. */
-export function estimateOfflineMap(body) {
-  return sendJson('POST', '/offlinemaps/estimate', body);
-}
-
-export function createOfflineMap(body) {
-  return sendJson('POST', '/offlinemaps', body);
-}
-
 /** Composer: one bbox + a set of layers. Body:
  *  { name, minLat, minLon, maxLat, maxLon, tiles?: {source,minZoom,maxZoom},
  *    dtedLevel?, buildingsPackage?, overlayIds?: [], groups?: [], delivery, mission? }. */

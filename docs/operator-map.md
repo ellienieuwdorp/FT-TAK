@@ -173,8 +173,8 @@ The map uses these endpoints (operator session unless noted):
 | GET | `/api/tiles/{source}/{z}/{x}/{y}` | Cached basemap / overlay / terrain tiles — built-in aliases (`osm`, `esri`, `topo`, `terrarium` DEM) and stored map sources. Public (no auth) so tiles cache cleanly. |
 | GET | `/api/geocode?q=&limit=` | Forward-geocode a place name or address via the server's OSM Nominatim proxy. |
 | GET | `/api/offlinemaps/layers` | Finished offline MBTiles usable as map layers. |
-| POST | `/api/offlinemaps/estimate` | Tile count / size estimate for a drawn area. **Admin.** |
-| POST | `/api/offlinemaps` | Queue an area download — a basemap or the `terrarium` terrain DEM. **Admin.** |
+| POST | `/api/offlinemaps/compose/estimate` | Tile/DTED count and size estimate for a drawn area + chosen layers. **Admin.** |
+| POST | `/api/offlinemaps/compose` | Queue an area download — tiles, DTED, 3D buildings and overlays, same composer as Admin → Offline Maps. **Admin.** |
 | GET | `/api/elevation/jobs` | DTED build-job progress. **Admin.** |
 | POST | `/api/elevation/package` | Build a DTED package from a drawn box (`level`, bbox, `groups`). **Admin.** |
 | GET | `/api/overlays` | Imported image overlays (KMZ GroundOverlays / GRGs). |

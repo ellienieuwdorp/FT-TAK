@@ -185,28 +185,6 @@ public sealed class OfflineMapService(
         return (tiles, tiles * ApproxTileKb / 1024);
     }
 
-    /// <summary>Legacy tiles-only create — a thin shim over <see cref="EnqueueComposite"/>
-    /// with a single base-tiles ingredient, so the old endpoint and the Map Studio
-    /// prefill keep working unchanged.</summary>
-    public OfflineMapJob Enqueue(string name, string source, string sourceLabel, string contentType,
-        int minZoom, int maxZoom, double minLat, double minLon, double maxLat, double maxLon,
-        string? createdBy = null, bool autoPackage = false, string? autoMission = null)
-    {
-        var mission = string.IsNullOrWhiteSpace(autoMission) ? null : autoMission.Trim();
-        var delivery = mission is not null ? "mission" : autoPackage ? "package" : "none";
-        var tiles = new OfflineMapIngredient
-        {
-            Type = "tiles",
-            Label = $"{sourceLabel} z{minZoom}–{maxZoom}",
-            Source = source,
-            SourceLabel = sourceLabel,
-            MinZoom = minZoom,
-            MaxZoom = maxZoom,
-        };
-        return EnqueueComposite(new OfflineComposeSpec(
-            name, minLat, minLon, maxLat, maxLon, [tiles], [], delivery, mission), createdBy);
-    }
-
     /// <summary>
     /// Queues a multi-layer build: the one bounding box plus a set of ingredients
     /// (base tiles, DTED, 3D-building package, image overlays). The worker runs

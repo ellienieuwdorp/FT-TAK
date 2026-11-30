@@ -24,8 +24,9 @@ disconnected.
     terrain and line-of-sight in ATAK.
   - **3D buildings** — bundle a Map Studio **3D-buildings package**'s extruded
     building-footprint KML as a ground overlay, layering on top of the base map
-    instead of replacing it. Disabled until you build one in Map Studio
-    (Output: "3D buildings package" — a plain vector package won't show up here).
+    instead of replacing it. Pick an existing package, or choose **"+ Generate
+    new…"** to run the Map Studio build right here (name + Geofabrik region,
+    clipped to the box you're already building) — no trip to Map Studio needed.
   - **Image overlays** — imported KMZ GroundOverlays / GRGs, re-emitted as KMZ.
     Disabled until you import one.
 - **Estimate first** — tile count and approximate size (≈15 KB/tile) plus the
@@ -125,10 +126,6 @@ The composer endpoints:
 | POST | `/api/offlinemaps/{id}/mission` | Attach the build's package to an existing mission |
 | GET | `/api/offlinemaps/{id}/file` | Download the base-tiles `.mbtiles` |
 | DELETE | `/api/offlinemaps/{id}` | Delete a build and its artifacts |
-
-The legacy single-source routes `POST /api/offlinemaps` and
-`POST /api/offlinemaps/estimate` remain as a tiles-only shim (one base-tiles
-layer) so older callers and the Map Studio prefill keep working.
 
 All endpoints above require the **administrator** role (each handler checks the
 authenticated token and returns 403 otherwise; the auth middleware additionally
