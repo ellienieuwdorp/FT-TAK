@@ -22,7 +22,8 @@ JOBS="$MAPDATA/jobs"
 OUT="$MAPDATA/packages"
 WORK="$MAPDATA/work"
 SRC="$MAPDATA/sources"   # Planetiler downloads (extracts, natural-earth, water) — cached across builds
-mkdir -p "$JOBS" "$OUT" "$WORK" "$SRC"
+OUT3D="$MAPDATA/packages3d"  # 3D-buildings data packages (format:3dbuildings)
+mkdir -p "$JOBS" "$OUT" "$WORK" "$SRC" "$OUT3D"
 
 echo "map-builder: watching $JOBS (Planetiler $(java -jar /planetiler.jar --version 2>/dev/null | head -1 || echo '?'))"
 
@@ -70,6 +71,7 @@ while true; do
     bounds=$(jq -r '.bounds // empty' "$job")
     minz=$(jq -r '.minzoom // 0' "$job")
     maxz=$(jq -r '.maxzoom // 14' "$job")
+    format=$(jq -r '.format // "vector"' "$job")
     log="$JOBS/$id.log"
 
     status running "$id" "starting"
@@ -80,6 +82,51 @@ while true; do
     # finished archive into packages so the api never serves a partial.
     mkdir -p "$WORK/$id"
     tmpout="$WORK/$id/out.mbtiles"
+
+    # 3D-buildings package: extrude OSM footprints into a 3D Tiles tileset + a
+    # footprint overlay, bundled as a TAK data package (zip). Needs the raw OSM
+    # extract, so it runs the buildings build too — the MBTiles it produces also
+    # feeds the web map's 3D Buildings overlay (a free by-product).
+    if [ "$format" = "3dbuildings" ]; then
+      set +e
+      if [ -z "$area" ]; then
+        echo "3dbuildings needs a Geofabrik region (area), not just a bounds box" > "$log"; rc=2
+      else
+        run_with_heartbeat "$id" "$log" \
+          java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
+          --area="$area" --download --only_layers=building \
+          --minzoom="$minz" --maxzoom="$maxz" \
+          --output="$tmpout" --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
+        rc=$?
+        if [ "$rc" = 0 ]; then
+          extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | grep -i "$area" | head -n1)
+          [ -z "$extract" ] && extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | head -n1)
+          if [ -n "$extract" ]; then
+            status running "$id" "extruding buildings to 3D Tiles"
+            mkdir -p "$OUT3D" "$WORK/$id/3d"
+            "${PY3D:-python3}" /buildings3d.py "$extract" "$WORK/$id/3d" \
+              --name "$name" --zip "$WORK/$id/3d/$name.zip" >> "$log" 2>&1
+            rc=$?
+            if [ "$rc" = 0 ] && [ -f "$WORK/$id/3d/$name.zip" ]; then
+              mv "$WORK/$id/3d/$name.zip" "$OUT3D/$name.zip"
+              [ -f "$tmpout" ] && mv "$tmpout" "$OUT/$name.mbtiles"
+            fi
+          else
+            echo "no OSM extract found under $SRC for area '$area'" >> "$log"; rc=3
+          fi
+        fi
+      fi
+      set -e
+      if [ "$rc" = 0 ] && [ -f "$OUT3D/$name.zip" ]; then
+        sz=$(du -sh "$OUT3D/$name.zip" 2>/dev/null | cut -f1)
+        status done "$id" "$name.zip · ${sz:-?}"
+      else
+        status failed "$id" "see $id.log"
+      fi
+      rm -f "$job.processing"
+      rm -rf "$WORK/$id"
+      continue
+    fi
 
     set +e
     # Flags verified against the pinned jar: --area downloads a Geofabrik

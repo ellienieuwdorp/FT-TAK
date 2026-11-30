@@ -11,6 +11,7 @@ import { Field, SelectField } from '../../components/Field.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
   getMapPackages, deleteMapPackage,
+  getMapPackages3d, downloadMapPackage3d, publishMapPackage3d,
 } from '../../api.js';
 
 // A handful of common Geofabrik regions as presets; any valid Geofabrik path
@@ -33,16 +34,18 @@ export default function MapStudio() {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
-  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
+  const [packages3d, setPackages3d] = useState([]);
+  const [form, setForm] = useState({ name: '', mode: 'region', format: 'vector', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
   const load = async () => {
-    const [s, j, p] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages()]);
+    const [s, j, p, p3] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages(), getMapPackages3d()]);
     if (Array.isArray(s)) setSources(s);
     if (Array.isArray(j)) setJobs(j);
     if (Array.isArray(p)) setPackages(p);
+    if (Array.isArray(p3)) setPackages3d(p3);
   };
 
   useEffect(() => {
@@ -70,6 +73,7 @@ export default function MapStudio() {
       }
       body.bounds = form.bounds.trim();
     }
+    body.format = form.format;
     setBusy(true);
     const res = await createMapBuild(body);
     setBusy(false);
@@ -99,6 +103,13 @@ export default function MapStudio() {
     if (window.confirm(`Delete package "${name}"?`)) { await deleteMapPackage(name); load(); }
   };
 
+  const publishPackage3d = async (name) => {
+    setFeedback(null);
+    const res = await publishMapPackage3d(name);
+    if (res.ok) { setFeedback({ ok: true, msg: `Published "${name}" as a data package.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
+  };
+
   return (
     <>
       <div className="page-head">
@@ -117,6 +128,15 @@ export default function MapStudio() {
                 value={form.mode}
                 onChange={set('mode')}
                 options={[{ value: 'region', label: 'Geofabrik region' }, { value: 'bounds', label: 'Bounds box' }]}
+              />
+              <SelectField
+                label="Output"
+                value={form.format}
+                onChange={set('format')}
+                options={[
+                  { value: 'vector', label: 'Vector tiles (MBTiles)' },
+                  { value: '3dbuildings', label: '3D buildings package (3D Tiles + ATAK overlay)' },
+                ]}
               />
               {form.mode === 'region' ? (
                 <label className="field">
@@ -209,6 +229,22 @@ export default function MapStudio() {
                 </div>
               ))}
               <p className="note">Served at <code>/api/mapstudio/tiles/&lt;name&gt;/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.pbf</code> — a vector basemap &amp; 3D Buildings layer on the operator map.</p>
+            </div>
+          </Panel>
+
+          <Panel title={`3D buildings packages · ${packages3d.length}`}>
+            <div className="form">
+              {packages3d.length === 0 && <span className="page-head__sub">No 3D buildings packages built yet.</span>}
+              {packages3d.map((p) => (
+                <div key={p.name} className="studio__row">
+                  <span className="data-table__mono">{p.name}</span>
+                  <span className="page-head__sub">{fmtBytes(p.sizeBytes)}{p.builtAt ? ` · ${new Date(p.builtAt).toLocaleString()}` : ''}</span>
+                  <span style={{ flex: 1 }} />
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => downloadMapPackage3d(p.name)}>Download</button>
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPackage3d(p.name)}>Publish as data package</button>
+                </div>
+              ))}
+              <p className="note">Zipped <b>3D Tiles</b> for the web map plus an <b>ATAK overlay</b> — download it or publish it as a data package to share with the field.</p>
             </div>
           </Panel>
         </div>
