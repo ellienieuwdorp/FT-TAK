@@ -19,7 +19,11 @@ traffic — e.g. keep BLUE-TEAM positions off RED-TEAM devices.
   until you switch them off on the group. The built-in default channel
   `__ANON__` cannot be deleted.
 - **Create and delete groups**, add or remove members, and grant the group
-  IN/OUT on each channel. Every member inherits the group's grants.
+  IN/OUT on each channel. Every member inherits the group's grants. The
+  **+ Add member…** control is a searchable type-to-filter combobox: start
+  typing to narrow the candidate usernames (only users not already in the
+  group), press **Enter** to add the first match, and **Esc** to close it —
+  so a large roster stays usable instead of a long dropdown.
 - **Toggle per-user direct grants** — an IN/OUT pair per user per channel.
   Turning both off removes the grant entirely.
 - **Read each user's effective channels**, computed as direct grants ∪ the

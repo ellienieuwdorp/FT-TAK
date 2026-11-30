@@ -27,6 +27,12 @@ channel gets alerted on a breach, or review and retire existing fences.
 - **List all fences** in a table: name, shape, region (centre + radius for
   circles, vertex count for polygons), trigger, alert channel(s), active
   flag, and creation time.
+- **Edit a fence in place.** The table's **Edit** button loads the fence into
+  the form at the top of the page. Change its name, radius (circles only),
+  trigger, alert channel, or active flag, then **Save Changes** (or **Cancel**
+  to back out). Centre and shape are locked while editing — to move a fence,
+  redraw or redrag it on the operator map instead. Saving republishes the
+  updated ring to TAK clients immediately (deactivating force-removes it).
 - **Delete a fence** after a confirmation prompt. The server also drops any
   per-user web zone-alert opt-ins for it and force-removes the drawn ring
   from TAK clients (`t-x-d-d`).
@@ -58,7 +64,7 @@ reloaded on change.
 |--------|------|-------------|
 | GET | `/api/geofences` | List all fences, sorted by name. |
 | POST | `/api/geofences` | Create a fence (`circle` or `polygon`). 400 `{ "error": … }` on a blank name, unknown shape, non-positive circle radius, or a polygon with fewer than 3 vertices. Returns the created fence and republishes rings. |
-| PUT | `/api/geofences/{id}` | Partial update: name, active, trigger, watch/alert groups, radius (circles only). 404 if unknown. Used by the map's fence editor, not this page. |
+| PUT | `/api/geofences/{id}` | Partial update: name, active, trigger, watch/alert groups, radius (circles only). 404 if unknown. Behind this page's **Edit** button and the map's fence editor; republishes rings. |
 | DELETE | `/api/geofences/{id}` | Delete the fence, its zone-alert opt-ins, and its ring on TAK clients. 404 if unknown. |
 | POST | `/api/geofences/{id}/broadcast` | Re-send all fence shapes to TAK clients now (the map's "Send to ATAK"). |
 | GET | `/api/geofences/notify` | Fence ids the current user opted into web zone alerts for. |

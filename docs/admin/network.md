@@ -14,8 +14,15 @@ switch certificate enrollment from the self-signed CA to a public certificate.
 
 - **Set a global IP whitelist.** Single IPs or CIDR blocks (comma- or
   space-separated); when set, all four TAK ports only accept these sources.
-  Per-port lists restrict further on top. The web console's own HTTP port is
-  deliberately never gated, so you cannot lock yourself out of this page.
+  Per-port lists restrict further on top. The global list is TAK-scoped — it
+  does **not** touch the web-console rows, which carry their own allowlists.
+- **Firewall the web console and API by IP.** The human-facing console
+  (authenticated `/api` + `/hub`) has its own app-level firewall for servers
+  with no OS firewall. Allowlist the primary HTTP port (always on — IP-restrict
+  only) and the optional direct-HTTPS listener; it denies the browser console
+  from any IP off the list while leaving device enrollment, device-facing
+  endpoints, and API-key machine clients reachable. A lock-out guard and a CLI
+  bypass keep you from fencing yourself out.
 - **Enable/disable each TAK port and give it its own allowlist.** The four
   listeners are CoT ingest (plain TCP), CoT stream (mTLS), the secure Marti
   API (mTLS), and certificate enrollment. (CoT — Cursor on Target — is the
@@ -45,6 +52,58 @@ switch certificate enrollment from the self-signed CA to a public certificate.
   cert. The Marti API and CoT stream always keep the FT-TAK CA that enrolled
   EUDs (End User Devices — ATAK/iTAK clients) trust.
 
+## Web-console firewall
+
+The **TAK Ports** table carries two web rows alongside the four TAK listeners —
+the app-level firewall for the human-facing console on servers with no OS
+firewall:
+
+- **Web console (HTTP / API)** — the primary HTTP port (usually behind the
+  reverse proxy). Always on: you can only IP-restrict it, never switch it off
+  (the row shows an **always on** chip instead of an enable toggle). Behind
+  nginx it matches the forwarded client IP (`X-Forwarded-For`); a direct
+  deployment matches the socket peer.
+- **Web console (direct HTTPS)** — the optional extra HTTPS listener (enabled
+  in the certificate panel). This one can be disabled as well as IP-restricted,
+  and matches the socket peer directly.
+
+Give either row an allowlist (single IPs or CIDR blocks, empty = any). Saving
+applies to new requests immediately, the same as the TAK-port rules.
+
+**What it gates and what it leaves alone.** The web firewall guards only the
+console's own authenticated traffic — requests under `/api` and `/hub`. It
+deliberately never touches:
+
+- TAK certificate enrollment and the device truststore;
+- device-facing public endpoints (ATAK descriptors/tiles, basemaps, data
+  packages, the gateway one-shot installer, MediaMTX/video hooks);
+- API-key machine clients (field gateways, integrations) — a request carrying a
+  **valid** `ftk_` key is exempt because it self-authenticates and may arrive
+  from an arbitrary IP. A forged or junk `ftk_`-shaped header does not skip the
+  gate.
+
+So tightening the web allowlist locks down the browser console without breaking
+device connectivity or server-to-server integrations.
+
+**How it composes with the per-TAK-port firewall.** The two systems are
+separate. The global whitelist and the four per-port lists (CoT TCP/TLS, Marti,
+enrollment) gate the TAK listeners only and never apply to the web rows; the web
+rows gate only the console and never apply to the TAK ports. Localhost
+(loopback) always passes the web firewall.
+
+### Safety: don't fence yourself out
+
+- **Allowlist your own IP before you save a deny-all.** Add your current address
+  (or a covering CIDR) to the web row first, then save.
+- **Lock-out guard.** Saving a web-console list that would exclude the IP you're
+  editing from is refused with an error naming your current address — add it (or
+  a covering CIDR) and try again. The direct-HTTPS row is only guarded when that
+  listener is actually serving (web access enabled).
+- **Recovery if locked out.** Set `FtTak__Network__WebFirewallBypass=true` on
+  the api container (environment / CLI only) and restart. That disables the web
+  firewall entirely so you can log back in and fix the list; unset it once the
+  rules are corrected. Loopback access from the host always works regardless.
+
 ## Let's Encrypt (built-in ACME client)
 
 Enter a public DNS name and contact email, accept the Let's Encrypt Terms of
@@ -72,8 +131,8 @@ Two kinds of change live on this page:
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/network` | Firewall snapshot: global allowlist, the four port policies, configured service ports, per-listener cert sources. |
-| PUT | `/api/network` | Update the global allowlist and per-port `{ enabled, allowList }` (`cotTcp`, `cotTls`, `marti`, `enrollment`); applies immediately. |
+| GET | `/api/network` | Firewall snapshot: global allowlist, the four TAK-port policies plus the two web-console rows, configured service ports, per-listener cert sources. |
+| PUT | `/api/network` | Update the global allowlist and per-port `{ enabled, allowList }` (`cotTcp`, `cotTls`, `marti`, `enrollment`, plus the web rows `webHttp`, `webHttps`); applies immediately. Refuses a web list that would lock out the caller's IP. |
 | PUT | `/api/network/ports` | Change service ports (`httpPort`, `webHttpsPort`, `enrollPort`, `secureApiPort`, `tlsPort`, `tcpPort`) and per-listener cert sources (`enrollmentCertSource`, `webCertSource`: `"public"` or `"selfsigned"`); restart to apply. |
 | GET | `/api/network/publiccert` | Certificate status: configured vs actually loaded at boot, ACME state, web-access toggle. |
 | POST | `/api/network/publiccert` | Upload a custom pair (multipart `cert` + `key`, PEM); switches mode to `custom`. |

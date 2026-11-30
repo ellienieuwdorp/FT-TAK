@@ -5,9 +5,10 @@
 The Schedules page plans the server's recurring maintenance jobs — purging old
 CoT events (Cursor on Target, the TAK position/event messages), expired login
 tokens, stale EUDs (End User Devices — the phones and radios on the roster),
-old log records, and the Let's Encrypt certificate renewal check. Reach for it
-when the database is growing, or when you want to force a sweep right now
-instead of waiting for its interval.
+old log records, orphaned temp/staging files left by crashed builds, and the
+Let's Encrypt certificate renewal check. Reach for it when the database is
+growing, or when you want to force a sweep right now instead of waiting for its
+interval.
 
 ![Schedules](../screenshots/admin/schedules.png)
 
@@ -51,7 +52,15 @@ means for its kind:
 | Purge stale EUDs | `purge_stale_euds` | off, daily, 30d | Removes roster entries unseen for N days (they return on reconnect) |
 | Purge audit & event logs | `purge_audit_log` | on, daily, 30d | Deletes audit-trail and server-event records older than N days |
 | Purge buffered server logs | `purge_server_logs` | on, daily, 7d | Drops admin-Logs ring-buffer lines older than N days |
+| Purge orphaned temp files | `purge_temp_files` | on, 6h, ≥2h | Deletes write-then-rename staging files left by a crashed build — `.tmp-*` package zips under `datapackages/`, `*.tmp*` cache tiles under `tiles/`, and `.warp-*`/`*.tmp*` GDAL scratch under `elevation/` |
 | Renew Let's Encrypt certificate | `acme_renew` | on, daily, 30d | Re-orders the ACME public certificate within N days of expiry (no-op unless public-cert mode is acme) |
+
+The temp-file sweep is the exception to the "older than" column: it floors
+*old* at 2 hours no matter the threshold (the seeded 0 days keeps that floor),
+so a package, tile, or elevation build still in flight is never deleted — it
+also runs ~1 minute after each boot to clear the previous crash's junk. Raise
+the "older than" days only if you want an even more cautious sweep. The Map
+Studio sidecar cleans its own `work/` directories, so those are left to it.
 
 Plugins can add their own jobs (kind `plugin:{pluginId}:{jobId}`). The row is
 seeded on the plugin's first registration; after that your schedule, enabled,

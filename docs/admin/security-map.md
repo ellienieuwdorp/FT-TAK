@@ -39,6 +39,13 @@ user, device or certificate is connected to.
   connection presenting that certificate (the page reports how many),
   blocks reconnection at the next TLS handshake and rebuilds the CRL
   (certificate revocation list). Restore undoes it.
+- **Mass-revoke or mass-restore** from the *By Certificate* pivot, mirroring
+  the Certificates page. Each row carries a checkbox (with a select-all box in
+  the header); ticking one or more reveals a bar — "N selected", *Revoke
+  selected*, *Restore selected*, *Clear*. The whole batch rebuilds the CRL
+  once, not per certificate, and the revoke reports the total live connections
+  dropped. Unknown or already-in-state serials are skipped, so a partial
+  selection still succeeds.
 - **Delete certificate records** — but only once a certificate is revoked or
   expired. The server refuses (409) to delete an active certificate's ledger
   row, since the certificate would still pass the mTLS handshake with no trace
@@ -55,6 +62,8 @@ user, device or certificate is connected to.
 | GET | `/api/certs` | CA info plus the issued-certificate ledger: `{ ca, issued }`. |
 | POST | `/api/certs/{serial}/revoke` | Revoke: mark the record, rebuild the CRL, drop live connections; returns `{ revoked, serialNumber, commonName, connectionsDropped }`. |
 | POST | `/api/certs/{serial}/unrevoke` | Restore a revoked certificate and rebuild the CRL. |
+| POST | `/api/certs/revoke` | Mass-revoke the selected serials (body `{ serials }`); one CRL rebuild for the whole batch; returns `{ revoked, connectionsDropped }`. |
+| POST | `/api/certs/unrevoke` | Mass-restore the selected serials (body `{ serials }`); one CRL rebuild; returns `{ unrevoked }`. |
 | DELETE | `/api/certs/{serial}` | Delete a ledger record; 409 `{ error }` while the certificate is still active (neither revoked nor expired). |
 | DELETE | `/api/eud?uid=…` | Remove an EUD from the roster; returns `{ deleted }`. |
 

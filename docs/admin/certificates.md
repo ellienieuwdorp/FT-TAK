@@ -30,6 +30,9 @@ lost or decommissioned.
   how many connections were dropped.
 - **Restore a revoked certificate** — clears the revoked flag and rebuilds the
   CRL, so the device can reconnect without re-enrolling.
+- **Revoke or restore many certificates at once** — tick the per-row
+  checkboxes (or the header box to select all), then use the **Revoke
+  selected** / **Restore selected** action bar that appears above the ledger.
 
 ## How a revoke takes effect
 
@@ -47,6 +50,26 @@ revoked device stays usable:
 or expired can also be deleted through the API (`DELETE /api/certs/{serial}`);
 the server refuses to delete a still-active certificate, because that would
 leave a credential that passes the handshake with no trace in the registry.
+
+## Mass revoke and restore
+
+The ledger has a checkbox column. Tick individual rows, or use the header
+checkbox to select the whole table (it shows an indeterminate state for a
+partial selection). Once anything is selected, an action bar appears above the
+table with the selected count and three buttons:
+
+- **Revoke selected** asks for confirmation, then revokes every ticked
+  certificate in a single request. The CRL rebuild and revoked-set refresh run
+  **once for the whole batch** (not per certificate), and dropped live
+  connections are summed — the page reports how many certificates were revoked
+  and how many connections were dropped.
+- **Restore selected** clears the revoked flag on the ticked certificates and
+  rebuilds the CRL. There is no confirmation prompt.
+- **Clear** drops the selection without acting.
+
+Serials that are unknown or already in the target state are skipped silently,
+so a mixed selection still succeeds. The mass-action controls appear only on
+the full Certificates page, not the compact dashboard panel.
 
 ## Getting the certificate onto a device
 
@@ -67,6 +90,8 @@ on the Access Control page.
 | POST | `/api/certs` | Issue a client certificate (`{ "commonName", "username"? }`); returns the serial, PEM and `pfxBase64`. |
 | POST | `/api/certs/{serial}/revoke` | Revoke by serial: rebuild the CRL and drop live sessions; returns `connectionsDropped`. |
 | POST | `/api/certs/{serial}/unrevoke` | Restore a revoked certificate and rebuild the CRL. |
+| POST | `/api/certs/revoke` | Mass-revoke by serial list (`{ "serials": [...] }`); one CRL rebuild and connection sweep for the whole batch; returns `{ revoked, connectionsDropped }`. |
+| POST | `/api/certs/unrevoke` | Mass-restore by serial list (`{ "serials": [...] }`); rebuilds the CRL; returns `{ unrevoked }`. |
 | DELETE | `/api/certs/{serial}` | Delete a ledger row; 409 while the certificate is still active (revoke it first). |
 | GET | `/api/certs/crl` | The signed X.509 CRL as PEM (empty until a revoke has built one). |
 | GET | `/api/certs/truststore` | Download the CA truststore (`fttak-truststore.p12`, password `atakatak`). |

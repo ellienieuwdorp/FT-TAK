@@ -31,11 +31,17 @@ Turn it on in the operator map's **Layers** panel, under **3D Buildings**:
 - **Checkbox** — toggle the overlay on/off.
 - **AUTO / MANUAL** — in **AUTO** (the default) buildings switch on in 3D/3D+ and
   follow the area you're viewing, auto-selecting the package(s) whose bounds
-  cover the viewport. Tick individual packages to drop into **MANUAL**, where
+  cover the viewport. Tick one or more packages to drop into **MANUAL**, where
   your chosen set stays put as you pan; hit **AUTO** to hand control back.
-- With more than one package built, a package picker lists them with a **Select
-  all / Clear all** control and an **in view** tag on packages covering the
-  current viewport.
+- With more than one package built, a package picker lists them. Tick packages
+  individually to combine them, or use the **Select all / Clear all** control to
+  show every package's buildings at once (or none). An **in view** tag flags the
+  packages covering the current viewport.
+- **Survives a reload** — your choice (on/off, the selected package set, and
+  AUTO/MANUAL) is saved with the view. On a hard refresh the overlay re-asserts
+  itself once the map style re-settles (it re-adds on the style's `styledata`
+  event rather than racing the initial load), so a reload brings the same
+  buildings back instead of dropping them.
 
 If no packages exist, the panel points you to build one in Map Studio (the 🗺
 map-rail tool) first.

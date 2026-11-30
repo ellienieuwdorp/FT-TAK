@@ -37,6 +37,33 @@ journal as the Marti routes, so ATAK subscribers and the web map stay in sync
 with each other. To see a mission's items, subscriber list, and change log,
 open it on the map rather than here.
 
+## On the operator roster
+
+> Operator map → roster **Missions** tab
+
+The map's right-hand roster has a **Missions** tab — the live, operator-facing
+view of the same missions this page registers. Expand a mission there to work
+its contents:
+
+- **Map Items** sits under a collapsible header that is **collapsed by
+  default**, so a mission with many markers no longer floods the panel. Click
+  the header to expand it. Missions with more than five items also get a
+  **search box** above the header that filters the item rows by callsign, UID,
+  or type; typing into it auto-expands the section.
+- **Right-click a photo or file** for a menu with **Download** (saves the file)
+  and **Remove from mission** (detaches it after a confirm). Removal only
+  unlinks the content from this mission — the shared, hash-addressed blob stays
+  on disk because other missions or data packages may reference it.
+  Left-clicking a photo tile or file row still downloads it directly.
+- The roster **remembers which tab you had open** across a page refresh (stored
+  locally per browser); if the saved tab no longer exists it falls back to
+  Members.
+
+On the roster's **Packages** tab, **right-click a data-package row** for the
+same actions its inline buttons offer — show/hide its contents on the map,
+download the package, edit its name/groups, or delete it. See
+[Data Packages](./data-packages.md) for the packages themselves.
+
 ## API
 
 | Method | Path | Description |
@@ -47,6 +74,8 @@ open it on the map rather than here.
 | PUT | `/api/missions/{id}` | Update description and/or tool. Name is immutable. |
 | DELETE | `/api/missions/{id}` | Delete the mission; 204 on success, 404 if unknown. |
 | POST | `/api/missions/{name}/restore` | Re-populate the map from the mission: re-ingest each item's CoT with fresh timestamps and its ORIGINAL channels (`{ uids: […] }` narrows it; empty = all). Items whose marker was deleted from the map restore from the attach-time CoT snapshot. Presence reports and `b-a-*` emergencies are skipped — restoring them would forge a device as live-now or re-raise an ended alert. Returns `{ restored, unrestorable, skipped }`. |
+| DELETE | `/api/missions/{name}/contents/{hash}` | Detach a photo/file from the mission (the roster's right-click **Remove from mission**). The shared blob stays on disk; returns `{ removed }`. |
+| GET | `/api/content/{hash}/download` | Download a hash-addressed mission photo/file (the roster's **Download** action and inline file/photo click). |
 
 Deleting a marker from the map deliberately does **not** remove it from
 missions — the mission keeps the uid. The operator roster's mission detail

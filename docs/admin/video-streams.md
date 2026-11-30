@@ -41,14 +41,49 @@ client) without each operator typing a URL.
 
 ## Operator map surface
 
-The operator map has a matching **Video tool** (▶ in the left tool rail): feed
-list and recordings browser on the left, an editor docked on the right, plus
-map integration — right-click → **Place video feed here**, camera markers with
-a right-click menu (Watch / Broadcast / Send to… / Add to mission / Edit /
-Delete), and a **Video** tab in the right-hand roster. Feeds can be broadcast
-to all TAK clients, sent to one contact, scoped to specific channels, or
-attached to a mission (subscribed ATAKs pick the feed up through the normal
-mission change feed).
+The operator map has a matching **Video tool** (▶ in the left tool rail): a feed
+list and recordings browser (left, beside the rail), the feed editor docked on
+the right (it stays on-screen), and a **⧉ Wall** link to the full-screen video
+wall. Map integration: right-click → **Place video feed here**, camera markers
+with a right-click menu (Watch / Broadcast / Send to… / Add to mission / Edit /
+Delete), and a **Video** tab in the right-hand roster.
+
+- **Watch** opens a **draggable, resizable player window** for the feed. Open
+  several at once (they cascade) and they stay clamped inside the viewport.
+  RTSP/RTMP can't play in a browser, so those windows offer **Copy stream URL**
+  instead.
+- **Each feed row has its own right-click menu** — Watch, Place/Move on map, Go
+  to on map, **Record** (gateway feeds only — see below), Copy stream URL, Edit,
+  Remove.
+- **The roster's Video tab** feed-row menu offers **Broadcast to all**, **Add to
+  data package** (bundles the feed as an ATAK video data package — see the API
+  below), and **Add to mission → `<name>`**.
+
+Feeds can be broadcast to all TAK clients, sent to one contact, scoped to
+specific channels, or attached to a mission (subscribed ATAKs pick the feed up
+through the normal mission change feed).
+
+## Recording a feed
+
+Feeds hosted on FT-TAK's media gateway (MediaMTX) — ones the gateway publishes,
+or an HLS feed on the gateway's internal port 8888 — can be recorded to disk on
+demand, per feed, with no admin setup. The **⏺ record** control appears:
+
+- on each feed row in the operator map's **Video tool** (and in that row's
+  right-click menu), and
+- in the **video wall's** per-cell right-click menu — a recording cell shows a
+  red **● REC** badge.
+
+Toggling it PATCHes that feed's MediaMTX path config (`record: true/false`)
+live, so capture starts or stops without restarting the gateway. Segments land
+in the server's `videos/recordings` folder and surface in the Video tool's
+**Recordings** tab and on the [Video Recordings](./video-recordings.md) page.
+
+When the gateway is already recording every stream (the **Record all streams**
+toggle in the [MediaMTX Manager](./mediamtx.md)), per-feed recording is
+redundant, so the control reads **Recording (all)** and is disabled. Plain
+RTSP/RTMP/HLS feeds the server only references (no gateway path) have no record
+control — FT-TAK doesn't own their stream.
 
 ## How feeds reach ATAK
 
@@ -70,6 +105,9 @@ persisted in a JSON file under the server data directory
 | DELETE | `/api/videos/{id}` | Delete a stream; 404 if the id is unknown. Retires the CoT marker (`t-x-d-d` + store purge). |
 | POST | `/api/videos/{id}/send` | Share over CoT — `{}` broadcasts to every TAK client, `{ callsign }` targets one contact, `{ channels: […] }` scopes to channels. Returns `{ uid, sentTo }`. |
 | POST | `/api/videos/{id}/mission` | Attach the feed to a mission (name or id) — persists the feed CoT first so subscribers can resolve it, then journals ADD_CONTENT and notifies subscribers. |
+| POST | `/api/videos/{id}/package` | Bundle the feed as an ATAK video-manager `<videoConnections>` data package (a MissionPackage zip) and register it on Data Packages for download/sync. Returns `{ package }`; 404 if the id is unknown. |
+| GET | `/api/mediamtx/recording` | Gateway recording state — `{ all, paths }` (`all` = every stream is being recorded; `paths` = gateway paths recording individually). Any authenticated user. |
+| PUT | `/api/mediamtx/record/{path}` | Start/stop recording one gateway path — `{ on }`. PATCHes the path's MediaMTX `record` config live; returns `{ path, recording }`, or 502 if the gateway rejects it. Any authenticated user. |
 | GET/POST | `/Marti/vcm` | Device-facing: the `<videoConnections>` XML ATAK loads its video list from. A POST body from an mTLS client ("Add feed → send to server" in ATAK) is parsed and upserted into the registry, keyed by uid. |
 
 The `/api/videos` endpoints require a bearer token or `ftk_` API key and are
@@ -89,5 +127,7 @@ and the operator map without manual registration.
 ## Related
 
 - [Video Recordings](./video-recordings.md) — play back recordings the media server saved to disk.
+- [MediaMTX Manager](./mediamtx.md) — the media gateway that hosts and records streams.
+- [Data Packages](./data-packages.md) — where a packaged feed lands for download and sync.
 - [EUDs](./euds.md) — the connected devices that consume these feeds.
 - [Network](./network.md) — the listeners TAK clients reach the server on.

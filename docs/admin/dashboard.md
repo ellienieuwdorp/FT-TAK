@@ -17,10 +17,13 @@ every 5 seconds.
   missions, federations, data packages, groups, users, issued certificates and
   registered plugins. All counts come from `GET /api/stats`.
 - **Monitor server performance** — CPU load (meter turns amber at 60 %, red at
-  85 %), memory (working set, managed, GC heap), thread count, GC collections
-  per generation, uptime since process start, and the .NET runtime / OS string,
-  from `GET /api/stats/system`. CPU is an instantaneous rate since the previous
-  poll, not a lifetime average.
+  85 %), memory (working set, managed, GC heap), data-volume storage (used /
+  total on the drive hosting the data directory, with a meter that turns amber
+  at 75 %, red at 90 %, plus the free space remaining), thread count, GC
+  collections per generation, uptime since process start, and the .NET runtime /
+  OS string, from `GET /api/stats/system`. CPU is an instantaneous rate since
+  the previous poll, not a lifetime average; the storage figures track actual
+  disk consumption (`df`-style used / total), not just the server's own files.
 - **See fleet composition** — devices grouped by platform and by app version,
   derived from the `takv` detail each client reports in its self-position CoT.
 - **Browse the EUD table** — every device seen inside the presence window
@@ -64,7 +67,7 @@ well-known TAK password `atakatak`.
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | /api/stats | Dashboard counters: EUDs online, CoT stored, missions, federations, data packages, groups, users, certificates, plugins |
-| GET | /api/stats/system | Process telemetry: CPU %, memory, threads, GC, uptime, runtime/OS |
+| GET | /api/stats/system | Process telemetry: CPU %, memory, data-volume storage (used/total/free), threads, GC, uptime, runtime/OS |
 | GET | /api/stats/devices | Fleet breakdown by platform and version, plus the per-device list |
 | GET | /api/health | Server status, database provider and listener ports |
 | GET | /api/certs | CA subject/validity and the issued-certificate list |
