@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
@@ -36,6 +37,7 @@ const fmtBytes = (n) => {
 const STATE_CHIP = { queued: 'chip--warn', running: 'chip--warn', done: 'chip--ok', failed: 'chip--fault', unknown: 'chip--off' };
 
 export default function MapStudio() {
+  const confirm = useConfirm();
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
@@ -195,8 +197,7 @@ export default function MapStudio() {
 
   const removeBuild = async (id) => { await cancelMapBuild(id); load(); };
   const removePackage = async (name) => {
-    // eslint-disable-next-line no-alert
-    if (window.confirm(`Delete package "${name}"?`)) { await deleteMapPackage(name); load(); }
+    if (await confirm(`Delete package "${name}"?`)) { await deleteMapPackage(name); load(); }
   };
 
   // Publish a vector/3D-buildings package as a data package (vector tiles +
@@ -417,6 +418,14 @@ export default function MapStudio() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
                       <span className="chip__dot" />{j.state.toUpperCase()}
+                    </span>
+                    <span
+                      className={`chip ${j.format === '3dbuildings' ? 'chip--blue' : 'chip--brand'}`}
+                      title={j.format === '3dbuildings'
+                        ? '3D Tiles + KML overlay — a downloadable package, not streamed'
+                        : 'Vector tiles — streamed live, not a downloadable offline map'}
+                    >
+                      {j.format === '3dbuildings' ? '3D BUILDINGS' : 'VECTOR'}
                     </span>
                     <span className="data-table__mono">{j.name}</span>
                     <span className="page-head__sub">{j.area || j.bounds || ''}{j.detail ? ` · ${j.detail}` : ''}</span>

@@ -11,6 +11,7 @@ import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
   getMapPackages, deleteMapPackage, getMapBuildLog, getMapStudioAgent, getTileToken,
 } from '../api.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 // Common Geofabrik area slugs for the search box. The combobox also accepts any
 // typed value, so anything Geofabrik/Planetiler knows (e.g. "bremen",
@@ -52,6 +53,7 @@ const ago = (iso) => {
 };
 
 export default function MapStudioContent({ map }) {
+  const confirm = useConfirm();
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
@@ -223,7 +225,10 @@ export default function MapStudioContent({ map }) {
   return (
     <div className="studio-tab">
       <p className="studio-panel__note" style={{ margin: '0 0 4px' }}>
-        Generate &amp; package vector maps (building heights included), served by FT-TAK's built-in tile server.
+        Generate <b>vector tiles</b> (building heights included) for the web map's 3D
+        buildings and ATAK streaming — served live by FT-TAK's built-in tile server,
+        not downloaded as a file. Need an offline, ATAK-importable basemap instead?
+        Use <b>Download Offline Map</b> (map toolbar) or Admin → Offline Maps.
       </p>
 
       {/* ---- Generate ---- */}
@@ -279,14 +284,14 @@ export default function MapStudioContent({ map }) {
           <input className="field__input" type="number" value={form.maxZoom} onChange={(e) => set('maxZoom', e.target.value)} /></label>
       </div>
       <div className="form-actions" style={{ marginTop: 10 }}>
-        <button className="btn" type="button" disabled={busy} onClick={build}>{busy ? 'Queuing…' : 'Build map'}</button>
+        <button className="btn" type="button" disabled={busy} onClick={build}>{busy ? 'Queuing…' : 'Build vector tiles'}</button>
         {feedback && <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>{feedback.msg}</span>}
       </div>
       <p className="studio-panel__note">Builds keep running on the server even if you close this or the server restarts. Enable <b>3D Buildings</b> in the Layers panel once a build finishes.</p>
 
       {/* ---- Builds ---- */}
       <div className="studio-panel__sec">
-        Builds · {jobs.length}
+        Vector builds · {jobs.length}
         {agent && (
           <span className="studio-panel__dim" style={{ marginLeft: 8, fontWeight: 400 }} title="mapbuilder sidecar">
             · agent {agent.online ? 'online' : 'offline'}
@@ -294,7 +299,7 @@ export default function MapStudioContent({ map }) {
           </span>
         )}
       </div>
-      {jobs.length === 0 && <div className="studio-panel__note">No builds yet.</div>}
+      {jobs.length === 0 && <div className="studio-panel__note">No vector builds yet.</div>}
       {jobs.map((j) => {
         const live = j.state === 'running' || j.state === 'queued';
         const when = ago(j.at);
@@ -305,6 +310,7 @@ export default function MapStudioContent({ map }) {
               {!live && <span className="chip__dot" />}
               {(j.state || 'unknown').toUpperCase()}
             </span>
+            <span className="chip chip--brand" title="Vector tiles — streamed live, not a downloadable offline map">VECTOR</span>
             <span className="data-table__mono">{j.name}</span>
             <span className="studio-panel__dim" style={{ flexBasis: '100%' }}>
               {j.detail || j.area || j.bounds || ''}{when ? ` · ${when}` : ''}
@@ -316,17 +322,17 @@ export default function MapStudioContent({ map }) {
       })}
 
       {/* ---- Streaming packages ---- */}
-      <div className="studio-panel__sec">Streaming packages · {packages.length}</div>
+      <div className="studio-panel__sec">Vector packages (streamed) · {packages.length}</div>
       {packages.length === 0 && <div className="studio-panel__note">No vector packages yet.</div>}
       {packages.map((p) => (
         <div key={p.name} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'package', p)}>
+          <span className="chip chip--brand" title="Vector tiles — streamed live, not a downloadable offline map">VECTOR</span>
           <span className="data-table__mono">{p.name}</span>
           <span className="studio-panel__dim">{fmtBytes(p.sizeBytes)}</span>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => showQr(p.name)}>Show QR</button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => {
-            // eslint-disable-next-line no-alert
-            if (window.confirm(`Delete package "${p.name}"?`)) deleteMapPackage(p.name).then(load);
+          <button type="button" className="btn btn--ghost btn--sm" onClick={async () => {
+            if (await confirm(`Delete package "${p.name}"?`)) deleteMapPackage(p.name).then(load);
           }}>Delete</button>
         </div>
       ))}
@@ -347,9 +353,8 @@ export default function MapStudioContent({ map }) {
             <>
               <button type="button" className="map-menu__item" onClick={() => { showQr(menu.item.name); setMenu(null); }}>Show ATAK QR (3D)</button>
               <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(tilesUrl(menu.item.name)); setMenu(null); }}>Copy tiles URL</button>
-              <button type="button" className="map-menu__item" onClick={() => {
-                // eslint-disable-next-line no-alert
-                if (window.confirm(`Delete package "${menu.item.name}"?`)) deleteMapPackage(menu.item.name).then(load);
+              <button type="button" className="map-menu__item" onClick={async () => {
+                if (await confirm(`Delete package "${menu.item.name}"?`)) deleteMapPackage(menu.item.name).then(load);
                 setMenu(null);
               }}>Delete package</button>
             </>

@@ -989,7 +989,7 @@ public static class MapStudioEndpoints
             }
             catch { /* mid-write — skip this tick */ }
 
-            string? name = null, area = null, bounds = null;
+            string? name = null, area = null, bounds = null, format = null;
             var jobFile = new[] { Path.Combine(jobsDir, id + ".json"), Path.Combine(jobsDir, id + ".json.processing") }
                 .FirstOrDefault(File.Exists);
             if (jobFile is not null)
@@ -1000,11 +1000,15 @@ public static class MapStudioEndpoints
                     name = doc.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null;
                     area = doc.RootElement.TryGetProperty("area", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
                     bounds = doc.RootElement.TryGetProperty("bounds", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() : null;
+                    format = doc.RootElement.TryGetProperty("format", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
                 }
                 catch { /* skip */ }
             }
 
-            jobs.Add(new { id, name = name ?? id, state = state ?? "unknown", detail, at, area, bounds });
+            // "vector" (OpenMapTiles tiles) vs "3dbuildings" (glTF extrusion) — the
+            // two build pipelines share this one job queue, so the UI needs this to
+            // tell them apart at a glance instead of guessing from the name.
+            jobs.Add(new { id, name = name ?? id, state = state ?? "unknown", detail, at, area, bounds, format = format ?? "vector" });
         }
 
         return jobs;
