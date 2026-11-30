@@ -1222,6 +1222,12 @@ export function attachMapPackageToMission(name, mission) {
   return sendJson('POST', `/mapstudio/packages/${encodeURIComponent(name)}/mission`, { mission });
 }
 
+/** Set a package's ATAK base-layer mode: 'auto' | 'overlay' | 'base'
+ *  → { name, overlayMode, overlay }. Stored in the MBTiles so it travels. */
+export function setMapPackageOverlay(name, mode) {
+  return sendJson('POST', `/mapstudio/packages/${encodeURIComponent(name)}/overlay`, { mode });
+}
+
 /** Tile-access token that locks Map Studio tiles/descriptor to our devices → { token, enabled }. */
 export function getTileToken() {
   return getJson('/mapstudio/tiletoken');

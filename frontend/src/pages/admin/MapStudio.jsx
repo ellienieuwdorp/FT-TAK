@@ -12,6 +12,7 @@ import { Field, SelectField } from '../../components/Field.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
+  setMapPackageOverlay,
   getTileToken, regenerateTileToken, clearTileToken,
   getMapPackages3d, downloadMapPackage3d, publishMapPackage3d,
 } from '../../api.js';
@@ -221,6 +222,19 @@ export default function MapStudio() {
     setFeedback(msg);
     setPanelMsg(msg);
     if (res.ok) setPkgMission('');
+  };
+
+  // Per-set ATAK base layer: auto (derive from content) / overlay (transparent
+  // over the device imagery — fixes a grey map) / base (standalone).
+  const setPkgOverlay = async (name, mode) => {
+    const res = await setMapPackageOverlay(name, mode);
+    const label = { auto: 'Auto', overlay: 'Overlay (over imagery)', base: 'Base map' }[mode] || mode;
+    const msg = res.ok
+      ? { ok: true, msg: `"${name}" base layer set to ${label} — re-import into ATAK to apply.` }
+      : { ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` };
+    setFeedback(msg);
+    setPanelMsg(msg);
+    if (res.ok) load();
   };
 
   const publishPackage3d = async (name) => {
@@ -461,6 +475,24 @@ export default function MapStudio() {
                     >
                       to ATAK (3D)
                     </button>
+                    {!!p.tileCount && (
+                      <span
+                        style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}
+                        title="ATAK base layer — Auto derives from content; Overlay draws the tiles transparently over the device's imagery (fixes a grey map where coverage is partial); Base is a standalone map."
+                      >
+                        <span className="page-head__sub" style={{ fontSize: 11 }}>Base:</span>
+                        <select
+                          className="field__input"
+                          style={{ height: 28, padding: '0 6px', maxWidth: 140 }}
+                          value={p.overlayMode || 'auto'}
+                          onChange={(e) => setPkgOverlay(p.name, e.target.value)}
+                        >
+                          <option value="auto">Auto ({p.buildingsOnly ? 'overlay' : 'base'})</option>
+                          <option value="overlay">Overlay</option>
+                          <option value="base">Base map</option>
+                        </select>
+                      </span>
+                    )}
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(p.name)} title="Package as a data package ATAK can import/download (vector tiles + ATAK StreamingTiles descriptor)">To data package</button>
                     {pkgAttachFor === p.name ? (
                       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>

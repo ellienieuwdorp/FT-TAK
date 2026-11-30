@@ -239,6 +239,10 @@ public static class MapStudioEndpoints
                         tileMinZoom = stats.MinZoom,
                         tileMaxZoom = stats.MaxZoom,
                         buildingsOnly = IsBuildingOnly(f.FullName),
+                        // Per-set ATAK base-layer control: "auto" (derive from
+                        // content), "overlay" (transparent over the device base —
+                        // fixes a partial map painting grey), or "base" (standalone).
+                        overlayMode = ReadOverlayMode(f.FullName),
                     };
                 })
                 .ToList();
@@ -260,6 +264,35 @@ public static class MapStudioEndpoints
 
             try { File.Delete(f); } catch { /* best effort */ }
             return Results.Ok(new { removed = name });
+        });
+
+        // Per-set ATAK base-layer control: "auto" (derive from content), "overlay"
+        // (transparent over the device's imagery base — fixes a partial map painting
+        // grey), or "base" (standalone). Stored in the MBTiles so it travels with the
+        // package; the StreamingTiles descriptor reflects it on the next ATAK import.
+        api.MapPost("/packages/{name}/overlay", (HttpContext ctx, string name,
+            SetOverlayRequest req, AuditLog audit) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var f = SafePackage(pkgDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var mode = (req.Mode ?? "").Trim().ToLowerInvariant();
+            if (!WriteOverlayMode(f, mode))
+            {
+                return Results.BadRequest(new { error = "mode must be auto, overlay, or base" });
+            }
+
+            audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.overlay", name,
+                mode, Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { name, overlayMode = mode, overlay = ResolveOverlay(f) });
         });
 
         // Publish a vector/buildings package as a data package so it can be
@@ -539,10 +572,11 @@ public static class MapStudioEndpoints
             url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf{key}",
             attribution = "© OpenStreetMap contributors",
             downloadable = true,
-            // A building-only package has no base layers, so it must be an OVERLAY
-            // (drawn on top of the device's imagery base) — not a standalone base
-            // map, which would paint the globe grey. A full map is a base layer.
-            overlay = IsBuildingOnly(file),
+            // Overlay = drawn transparently over the device's imagery base; base =
+            // standalone (paints the globe grey outside its coverage). Honors the
+            // per-package override set in the UI (ReadOverlayMode), else derives from
+            // content (building-only => overlay; a full map => base layer).
+            overlay = ResolveOverlay(file),
             srs = "EPSG:3857",
             // Object form (minX/minY/maxX/maxY) — the shape ATAK's StreamingTiles
             // reader (and the reference Map Room descriptor) expects.
@@ -707,6 +741,65 @@ public static class MapStudioEndpoints
                 .Where(s => !string.IsNullOrEmpty(s))
                 .ToList();
             return ids.Count > 0 && ids.All(id => string.Equals(id, "building", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Per-package ATAK base-layer mode, stored in the MBTiles `metadata` table so it
+    // travels with the package. "auto" (default/absent) derives from content;
+    // "overlay" forces transparent-over-imagery (fixes a partial/full map painting
+    // the globe grey); "base" forces a standalone base map.
+    private static string ReadOverlayMode(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM metadata WHERE name='fttak_overlay' LIMIT 1";
+            var v = cmd.ExecuteScalar() as string;
+            return v is "overlay" or "base" ? v : "auto";
+        }
+        catch
+        {
+            return "auto";
+        }
+    }
+
+    // Effective ATAK `overlay` flag: an explicit per-package override wins, else fall
+    // back to the content heuristic (building-only => overlay).
+    private static bool ResolveOverlay(string file) => ReadOverlayMode(file) switch
+    {
+        "overlay" => true,
+        "base" => false,
+        _ => IsBuildingOnly(file),
+    };
+
+    // Persist the per-package override into the MBTiles metadata table. Returns false
+    // on an invalid mode or a write failure (e.g. a read-only file). DELETE+INSERT so
+    // it works whether or not metadata.name has a UNIQUE constraint.
+    private static bool WriteOverlayMode(string file, string mode)
+    {
+        if (mode is not ("auto" or "overlay" or "base"))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadWrite;Cache=Shared");
+            conn.Open();
+            using var del = conn.CreateCommand();
+            del.CommandText = "DELETE FROM metadata WHERE name='fttak_overlay'";
+            del.ExecuteNonQuery();
+            using var ins = conn.CreateCommand();
+            ins.CommandText = "INSERT INTO metadata(name, value) VALUES('fttak_overlay', $mode)";
+            ins.Parameters.AddWithValue("$mode", mode);
+            ins.ExecuteNonQuery();
+            return true;
         }
         catch
         {
@@ -911,3 +1004,6 @@ public sealed record MapBuildRequest(
 
 /// <summary>Attach a published vector/buildings package to a mission by name or id.</summary>
 public sealed record AttachMapPackageRequest(string? Mission);
+
+/// <summary>Set a package's ATAK base-layer mode: "auto", "overlay", or "base".</summary>
+public sealed record SetOverlayRequest(string? Mode);
