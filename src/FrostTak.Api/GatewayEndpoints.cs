@@ -8,6 +8,7 @@ using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
 using FrostTak.Application.Cot;
 using FrostTak.Application.Cqrs;
+using FrostTak.Application.Options;
 using FrostTak.Api.HostedServices;
 using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Identity;
@@ -49,7 +50,7 @@ public static class GatewayEndpoints
 
         api.MapPost("/gateways", async (
             CreateGatewayRequest req, HttpContext ctx, IAdminStore<Gateway> store, IAdminStore<ApiKey> apiKeys,
-            IAdminStore<User> users, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
+            IAdminStore<User> users, ISystemClock clock, AuditLog audit, FtTakOptions options, CancellationToken ct) =>
         {
             var caller = Caller(ctx);
             if (caller is null || !IsAdmin(ctx))
@@ -107,7 +108,7 @@ public static class GatewayEndpoints
                 $"{gateway.Type} gateway {gateway.Id} (key {apiKeyRecord.Prefix}…) owned by {owner.Username}",
                 Security.ClientIp.From(ctx), "web");
 
-            var baseUrl = BaseUrl(ctx);
+            var baseUrl = BaseUrl(ctx, options);
             return Results.Ok(new
             {
                 gateway = Dto(gateway, clock.UtcNow),
@@ -256,7 +257,7 @@ public static class GatewayEndpoints
         // --- PUBLIC (no auth; install-token gated; allowlisted in AuthMiddleware) ---
 
         api.MapGet("/gateways/{id}/install.sh", async (
-            string id, string? token, HttpContext ctx, IAdminStore<Gateway> store, CancellationToken ct) =>
+            string id, string? token, HttpContext ctx, IAdminStore<Gateway> store, FtTakOptions options, CancellationToken ct) =>
         {
             var gateway = await store.GetAsync(id, ct);
             if (gateway is null)
@@ -272,7 +273,7 @@ public static class GatewayEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
-            var script = InstallScript(BaseUrl(ctx), gateway);
+            var script = InstallScript(BaseUrl(ctx, options), gateway);
             return Results.Content(script, "text/plain; charset=utf-8");
         });
     }
@@ -287,7 +288,14 @@ public static class GatewayEndpoints
     private static IResult Forbidden() =>
         Results.Json(new { error = "administrator role required" }, statusCode: StatusCodes.Status403Forbidden);
 
-    private static string BaseUrl(HttpContext ctx) => $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+    // The public base URL baked into the install command + script. Kestrel sits
+    // behind nginx and does NOT honour X-Forwarded-Proto, so ctx.Request.Scheme
+    // is "http" even on the TLS front — use the configured public hostname
+    // (https) when set, falling back to the request only in bare/dev setups.
+    private static string BaseUrl(HttpContext ctx, FtTakOptions options) =>
+        !string.IsNullOrWhiteSpace(options.BaseHostname)
+            ? $"https://{options.BaseHostname}"
+            : $"{ctx.Request.Scheme}://{ctx.Request.Host}";
 
     /// <summary>
     /// Match the authenticated API-key principal to its gateway. The synthetic
