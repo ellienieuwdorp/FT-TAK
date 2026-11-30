@@ -345,10 +345,13 @@ public static class MapStudioEndpoints
         });
     }
 
-    // ATAK fetches tiles over the PUBLIC https host. Prefer the configured
-    // BaseHostname (nginx terminates TLS and forwards plain http to Kestrel, so
-    // ctx.Request.Scheme is "http" here); fall back to X-Forwarded-Proto, then
-    // the raw request (dev/scratch).
+    // The URL ATAK streams the tiles from — it MUST be the public https host, or
+    // an off-LAN device can't reach it and the map renders grey. Prefer the
+    // explicitly-configured BaseHostname (deterministic). Otherwise: TLS is
+    // normally terminated at a reverse proxy, so Kestrel — and often the inner
+    // nginx's own $scheme — sees plain http; trust an explicit upstream https,
+    // else assume https whenever we're behind a proxy (X-Forwarded-For present).
+    // Set FtTak__BaseHostname to remove all guessing.
     private static string BaseUrl(HttpContext ctx, FtTakOptions options)
     {
         if (!string.IsNullOrWhiteSpace(options.BaseHostname))
@@ -356,8 +359,13 @@ public static class MapStudioEndpoints
             return $"https://{options.BaseHostname}";
         }
 
-        var proto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? ctx.Request.Scheme;
-        return $"{proto}://{ctx.Request.Host}";
+        var host = ctx.Request.Headers["X-Forwarded-Host"].FirstOrDefault() ?? ctx.Request.Host.Value;
+        var forwardedProto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault();
+        var proxied = ctx.Request.Headers.ContainsKey("X-Forwarded-For");
+        var proto = string.Equals(forwardedProto, "https", StringComparison.OrdinalIgnoreCase) ? "https"
+            : proxied ? "https"
+            : ctx.Request.Scheme;
+        return $"{proto}://{host}";
     }
 
     // The ATAK StreamingTiles 4.0.0 descriptor for a vector package — ATAK
@@ -369,6 +377,7 @@ public static class MapStudioEndpoints
     {
         var wgs = ReadBounds(file) ?? DeriveBounds(file) ?? [-180.0, -85.0511, 180.0, 85.0511];
         var maxZoom = ReadMaxZoom(file) ?? 14;
+        var b = ProjectBounds(wgs); // [minX, minY, maxX, maxY] in EPSG:3857 metres
         return new
         {
             schema = "4.0.0",
@@ -378,7 +387,9 @@ public static class MapStudioEndpoints
             downloadable = true,
             overlay = false,
             srs = "EPSG:3857",
-            bounds = ProjectBounds(wgs),
+            // Object form (minX/minY/maxX/maxY) — the shape ATAK's StreamingTiles
+            // reader (and the reference Map Room descriptor) expects.
+            bounds = new { minX = b[0], minY = b[1], maxX = b[2], maxY = b[3] },
             isQuadtree = true,
             numLevels = maxZoom + 1,
             content = "vector",
