@@ -37,7 +37,7 @@ export default function MapStudio() {
   const [missions, setMissions] = useState([]);
   const [pkgAttachFor, setPkgAttachFor] = useState(null); // package name whose mission picker is open
   const [pkgAttachSel, setPkgAttachSel] = useState('');
-  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
+  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
   const [busy, setBusy] = useState(false);
@@ -97,6 +97,7 @@ export default function MapStudio() {
       name: form.name.trim(),
       minZoom: Number(form.minZoom) || 0,
       maxZoom: Number(form.maxZoom) || 14,
+      full: !!form.full,
     };
     if (form.mode === 'region') {
       if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick or type a Geofabrik region.' }); return; }
@@ -223,6 +224,15 @@ export default function MapStudio() {
                 <Field label="Min zoom" type="number" value={form.minZoom} onChange={set('minZoom')} />
                 <Field label="Max zoom" type="number" value={form.maxZoom} onChange={set('maxZoom')} />
               </div>
+              <SelectField
+                label="Map contents"
+                value={form.full ? 'all' : 'building'}
+                onChange={(v) => setForm((f) => ({ ...f, full: v === 'all' }))}
+                options={[
+                  { value: 'building', label: '3D buildings only — overlay on imagery (small)' },
+                  { value: 'all', label: 'Full map — paints the globe standalone in ATAK (bigger/slower)' },
+                ]}
+              />
               <div className="form-actions">
                 <button className="btn" type="button" disabled={busy} onClick={build}>
                   {busy ? 'Queuing…' : 'Build map'}

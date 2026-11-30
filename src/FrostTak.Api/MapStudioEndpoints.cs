@@ -80,6 +80,9 @@ public static class MapStudioEndpoints
                 bounds = req.Bounds?.Trim(),
                 minzoom = Math.Clamp(req.MinZoom ?? 0, 0, 14),
                 maxzoom = Math.Clamp(req.MaxZoom ?? 14, 1, 15),
+                // "building" = 3D-buildings overlay only; "all" = full OpenMapTiles
+                // map that paints the globe standalone in ATAK (like a Map Room map).
+                layers = req.Full == true ? "all" : "building",
             };
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.json"), JsonSerializer.Serialize(job), ct);
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.status"), "{\"state\":\"queued\"}", ct);
@@ -675,8 +678,11 @@ public static class MapStudioEndpoints
     }
 }
 
-/// <summary>A Map Studio build request: a Geofabrik region OR a bounds box.</summary>
-public sealed record MapBuildRequest(string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom);
+/// <summary>A Map Studio build request: a Geofabrik region OR a bounds box.
+/// <paramref name="Full"/> = build the whole OpenMapTiles map (standalone, paints
+/// the globe in ATAK) rather than the default 3D-buildings-only overlay.</summary>
+public sealed record MapBuildRequest(
+    string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom, bool? Full = null);
 
 /// <summary>Attach a published vector/buildings package to a mission by name or id.</summary>
 public sealed record AttachMapPackageRequest(string? Mission);

@@ -70,6 +70,11 @@ while true; do
     bounds=$(jq -r '.bounds // empty' "$job")
     minz=$(jq -r '.minzoom // 0' "$job")
     maxz=$(jq -r '.maxzoom // 14' "$job")
+    # layers: "building" (default) = 3D-buildings overlay only (small, for the web
+    # map's 3D Buildings layer); "all" = full OpenMapTiles map that paints the
+    # globe standalone in ATAK (bigger/slower, like a Map Room map).
+    layers=$(jq -r '.layers // "building"' "$job")
+    if [ "$layers" = "building" ]; then only_layers="--only_layers=building"; else only_layers=""; fi
     log="$JOBS/$id.log"
 
     status running "$id" "starting"
@@ -88,7 +93,7 @@ while true; do
       run_with_heartbeat "$id" "$log" \
         java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area="$area" --download \
-        --only_layers=building \
+        ${only_layers} \
         --minzoom="$minz" --maxzoom="$maxz" \
         ${bounds:+--bounds="$bounds"} \
         --output="$tmpout" \
@@ -98,7 +103,7 @@ while true; do
       run_with_heartbeat "$id" "$log" \
         java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
         --area=planet --download --bounds="$bounds" \
-        --only_layers=building \
+        ${only_layers} \
         --minzoom="$minz" --maxzoom="$maxz" \
         --output="$tmpout" \
         --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
