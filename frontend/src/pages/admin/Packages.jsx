@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { CheckField, Field } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getPackages, uploadPackage, deletePackage } from '../../api.js';
 import { dateTime, humanBytes, truncateHash } from '../../format.js';
 
@@ -38,6 +39,7 @@ export default function Packages() {
   const [busy, setBusy] = useState(false);
   const apkRef = useRef(null);
   const iconRef = useRef(null);
+  const confirm = useConfirm();
 
   const load = async () => {
     const p = await getPackages();
@@ -74,8 +76,7 @@ export default function Packages() {
   };
 
   const remove = async (p) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete package ${p.name} ${p.version} from the update server?`)) return;
+    if (!(await confirm(`Delete package ${p.name} ${p.version} from the update server?`))) return;
     await deletePackage(p.id);
     load();
   };

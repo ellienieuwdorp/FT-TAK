@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, TextAreaField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getMissions, createMission, updateMission, deleteMission } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -22,6 +23,7 @@ export default function Missions() {
   const [editing, setEditing] = useState(null); // { id, name, description, tool }
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = async () => {
     const m = await getMissions();
@@ -66,8 +68,7 @@ export default function Missions() {
   };
 
   const remove = async (m) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete mission ${m.name}? Subscribed clients lose the feed.`)) return;
+    if (!(await confirm(`Delete mission ${m.name}? Subscribed clients lose the feed.`))) return;
     const res = await deleteMission(m.id);
     if (res.ok) {
       if (editing?.id === m.id) setEditing(null);

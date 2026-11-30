@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getFederations, createFederation, updateFederation, deleteFederation } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -24,6 +25,7 @@ export default function Federations() {
   const [editing, setEditing] = useState(null); // { id, name, host, port, protocol, enabled }
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = async () => {
     const f = await getFederations();
@@ -77,8 +79,7 @@ export default function Federations() {
   };
 
   const remove = async (f) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete federation ${f.name} (${f.host}:${f.port})?`)) return;
+    if (!(await confirm(`Delete federation ${f.name} (${f.host}:${f.port})?`))) return;
     const res = await deleteFederation(f.id);
     if (res.ok) {
       if (editing?.id === f.id) setEditing(null);

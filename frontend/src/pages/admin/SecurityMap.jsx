@@ -21,6 +21,7 @@ import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import StatTile from '../../components/StatTile.jsx';
 import CertChip, { bestCert, serialTail } from '../../components/CertChip.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getUsers,
   getOtsEuds,
@@ -70,6 +71,7 @@ export default function SecurityMap() {
   const [focus, setFocus] = useState(null); // { type, id, n } — transient highlight
   const location = useLocation();
   const navigate = useNavigate();
+  const confirm = useConfirm();
 
   const load = async () => {
     const [u, e, c] = await Promise.all([getUsers(), getOtsEuds(), getCerts()]);
@@ -193,8 +195,7 @@ export default function SecurityMap() {
 
   const toggleRevoke = async (c) => {
     if (!c.revoked
-      // eslint-disable-next-line no-alert
-      && !window.confirm(`Revoke ${c.commonName}? This drops its live connection and blocks reconnection.`)) {
+      && !(await confirm(`Revoke ${c.commonName}? This drops its live connection and blocks reconnection.`))) {
       return;
     }
     const res = await (c.revoked ? unrevokeCert : revokeCert)(c.serialNumber);
@@ -213,8 +214,7 @@ export default function SecurityMap() {
 
   const bulkRevoke = async () => {
     const serials = [...certSel];
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`)) return;
+    if (!(await confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`))) return;
     const res = await revokeCerts(serials);
     if (res.ok) {
       const dropped = res.body?.connectionsDropped ?? 0;
@@ -236,8 +236,7 @@ export default function SecurityMap() {
   };
 
   const removeCert = async (c) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete certificate ${c.commonName} (${serialTail(c.serialNumber)}) from the ledger? This cannot be undone.`)) {
+    if (!(await confirm(`Delete certificate ${c.commonName} (${serialTail(c.serialNumber)}) from the ledger? This cannot be undone.`))) {
       return;
     }
     const res = await deleteCert(c.serialNumber);
@@ -247,8 +246,7 @@ export default function SecurityMap() {
   };
 
   const removeEud = async (e) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove ${e.callsign || e.uid} from the roster? Revoke its certificate too to block reconnection.`)) {
+    if (!(await confirm(`Remove ${e.callsign || e.uid} from the roster? Revoke its certificate too to block reconnection.`))) {
       return;
     }
     const res = await deleteEud(e.uid);

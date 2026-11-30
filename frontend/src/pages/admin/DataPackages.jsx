@@ -44,9 +44,11 @@ import {
   deleteDataPackage,
 } from '../../api.js';
 import { Field } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { dateTime, humanBytes, truncateHash } from '../../format.js';
 
 export default function DataPackages() {
+  const confirm = useConfirm();
   const [packages, setPackages] = useState(null);
   const [groups, setGroups] = useState([]);
   const [selGroups, setSelGroups] = useState([]); // teams the upload is scoped to; empty = public
@@ -154,8 +156,7 @@ export default function DataPackages() {
   };
 
   const remove = async (p) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete data package ${p.name}?`)) return;
+    if (!(await confirm(`Delete data package ${p.name}?`))) return;
     const res = await deleteDataPackage(p.id);
     if (res.ok) {
       if (openId === p.id) {

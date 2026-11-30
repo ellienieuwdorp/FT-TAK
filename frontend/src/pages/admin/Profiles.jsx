@@ -7,6 +7,7 @@
 //   DELETE /api/profiles/{id}
 
 import { useEffect, useRef, useState } from 'react';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { CheckField, Field, SelectField } from '../../components/Field.jsx';
@@ -59,6 +60,7 @@ export default function Profiles() {
   const [editingId, setEditingId] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = async () => {
     const p = await getProfiles();
@@ -100,8 +102,7 @@ export default function Profiles() {
     e.target.value = ''; // allow re-selecting the same file
     if (!file) return;
     const text = await file.text();
-    // eslint-disable-next-line no-alert
-    const replace = window.confirm('Replace ALL existing profiles with the imported set?\n\nOK = replace · Cancel = add to existing');
+    const replace = await confirm('Replace ALL existing profiles with the imported set?', { confirmLabel: 'Replace', cancelLabel: 'Add to existing' });
     const isJson = file.name.endsWith('.json') || text.trimStart().startsWith('{') || text.trimStart().startsWith('[');
     let body;
     if (isJson) {
@@ -176,8 +177,7 @@ export default function Profiles() {
   };
 
   const remove = async (p) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete profile entry ${p.preferenceKey}?`)) return;
+    if (!(await confirm(`Delete profile entry ${p.preferenceKey}?`))) return;
     await deleteProfile(p.id);
     if (editingId === p.id) reset();
     load();

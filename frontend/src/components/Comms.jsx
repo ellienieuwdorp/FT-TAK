@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import MyDeviceChannels from './MyDeviceChannels.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 import { sendChat, getNotes, createNote, updateNote, deleteNote, getEvents, getAudit } from '../api.js';
 import { initial, relativeTime } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
@@ -265,6 +266,7 @@ function eventIcon(e) {
 const TABS = ['chat', 'events', 'audit', 'channels'];
 
 export default function Comms({ chat, cotEvents, audit, onSent, members, chatTarget, onGoTo }) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState(() => {
     const stored = localStorage.getItem('fttak.comms.tab');
     return TABS.includes(stored) ? stored : 'chat';
@@ -366,8 +368,7 @@ export default function Comms({ chat, cotEvents, audit, onSent, members, chatTar
   };
 
   const removeNote = async (n) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Delete this note for everyone?')) return;
+    if (!(await confirm('Delete this note for everyone?'))) return;
     const res = await deleteNote(n.id);
     if (res.ok) loadNotes();
     else setSendError(res.body?.error || 'Delete failed.');

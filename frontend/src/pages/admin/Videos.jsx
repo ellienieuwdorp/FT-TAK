@@ -13,6 +13,7 @@ import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import { getVideos, createVideo, updateVideo, deleteVideo } from '../../api.js';
 import { coord } from '../../format.js';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 // Share the operator video wall's player: it lazy-loads hls.js for HLS (native
 // <video src> only plays HLS in Safari) and resolves the gateway's same-origin
 // /hls/ proxy + bearer gating — a raw <video src={v.url}> never loaded here.
@@ -56,6 +57,7 @@ export default function Videos() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [playing, setPlaying] = useState(null); // stream id with the inline player open
+  const confirm = useConfirm();
 
   const load = async () => {
     const v = await getVideos();
@@ -133,8 +135,7 @@ export default function Videos() {
   };
 
   const remove = async (v) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete stream ${v.alias || v.id}?`)) return;
+    if (!(await confirm(`Delete stream ${v.alias || v.id}?`))) return;
     if (playing === v.id) setPlaying(null);
     if (editingId === v.id) cancelEdit();
     await deleteVideo(v.id);

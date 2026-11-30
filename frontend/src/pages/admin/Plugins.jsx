@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getPlugins, togglePlugin, restartPlugin, removePlugin, installPlugin, uploadPlugin, downloadPlugin } from '../../api.js';
 
 export default function Plugins() {
@@ -21,6 +22,7 @@ export default function Plugins() {
   const [busyId, setBusyId] = useState(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef(null);
+  const confirm = useConfirm();
 
   const load = async () => {
     const p = await getPlugins();
@@ -135,11 +137,11 @@ export default function Plugins() {
             type="button"
             className="toggle-btn toggle-btn--off"
             disabled={busyId === p.id}
-            onClick={() => {
+            onClick={async () => {
               const what = p.builtIn
                 ? `Remove ${p.name}? It stops and disappears from this list; you can re-add it below.`
                 : `Remove ${p.name}? Its uploaded files are deleted.`;
-              if (window.confirm(what)) run(p.id, () => removePlugin(p.id));
+              if (await confirm(what)) run(p.id, () => removePlugin(p.id));
             }}
           >
             Remove

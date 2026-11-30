@@ -5,6 +5,7 @@ import {
   getChannels, getToken, getRecordingState, setFeedRecord,
 } from '../api.js';
 import { coord, dateTime } from '../format.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 // Operator map video tool: one rail button opens the feed/recordings panel
 // (left, beside the rail); selecting or creating a feed opens the EDITOR on the
@@ -292,6 +293,7 @@ function PlayerWindow({ feed, index, railOpen, onClose }) {
 function RecordingRow({ rec, onChanged }) {
   const [url, setUrl] = useState(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
 
@@ -307,8 +309,7 @@ function RecordingRow({ rec, onChanged }) {
   };
 
   const remove = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete recording ${rec.name}?`)) return;
+    if (!(await confirm(`Delete recording ${rec.name}?`))) return;
     await deleteVideoRecording(rec.path);
     onChanged();
   };
@@ -342,6 +343,7 @@ function RecordingRow({ rec, onChanged }) {
 }
 
 export default function VideoTool({ map, missionNames, onMissionsChanged }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState('feeds'); // feeds | recordings
   const [feeds, setFeeds] = useState([]);
@@ -567,8 +569,7 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
   };
 
   const removeFeed = async (feed) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete video feed ${feed.alias}?`)) return;
+    if (!(await confirm(`Delete video feed ${feed.alias}?`))) return;
     await deleteVideo(feed.id);
     if (editing?.id === feed.id) closeEditor();
     closeWatch(feed.id);

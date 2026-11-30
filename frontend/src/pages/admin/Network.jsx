@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getNetwork, updateNetwork, getPublicCert, uploadPublicCert, clearPublicCert,
   configureAcme, renewAcme, setCertWebAccess, setNetworkPorts,
@@ -38,6 +39,7 @@ const CERT_SOURCE_OPTIONS = [
 ];
 
 export default function Network() {
+  const confirm = useConfirm();
   const [global, setGlobal] = useState('');
   const [ports, setPorts] = useState(null); // [{key,label,port,boundAtBoot,enabled,allowText}]
   const [busy, setBusy] = useState(false);
@@ -120,8 +122,7 @@ export default function Network() {
   };
 
   const removeCert = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Remove the public certificate? Enrollment returns to the self-signed CA cert after a restart.')) return;
+    if (!(await confirm('Remove the public certificate? Enrollment returns to the self-signed CA cert after a restart.'))) return;
     const res = await clearPublicCert();
     if (res.ok) {
       setCert(res.body);

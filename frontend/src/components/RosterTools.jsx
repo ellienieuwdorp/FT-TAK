@@ -28,6 +28,7 @@ import {
   getMe,
 } from '../api.js';
 import { parseAreas, removeAreaLine, renameAreaLine, notifyFocusChanged } from './FocusAreaTool.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 const CYAN = '#22d3ee';
 const TEAL = '#35c3b0';
@@ -58,6 +59,7 @@ function Progress({ done, total }) {
 }
 
 export default function RosterTools({ onShowPackages, onGoTo }) {
+  const confirm = useConfirm();
   const [isAdmin, setIsAdmin] = useState(false);
 
   // --- focus area status (mirrors FocusAreaTool.refresh) -------------------
@@ -203,8 +205,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   };
 
   const clearFocus = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.')) return;
+    if (!(await confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.'))) return;
     setFocusBusy(true);
     setFocusMsg(null);
     const res = await savePluginSettings('focus-area', { areas: '' });
@@ -256,8 +257,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   const mb = (b) => `${(b / 1024 / 1024).toFixed(b >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
   const removeJob = async (j) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove elevation job ${j.name}? Cached tiles stay${j.packageId ? '; its data package stays too (delete it separately)' : ''}.`)) return;
+    if (!(await confirm(`Remove elevation job ${j.name}? Cached tiles stay${j.packageId ? '; its data package stays too (delete it separately)' : ''}.`))) return;
     setElevMsg(null);
     const res = await deleteElevationJob(j.id);
     if (!res.ok) setElevMsg({ ok: false, msg: res.body?.error || 'Remove failed.' });
@@ -265,8 +265,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   };
 
   const removePackage = async (j) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`)) return;
+    if (!(await confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`))) return;
     setElevMsg(null);
     const res = await deleteElevationJobPackage(j.id);
     setElevMsg(res.ok
@@ -293,8 +292,7 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   };
 
   const clearCache = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
+    if (!(await confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`))) return;
     setElevMsg(null);
     const res = await clearElevationCache();
     setElevMsg(res.ok

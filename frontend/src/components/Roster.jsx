@@ -50,6 +50,7 @@ import { fenceBounds, CasevacEditForm } from './MapDrawTools.jsx';
 import ChannelFilter from './ChannelFilter.jsx';
 import RosterTools from './RosterTools.jsx';
 import MapStudioContent from './MapStudioTool.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 import { casevacUrgency } from '../format.js';
 import { cotTypeToSidc, sidcIcon } from '../milsym.js';
 import { feedGlyph } from '../feedIcons.js';
@@ -114,6 +115,7 @@ function groupByTeam(list) {
 function CasevacBadge({ casevac, onCancel }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const confirm = useConfirm();
 
   useEffect(() => {
     if (!open) return undefined;
@@ -132,9 +134,9 @@ function CasevacBadge({ casevac, onCancel }) {
   }, [open]);
 
   const urg = casevacUrgency(casevac.medevac);
-  const clear = () => {
+  const clear = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Clear CasEvac ${casevac.title || casevac.uid}?`)) return;
+    if (!(await confirm(`Clear CasEvac ${casevac.title || casevac.uid}?`))) return;
     setOpen(false);
     onCancel(casevac.uid);
   };
@@ -390,6 +392,7 @@ function shortActor(actor) {
  *  show/hide eye, delete). When expanded, an ATAK-style detail view — Map
  *  Items / Photos / Files category sections + a newest-first change Log. */
 function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onToggleHidden, onDelete, onRemoveItem, onChanged, onMenu, onItemMenu, editRequest, onEditHandled, renderItem, overlays, renderOverlay }) {
+  const confirm = useConfirm();
   const [editing, setEditing] = useState(null); // { description, tool } | null
   const [busy, setBusy] = useState(false);
   const [itemQuery, setItemQuery] = useState(''); // Map Items search
@@ -748,7 +751,7 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
               const c = contentMenu.content;
               setContentMenu(null);
               // eslint-disable-next-line no-alert
-              if (window.confirm(`Remove "${c.name}" from ${m.name}? (the file itself is kept)`)) {
+              if (await confirm(`Remove "${c.name}" from ${m.name}? (the file itself is kept)`)) {
                 await removeMissionContent(m.name, c.hash);
                 onChanged?.();
               }
@@ -780,10 +783,11 @@ const MarkerRow = memo(function MarkerRow({
   onMenu,
   extraAction, // optional { icon, title, onClick } — e.g. remove-from-mission
 }) {
+  const confirm = useConfirm();
   const color = affiliationColor(c.affiliation);
-  const remove = () => {
+  const remove = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete ${c.callsign || c.uid} from the board?`)) return;
+    if (!(await confirm(`Delete ${c.callsign || c.uid} from the board?`))) return;
     onDelete(c.uid);
   };
   return (
@@ -959,6 +963,7 @@ export default function Roster({
   onGoTo,
   map,
 }) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState(() => {
     try { return localStorage.getItem('fttak.roster.tab') || 'members'; } catch { return 'members'; }
   });
@@ -1052,7 +1057,7 @@ export default function Roster({
   };
   const removePkg = async (p) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete data package ${p.name}?`)) return;
+    if (!(await confirm(`Delete data package ${p.name}?`))) return;
     if (pkgShown.has(p.id)) await togglePkgOnMap(p); // pull its items off the map
     await deleteDataPackage(p.id);
     reloadPackages();
@@ -1155,7 +1160,7 @@ export default function Roster({
 
   const removeVideoRow = async (v) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete video feed ${v.alias}?`)) return;
+    if (!(await confirm(`Delete video feed ${v.alias}?`))) return;
     await deleteVideo(v.id);
     window.dispatchEvent(new CustomEvent('fttak:videos-changed'));
   };
@@ -1214,7 +1219,7 @@ export default function Roster({
   };
   const removeOvl = async (o) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`)) return;
+    if (!(await confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`))) return;
     await deleteImageOverlay(o.id);
     ovlAnnounce({ id: o.id, removed: true });
   };
@@ -1251,7 +1256,7 @@ export default function Roster({
 
   const removeGeofence = async (g) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete geofence ${g.name}?`)) return;
+    if (!(await confirm(`Delete geofence ${g.name}?`))) return;
     await deleteGeofence(g.id);
     setGeofences((prev) => prev.filter((x) => x.id !== g.id));
     fencesChanged();
@@ -1660,7 +1665,7 @@ export default function Roster({
     { id: 'missions', label: 'Missions', count: missionList.length },
     { id: 'casevac', label: 'CasEvac', count: casevacList.length, alert: casevacList.length > 0 },
     { id: 'geofences', label: 'Geofences', count: geofences.length },
-    { id: 'packages', label: 'Packages', count: dataPackages?.length ?? 0 },
+    { id: 'packages', label: 'Data Packages', count: dataPackages?.length ?? 0 },
     { id: 'overlays', label: 'Overlays', count: imgOverlays?.length ?? 0 },
     { id: 'video', label: 'Video', count: videos?.length ?? 0 },
     ...((gateways ?? []).length > 0
@@ -1834,14 +1839,14 @@ export default function Roster({
 
   const removeMission = async (m) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete mission ${m.name}? Its items stay on the board.`)) return;
+    if (!(await confirm(`Delete mission ${m.name}? Its items stay on the board.`))) return;
     await deleteMission(m.id);
     if (onMissionsChanged) onMissionsChanged();
   };
 
   const removeItemFromMission = async (m, f) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove ${f.callsign || f.uid} from ${m.name}?`)) return;
+    if (!(await confirm(`Remove ${f.callsign || f.uid} from ${m.name}?`))) return;
     await removeMissionItem(m.name, f.uid);
     if (onMissionsChanged) onMissionsChanged();
   };
@@ -2031,7 +2036,7 @@ export default function Roster({
                           title={`Delete all ${items.length} in ${key}`}
                           onClick={async () => {
                             // eslint-disable-next-line no-alert
-                            if (!window.confirm(`Delete all ${items.length} markers in ${key}?`)) return;
+                            if (!(await confirm(`Delete all ${items.length} markers in ${key}?`))) return;
                             for (const c of items) await onDeleteMarker?.(c.uid);
                           }}
                         >
@@ -2508,7 +2513,7 @@ export default function Roster({
                     className="member-menu__item member-menu__item--danger"
                     onClick={act(async () => {
                       // eslint-disable-next-line no-alert
-                      if (!window.confirm(`Delete device "${item.callsign || item.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`)) return;
+                      if (!(await confirm(`Delete device "${item.callsign || item.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`))) return;
                       const res = await deleteEud(item.uid);
                       // eslint-disable-next-line no-alert
                       if (!res.ok) window.alert(res.body?.error || 'Could not delete this device (not permitted).');
@@ -2544,9 +2549,9 @@ export default function Roster({
                     <button
                       type="button"
                       className="member-menu__item member-menu__item--danger"
-                      onClick={act(() => {
+                      onClick={act(async () => {
                         // eslint-disable-next-line no-alert
-                        if (!window.confirm(`Delete ${item.callsign || item.uid} from the board?`)) return;
+                        if (!(await confirm(`Delete ${item.callsign || item.uid} from the board?`))) return;
                         onDeleteMarker(item.uid);
                       })}
                     >
@@ -2750,9 +2755,9 @@ export default function Roster({
                     <button
                       type="button"
                       className="member-menu__item member-menu__item--danger"
-                      onClick={act(() => {
+                      onClick={act(async () => {
                         // eslint-disable-next-line no-alert
-                        if (!window.confirm(`Delete ${item.f.callsign || item.f.uid} from the board?`)) return;
+                        if (!(await confirm(`Delete ${item.f.callsign || item.f.uid} from the board?`))) return;
                         onDeleteMarker(item.f.uid);
                       })}
                     >
@@ -2782,9 +2787,9 @@ export default function Roster({
                   <button
                     type="button"
                     className="member-menu__item member-menu__item--danger"
-                    onClick={act(() => {
+                    onClick={act(async () => {
                       // eslint-disable-next-line no-alert
-                      if (!window.confirm(`Clear CasEvac ${item.title || item.callsign || item.uid}?`)) return;
+                      if (!(await confirm(`Clear CasEvac ${item.title || item.callsign || item.uid}?`))) return;
                       onCancelCasevac?.(item.uid);
                     })}
                   >

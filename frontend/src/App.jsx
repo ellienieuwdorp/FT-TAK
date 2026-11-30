@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import TopBar from './components/TopBar.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import { ConfirmProvider } from './components/ConfirmDialog.jsx';
 import AdminLayout from './components/AdminLayout.jsx';
 import Operator from './pages/Operator.jsx';
 import VideoWall from './pages/VideoWall.jsx';
@@ -676,6 +677,7 @@ export default function App() {
   }
 
   return (
+    <ConfirmProvider>
     <BrowserRouter>
       <div className="app">
         <TopBar connState={connState} me={me} theme={theme} onToggleTheme={toggleTheme} onLogout={handleLogout} />
@@ -764,5 +766,6 @@ export default function App() {
         </div>
       </div>
     </BrowserRouter>
+    </ConfirmProvider>
   );
 }

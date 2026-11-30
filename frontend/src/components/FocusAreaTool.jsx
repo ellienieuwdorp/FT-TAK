@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getPlugins, getPluginSettings, savePluginSettings, togglePlugin } from '../api.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 // Operator map tool for the built-in Focus Area plugin (server-wide ingest
 // gate). One rail button opens a status panel (current areas, enabled state,
@@ -165,6 +166,7 @@ function emptyFc() {
 }
 
 export default function FocusAreaTool({ map }) {
+  const confirm = useConfirm();
   const [drawing, setDrawing] = useState(false);
   const [drawMode, setDrawMode] = useState('box'); // 'box' | 'circle' — box is the default
   const [corner, setCorner] = useState(null); // first click: box corner / circle centre { lat, lon }
@@ -578,8 +580,7 @@ export default function FocusAreaTool({ map }) {
   };
 
   const clearArea = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.')) return;
+    if (!(await confirm('Clear ALL focus areas? The ingest gate turns off and all traffic flows again.'))) return;
     setBusy(true);
     const res = await savePluginSettings(PLUGIN_ID, { areas: '' });
     setBusy(false);

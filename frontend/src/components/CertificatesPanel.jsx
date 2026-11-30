@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import Panel from './Panel.jsx';
 import DataTable from './DataTable.jsx';
 import { Field } from './Field.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 import { getCerts, issueCert, revokeCert, unrevokeCert, revokeCerts, unrevokeCerts } from '../api.js';
 import { dateTime } from '../format.js';
 
@@ -39,6 +40,7 @@ const infoRow = { display: 'flex', justifyContent: 'space-between', padding: '6p
 const infoLabel = { color: 'var(--ink-muted)', fontFamily: 'var(--font-label), sans-serif', fontSize: 12, letterSpacing: '1px', textTransform: 'uppercase' };
 
 export default function CertificatesPanel({ compact = false }) {
+  const confirm = useConfirm();
   const [data, setData] = useState(null);
   const [cn, setCn] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,8 +74,7 @@ export default function CertificatesPanel({ compact = false }) {
 
   const toggleRevoke = async (c) => {
     if (!c.revoked && typeof window !== 'undefined'
-      // eslint-disable-next-line no-alert
-      && !window.confirm(`Revoke ${c.commonName}? This drops its live connection and blocks reconnection.`)) {
+      && !(await confirm(`Revoke ${c.commonName}? This drops its live connection and blocks reconnection.`))) {
       return;
     }
     const res = await (c.revoked ? unrevokeCert : revokeCert)(c.serialNumber);
@@ -114,8 +115,7 @@ export default function CertificatesPanel({ compact = false }) {
 
   const bulkRevoke = async () => {
     const serials = [...selected];
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`)) return;
+    if (!(await confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`))) return;
     const res = await revokeCerts(serials);
     if (res.ok) {
       const dropped = res.body?.connectionsDropped ?? 0;

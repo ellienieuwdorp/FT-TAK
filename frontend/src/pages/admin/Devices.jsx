@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import CertChip, { bestCert } from '../../components/CertChip.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getEuds, getOtsEuds, getCerts, deleteEud } from '../../api.js';
 import { coord, isStale, relativeTime } from '../../format.js';
 
@@ -18,6 +19,7 @@ export default function Devices() {
   const [otsEuds, setOtsEuds] = useState(null); // ownership roster (by uid)
   const [certs, setCerts] = useState(null); // issued-cert ledger
   const [q, setQ] = useState(''); // free-text search over callsign/uid/owner/team/platform
+  const confirm = useConfirm();
 
   // Ownership + certificate bindings change rarely: mount + Refresh only.
   const loadBindings = async () => {
@@ -79,8 +81,7 @@ export default function Devices() {
   }, [euds, q, otsByUid]);
 
   const remove = async (eud) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove ${eud.callsign || eud.uid} from the roster? Revoke its certificate too to block reconnection.`)) {
+    if (!(await confirm(`Remove ${eud.callsign || eud.uid} from the roster? Revoke its certificate too to block reconnection.`))) {
       return;
     }
     await deleteEud(eud.uid);

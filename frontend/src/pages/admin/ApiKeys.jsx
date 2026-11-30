@@ -11,12 +11,14 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getApiKeys, createApiKey, updateApiKey, deleteApiKey } from '../../api.js';
 import { dateTime } from '../../format.js';
 
 const EMPTY_FORM = { name: '', username: '', expiresAt: '' };
 
 export default function ApiKeys() {
+  const confirm = useConfirm();
   const [keys, setKeys] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
@@ -72,8 +74,7 @@ export default function ApiKeys() {
   };
 
   const remove = async (k) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete API key ${k.name}? Anything using it loses access immediately.`)) return;
+    if (!(await confirm(`Delete API key ${k.name}? Anything using it loses access immediately.`))) return;
     await deleteApiKey(k.id);
     load();
   };

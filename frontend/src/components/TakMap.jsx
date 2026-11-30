@@ -29,6 +29,7 @@ import {
   getVideos, deleteVideo, getMapPackages,
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
+import { useConfirm } from './ConfirmDialog.jsx';
 import MapSettings from './MapSettings.jsx';
 import MapLegend from './MapLegend.jsx';
 import MapDrawTools from './MapDrawTools.jsx';
@@ -1586,6 +1587,7 @@ export default function TakMap({
   // load, so it can't gate the hand-off.
   const [styleLoaded, setStyleLoaded] = useState(false);
   const settings = useSettings();
+  const confirm = useConfirm();
 
   // Add-marker mode: the toolbar arms it, the next map click opens the form.
   // The map's click handler is registered once, so it reads the mode via a ref.
@@ -3430,26 +3432,26 @@ export default function TakMap({
     });
   };
 
-  const menuDelete = (noun) => {
+  const menuDelete = async (noun) => {
     const o = menu.object;
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete ${noun} ${o.label || o.uid} from the board?`)) return;
+    if (!(await confirm(`Delete ${noun} ${o.label || o.uid} from the board?`))) return;
     setMenu(null);
     if (onDeleteMarker) onDeleteMarker(o.uid);
   };
 
-  const menuDeleteCasevac = () => {
+  const menuDeleteCasevac = async () => {
     const o = menu.object;
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete CasEvac ${o.label || o.uid}?`)) return;
+    if (!(await confirm(`Delete CasEvac ${o.label || o.uid}?`))) return;
     setMenu(null);
     if (onDeleteCasevac) onDeleteCasevac(o.uid);
   };
 
-  const menuCancelAlert = () => {
+  const menuCancelAlert = async () => {
     const o = menu.object;
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Cancel alert ${o.label || o.uid}?`)) return;
+    if (!(await confirm(`Cancel alert ${o.label || o.uid}?`))) return;
     setMenu(null);
     if (onCancelAlert) onCancelAlert(o.uid);
   };
@@ -3462,7 +3464,7 @@ export default function TakMap({
   const menuDeleteFence = async () => {
     const o = menu.object;
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete geofence ${o.label || o.id}?`)) return;
+    if (!(await confirm(`Delete geofence ${o.label || o.id}?`))) return;
     setMenu(null);
     await deleteGeofence(o.id);
     fencesChanged();
@@ -3500,7 +3502,7 @@ export default function TakMap({
   const menuDeleteVideo = async () => {
     const o = menu.object;
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete video feed ${o.label || o.uid}?`)) return;
+    if (!(await confirm(`Delete video feed ${o.label || o.uid}?`))) return;
     setMenu(null);
     // The pin only carries the CoT uid — resolve it to the stream record.
     const list = await getVideos();
@@ -3768,7 +3770,7 @@ export default function TakMap({
 
   const removeImageOverlay = async (o) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete image overlay ${o.name}?`)) return;
+    if (!(await confirm(`Delete image overlay ${o.name}?`))) return;
     await deleteImageOverlay(o.id);
     const m = mapRef.current;
     try {
@@ -3812,7 +3814,7 @@ export default function TakMap({
       return;
     }
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete ${uids.length} selected object${uids.length === 1 ? '' : 's'} from the board?`)) return;
+    if (!(await confirm(`Delete ${uids.length} selected object${uids.length === 1 ? '' : 's'} from the board?`))) return;
     let ok = 0;
     for (const uid of uids) {
       try {

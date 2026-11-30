@@ -12,6 +12,7 @@ import {
   getMyChannels, setMyChannel, deleteEud,
 } from '../api.js';
 import { isStale } from '../format.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 const subKey = (u, c) => `${u}\n${c}`;
 const muteKey = (u, d, c) => `${u}\n${d}\n${c}`;
@@ -43,6 +44,7 @@ export default function MyDeviceChannels() {
   const [busyKey, setBusyKey] = useState(null);
   const [open, setOpen] = useState({}); // uid -> expanded
   const [menu, setMenu] = useState(null); // { d, x, y } — right-click device menu
+  const confirm = useConfirm();
 
   const loadMatrix = async () => {
     const m = await getChannelSubscriptions();
@@ -73,7 +75,7 @@ export default function MyDeviceChannels() {
   const removeDevice = async (d) => {
     setMenu(null);
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete device "${d.callsign || d.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`)) return;
+    if (!(await confirm(`Delete device "${d.callsign || d.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`))) return;
     const res = await deleteEud(d.uid);
     // eslint-disable-next-line no-alert
     if (!res.ok) { window.alert(res.body?.error || 'Could not delete this device (not permitted).'); return; }

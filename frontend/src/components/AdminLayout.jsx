@@ -6,10 +6,12 @@
 import { memo, useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet } from 'react-router-dom';
 import { getRestartPending, restartServer } from '../api.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 /** Amber banner shown when a saved change (cert/port) needs a server restart,
  *  with a one-click admin restart (docker auto-restarts the container). */
 function RestartBanner() {
+  const confirm = useConfirm();
   const [pending, setPending] = useState(false);
   const [state, setState] = useState(null); // null | 'restarting'
   useEffect(() => {
@@ -24,8 +26,7 @@ function RestartBanner() {
   }, []);
   if (!pending) return null;
   const doRestart = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Restart the server now? Clients reconnect automatically.')) return;
+    if (!(await confirm('Restart the server now? Clients reconnect automatically.'))) return;
     setState('restarting');
     await restartServer();
     setTimeout(() => window.location.reload(), 8000);

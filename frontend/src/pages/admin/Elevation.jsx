@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getElevationJobs,
   createElevationPackage,
@@ -77,6 +78,7 @@ export default function Elevation() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const pollRef = useRef(null);
+  const confirm = useConfirm();
 
   const load = async () => {
     const r = await getElevationJobs();
@@ -142,14 +144,14 @@ export default function Elevation() {
 
   const remove = async (j) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove elevation job ${j.name}? A published data package stays — delete it with "Delete package".`)) return;
+    if (!(await confirm(`Remove elevation job ${j.name}? A published data package stays — delete it with "Delete package".`))) return;
     await deleteElevationJob(j.id);
     load();
   };
 
   const removePackage = async (j) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`)) return;
+    if (!(await confirm(`Delete the data package produced by ${j.name}? Devices stop receiving it.`))) return;
     const res = await deleteElevationJobPackage(j.id);
     setFeedback(res.ok
       ? { ok: true, msg: 'Package deleted.' }
@@ -169,7 +171,7 @@ export default function Elevation() {
 
   const clearCache = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
+    if (!(await confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`))) return;
     const res = await clearElevationCache();
     setFeedback(res.ok
       ? { ok: true, msg: `Cache cleared — ${mb(res.body?.freedBytes ?? 0)} freed.` }

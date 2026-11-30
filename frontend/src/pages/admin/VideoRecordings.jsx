@@ -8,6 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getVideoRecordings, fetchRecordingBlob, deleteVideoRecording, downloadVideoRecording,
 } from '../../api.js';
@@ -17,6 +18,7 @@ function RecordingRow({ rec, onDeleted }) {
   const [url, setUrl] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
+  const confirm = useConfirm();
 
   // Revoke the object URL when it changes / the row unmounts.
   useEffect(() => {
@@ -60,8 +62,7 @@ function RecordingRow({ rec, onDeleted }) {
             type="button"
             className="btn btn--ghost btn--sm"
             onClick={async () => {
-              // eslint-disable-next-line no-alert
-              if (!window.confirm(`Delete recording ${rec.name || rec.path}?`)) return;
+              if (!(await confirm(`Delete recording ${rec.name || rec.path}?`))) return;
               await deleteVideoRecording(rec.path);
               onDeleted();
             }}

@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getGateways, createGateway, updateGateway, deleteGateway,
   getGatewayReleases, setGatewaySettings, upgradeGateways, reinstallGateway, getGatewayLog,
@@ -85,6 +86,7 @@ export default function Gateways() {
   const [logsFor, setLogsFor] = useState(null); // gateway { id, name } whose log panel is open
   const [gwLogText, setGwLogText] = useState('');
   const [gwLogMeta, setGwLogMeta] = useState(null); // { exists, bytes, truncated }
+  const confirm = useConfirm();
 
   const load = async () => {
     const g = await getGateways();
@@ -124,8 +126,7 @@ export default function Gateways() {
   };
 
   const upgradeAll = async () => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm('Upgrade ALL gateways to the latest release? Each self-updates on its next poll.')) return;
+    if (!(await confirm('Upgrade ALL gateways to the latest release? Each self-updates on its next poll.'))) return;
     const res = await upgradeGateways({ version: 'latest' });
     if (res.ok) { setFeedback({ ok: true, msg: `Upgrading ${res.body?.updated ?? 'all'} gateway(s) to latest.` }); load(); }
     else setFeedback({ ok: false, msg: res.body?.error || 'Upgrade failed.' });
@@ -203,8 +204,7 @@ export default function Gateways() {
   const toggleEnabled = async (g) => { await updateGateway(g.id, { enabled: !g.enabled }); load(); };
 
   const remove = async (g) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete gateway ${g.name}? This revokes its API key.`)) return;
+    if (!(await confirm(`Delete gateway ${g.name}? This revokes its API key.`))) return;
     if (editingId === g.id) cancelConfig();
     await deleteGateway(g.id);
     load();

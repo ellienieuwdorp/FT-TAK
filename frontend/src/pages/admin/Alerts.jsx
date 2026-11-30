@@ -6,11 +6,13 @@
 import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getAlerts, cancelAlert } from '../../api.js';
 import { alertTypeLabel, coord, dateTime } from '../../format.js';
 
 export default function Alerts() {
   const [alerts, setAlerts] = useState(null);
+  const confirm = useConfirm();
 
   const load = async () => {
     const a = await getAlerts();
@@ -24,8 +26,7 @@ export default function Alerts() {
   }, []);
 
   const cancel = async (a) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Cancel alert from ${a.callsign || a.uid}?`)) return;
+    if (!(await confirm(`Cancel alert from ${a.callsign || a.uid}?`))) return;
     await cancelAlert(a.uid);
     load();
   };

@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getGeofences, createGeofence, updateGeofence, deleteGeofence, getAllChannels } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -35,6 +36,7 @@ export default function Geofences() {
   const [editingId, setEditingId] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = async () => {
     const f = await getGeofences();
@@ -105,8 +107,7 @@ export default function Geofences() {
   };
 
   const remove = async (g) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete geofence ${g.name}?`)) return;
+    if (!(await confirm(`Delete geofence ${g.name}?`))) return;
     const res = await deleteGeofence(g.id);
     if (res.ok) {
       if (editingId === g.id) cancelEdit();

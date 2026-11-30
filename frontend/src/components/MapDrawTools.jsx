@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createGeofence, getGeofences, getZoneNotifies, createCasevac, getCasevacs, deleteCasevac, createShape, sendCot } from '../api.js';
 import { casevacUrgency, relativeTime } from '../format.js';
 import { getSettings, useSettings } from '../settings.js';
+import { useConfirm } from './ConfirmDialog.jsx';
 
 // Operator-map drawing tools: draw a geofence (click centre, move for radius,
 // click to set) and drop a CasEvac (click to place, fill the 9-line). Both POST
@@ -379,6 +380,7 @@ export function CasevacEditForm({ casevac, onReplaced, onClose }) {
 
 export default function MapDrawTools({ map }) {
   const settings = useSettings(); // live Map-Settings values (label size)
+  const confirm = useConfirm();
   const [mode, setMode] = useState(null); // null | 'geofence' | 'casevac' | 'polygon' | 'line' | 'circle'
   const [railGroup, setRailGroup] = useState(null); // open rail flyout: 'shapes' | 'casevac' | null
   const [fences, setFences] = useState([]);
@@ -1028,8 +1030,7 @@ export default function MapDrawTools({ map }) {
   }, [panel]);
 
   const removeCasevac = async (c) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete CasEvac ${c.title || c.callsign || c.uid}?`)) return;
+    if (!(await confirm(`Delete CasEvac ${c.title || c.callsign || c.uid}?`))) return;
     await deleteCasevac(c.uid);
     setCasevacs((prev) => (prev || []).filter((x) => x.uid !== c.uid));
   };

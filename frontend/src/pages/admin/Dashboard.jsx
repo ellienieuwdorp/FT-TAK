@@ -8,6 +8,7 @@ import StatTile from '../../components/StatTile.jsx';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import CertificatesPanel from '../../components/CertificatesPanel.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getStats,
   getHealth,
@@ -58,6 +59,7 @@ function Breakdown({ rows, empty }) {
 }
 
 export default function Dashboard() {
+  const confirm = useConfirm();
   const [stats, setStats] = useState(null);
   const [health, setHealth] = useState(null);
   const [sys, setSys] = useState(null);
@@ -115,7 +117,7 @@ export default function Dashboard() {
     const msg = supervised
       ? 'Restart the server now? Clients reconnect automatically.'
       : 'No process supervisor detected (bare `dotnet run`?). Restarting will STOP the server and it must be started again by hand. Continue?';
-    if (!window.confirm(msg)) return;
+    if (!(await confirm(msg))) return;
     setRestarting(true);
     const res = await restartServer();
     if (!res?.ok) {

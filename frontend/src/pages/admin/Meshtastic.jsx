@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getMeshtasticChannels,
   createMeshtasticChannel,
@@ -39,6 +40,7 @@ export default function Meshtastic() {
   const [feedback, setFeedback] = useState(null);
   const [psk, setPsk] = useState(null);
   const [pskBusy, setPskBusy] = useState(false);
+  const confirm = useConfirm();
 
   const load = async () => {
     const c = await getMeshtasticChannels();
@@ -70,7 +72,7 @@ export default function Meshtastic() {
 
   const remove = async (c) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete mesh channel ${c.name || c.url}?`)) return;
+    if (!(await confirm(`Delete mesh channel ${c.name || c.url}?`))) return;
     const res = await deleteMeshtasticChannel(c.url);
     if (!res.ok) {
       // eslint-disable-next-line no-alert

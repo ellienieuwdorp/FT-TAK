@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, CheckField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { getCasevacs, createCasevac, deleteCasevac } from '../../api.js';
 import { casevacUrgency, coord, dateTime } from '../../format.js';
 
@@ -50,6 +51,7 @@ export default function Casevac() {
   const [custom, setCustom] = useState([]); // [{ key, value }]
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const confirm = useConfirm();
 
   const load = async () => {
     const r = await getCasevacs();
@@ -95,8 +97,7 @@ export default function Casevac() {
   };
 
   const remove = async (r) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete CasEvac ${r.title || r.uid}?`)) return;
+    if (!(await confirm(`Delete CasEvac ${r.title || r.uid}?`))) return;
     await deleteCasevac(r.uid);
     if (openUid === r.uid) setOpenUid(null);
     load();

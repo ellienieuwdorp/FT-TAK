@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getAllChannels,
   createChannel,
@@ -115,6 +116,7 @@ function AddMemberCombo({ candidates, onAdd }) {
 }
 
 export default function AccessControl() {
+  const confirm = useConfirm();
   const [channels, setChannels] = useState([]);
   const [users, setUsers] = useState([]);
   const [teams, setTeams] = useState([]);
@@ -170,7 +172,7 @@ export default function AccessControl() {
   };
   const removeCh = async (c) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete channel ${c.name}? Grants referencing it are removed.`)) return;
+    if (!(await confirm(`Delete channel ${c.name}? Grants referencing it are removed.`))) return;
     await deleteChannel(c.name);
     load();
   };
@@ -189,7 +191,7 @@ export default function AccessControl() {
   };
   const removeGr = async (t) => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete group ${t.name}?`)) return;
+    if (!(await confirm(`Delete group ${t.name}?`))) return;
     await deleteTeam(t.name);
     loadTeams();
   };
