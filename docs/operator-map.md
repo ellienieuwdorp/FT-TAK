@@ -77,6 +77,13 @@ here under **Layers → Offline maps** (and is packageable for ATAK exactly like
 satellite/topo area). This primes the elevation tiles so 3D terrain works with
 no connectivity.
 
+There's a second, automatic source of offline relief: any **DTED elevation**
+built in **Admin → Elevation** (or by dragging an elevation box here) also backs
+the 3D terrain. Terrarium is preferred when reachable, but on a terrarium miss —
+offline, or a gap — the map draws relief from your DTED wherever it covers the
+view. So building elevation for an AO gives you working 3D terrain there even if
+you never pre-saved the terrarium tiles.
+
 ## 3D Buildings
 
 With at least one **Map Studio** vector package built, the **Layers** panel

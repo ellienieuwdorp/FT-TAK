@@ -253,6 +253,11 @@ export default function Elevation() {
           Tiles over open ocean don&apos;t exist upstream and are skipped. Downloads and conversions
           are cached, so overlapping areas re-package quickly.
         </p>
+        <p className="panel__note">
+          Built elevation also feeds the <strong>web map&apos;s 3D terrain</strong>: where AWS
+          terrain tiles aren&apos;t reachable (offline, or a gap), the map draws relief from this
+          DTED instead — so 3D keeps working wherever you&apos;ve built coverage.
+        </p>
         <form className="form" onSubmit={submit}>
           <Field label="Name" value={form.name} onChange={set('name')} placeholder="AO Netherlands DTED" required />
           <SelectField label="DTED level" value={form.level} onChange={set('level')} options={LEVELS} />

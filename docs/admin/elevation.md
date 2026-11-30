@@ -51,6 +51,22 @@ re-package quickly, and removing a job keeps the cache warm. Builds run one at
 a time — extra jobs wait as `queued` — and anything queued or interrupted by a
 server restart re-queues and resumes on boot.
 
+## Web map 3D terrain
+
+Elevation you build here doubles as a **fallback DEM for the web map's 3D
+terrain**. The map normally drapes imagery over AWS Terrain Tiles (the global
+"terrarium" DEM) for relief. Terrarium is preferred — it's global and smoother —
+so online nothing changes. But where terrarium can't be reached (the server is
+offline, or a tile is missing) and your built DTED fully covers that tile, the
+map synthesises the terrain from the DTED instead. The result: **3D terrain
+keeps working in the field, offline, wherever you've built coverage.**
+
+This is automatic and needs no extra step — building elevation for an AO is
+enough. It kicks in only on a terrarium miss, so it never overrides the nicer
+global data, and finishing a build (or clearing the elevation cache) refreshes
+it immediately. Served through the same `/api/tiles/terrarium/{z}/{x}/{y}`
+endpoint the web map already uses; no device/ATAK behaviour changes.
+
 ## API
 
 | Method | Path | Description |
