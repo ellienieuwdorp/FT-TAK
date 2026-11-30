@@ -1,7 +1,8 @@
 // Map Studio — the content of the right-side roster "Studio" tab (see
 // docs/OPERATOR-MAP-TOOLS.md). FT-TAK's built-in tile studio: name a map, pick a
-// Geofabrik region (searchable) or draw/grab a bounds box, build vector tiles
-// with building heights via the Planetiler sidecar, and manage the resulting
+// Geofabrik region (searchable) or draw/grab a bounds box, and build either
+// streamed vector tiles (building heights included) or a downloadable
+// 3D-buildings package, via the Planetiler sidecar — and manage the resulting
 // packages. The Roster hosts this as a tab; `map` is the live MapLibre instance
 // (null until the style loads) used for draw-on-map / use-current-view.
 
@@ -10,7 +11,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
   getMapPackages, deleteMapPackage, getMapBuildLog, getMapStudioAgent, getTileToken,
+  getMapPackages3d, downloadMapPackage3d,
 } from '../api.js';
+import { SelectField } from './Field.jsx';
 import { useConfirm } from './ConfirmDialog.jsx';
 
 // Common Geofabrik area slugs for the search box. The combobox also accepts any
@@ -57,7 +60,8 @@ export default function MapStudioContent({ map }) {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
-  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
+  const [packages3d, setPackages3d] = useState([]);
+  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, format: 'vector', full: false });
   const [regionText, setRegionText] = useState(''); // the searchable region combobox input
   const [regionMenu, setRegionMenu] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -73,10 +77,13 @@ export default function MapStudioContent({ map }) {
   const drawRef = useRef(null);
 
   const load = async () => {
-    const [s, j, p, a] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages(), getMapStudioAgent()]);
+    const [s, j, p, p3, a] = await Promise.all([
+      getMapStudioSources(), getMapBuilds(), getMapPackages(), getMapPackages3d(), getMapStudioAgent(),
+    ]);
     if (Array.isArray(s)) setSources(s);
     if (Array.isArray(j)) setJobs(j);
     if (Array.isArray(p)) setPackages(p);
+    if (Array.isArray(p3)) setPackages3d(p3);
     if (a) setAgent(a);
   };
 
@@ -187,7 +194,10 @@ export default function MapStudioContent({ map }) {
   const build = async () => {
     setFeedback(null);
     if (!form.name.trim()) { setFeedback({ ok: false, msg: 'Name the map.' }); return; }
-    const body = { name: form.name.trim(), minZoom: Number(form.minZoom) || 0, maxZoom: Number(form.maxZoom) || 14 };
+    const body = {
+      name: form.name.trim(), minZoom: Number(form.minZoom) || 0, maxZoom: Number(form.maxZoom) || 14,
+      full: !!form.full, format: form.format,
+    };
     // A region is always the data source; the box just trims it to a slice.
     if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick a region — the data source (type "planet" for the whole world).' }); return; }
     body.area = form.area.trim();
@@ -225,10 +235,11 @@ export default function MapStudioContent({ map }) {
   return (
     <div className="studio-tab">
       <p className="studio-panel__note" style={{ margin: '0 0 4px' }}>
-        Generate <b>vector tiles</b> (building heights included) for the web map's 3D
-        buildings and ATAK streaming — served live by FT-TAK's built-in tile server,
-        not downloaded as a file. Need an offline, ATAK-importable basemap instead?
-        Use <b>Download Offline Map</b> (map toolbar) or Admin → Offline Maps.
+        Generate <b>vector tiles</b> (streamed live, not downloaded) for the web map's 3D
+        buildings and ATAK streaming, or a <b>3D-buildings package</b> (a downloadable
+        extruded-footprint file for offline/data-package use — pick it under Output
+        below). Need a full offline, ATAK-importable basemap instead? Use
+        <b> Download Offline Map</b> (map toolbar) or Admin → Offline Maps.
       </p>
 
       {/* ---- Generate ---- */}
@@ -277,6 +288,21 @@ export default function MapStudioContent({ map }) {
         </div>
       </label>
 
+      <SelectField
+        label="Output"
+        value={form.format === '3dbuildings' ? '3dbuildings' : (form.full ? 'vector-full' : 'vector-buildings')}
+        onChange={(v) => setForm((f) => ({
+          ...f,
+          format: v === '3dbuildings' ? '3dbuildings' : 'vector',
+          full: v === 'vector-full',
+        }))}
+        options={[
+          { value: 'vector-buildings', label: 'Vector tiles — 3D buildings overlay only (small)' },
+          { value: 'vector-full', label: 'Vector tiles — full base map (standalone in ATAK/web)' },
+          { value: '3dbuildings', label: '3D buildings package (3D Tiles + ATAK overlay)' },
+        ]}
+      />
+
       <div className="studio-panel__grid2" style={{ marginTop: 10 }}>
         <label className="field"><span className="field__label">Min zoom</span>
           <input className="field__input" type="number" value={form.minZoom} onChange={(e) => set('minZoom', e.target.value)} /></label>
@@ -284,14 +310,21 @@ export default function MapStudioContent({ map }) {
           <input className="field__input" type="number" value={form.maxZoom} onChange={(e) => set('maxZoom', e.target.value)} /></label>
       </div>
       <div className="form-actions" style={{ marginTop: 10 }}>
-        <button className="btn" type="button" disabled={busy} onClick={build}>{busy ? 'Queuing…' : 'Build vector tiles'}</button>
+        <button className="btn" type="button" disabled={busy} onClick={build}>
+          {busy ? 'Queuing…' : form.format === '3dbuildings' ? 'Build 3D buildings package' : 'Build vector tiles'}
+        </button>
         {feedback && <span className={`form-feedback ${feedback.ok ? 'form-feedback--ok' : 'form-feedback--error'}`}>{feedback.msg}</span>}
       </div>
-      <p className="studio-panel__note">Builds keep running on the server even if you close this or the server restarts. Enable <b>3D Buildings</b> in the Layers panel once a build finishes.</p>
+      <p className="studio-panel__note">
+        Builds keep running on the server even if you close this or the server restarts.
+        {form.format === '3dbuildings'
+          ? <> The finished package shows up under <b>3D buildings packages</b> below, and in Admin → Offline Maps&apos; "3D buildings" layer.</>
+          : <> Enable <b>3D Buildings</b> in the Layers panel once a build finishes.</>}
+      </p>
 
       {/* ---- Builds ---- */}
       <div className="studio-panel__sec">
-        Vector builds · {jobs.length}
+        Builds · {jobs.length}
         {agent && (
           <span className="studio-panel__dim" style={{ marginLeft: 8, fontWeight: 400 }} title="mapbuilder sidecar">
             · agent {agent.online ? 'online' : 'offline'}
@@ -299,10 +332,11 @@ export default function MapStudioContent({ map }) {
           </span>
         )}
       </div>
-      {jobs.length === 0 && <div className="studio-panel__note">No vector builds yet.</div>}
+      {jobs.length === 0 && <div className="studio-panel__note">No builds yet.</div>}
       {jobs.map((j) => {
         const live = j.state === 'running' || j.state === 'queued';
         const when = ago(j.at);
+        const is3d = j.format === '3dbuildings';
         return (
           <div key={j.id} className="studio-panel__row" onContextMenu={(e) => rowMenu(e, 'build', j)}>
             <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
@@ -310,7 +344,12 @@ export default function MapStudioContent({ map }) {
               {!live && <span className="chip__dot" />}
               {(j.state || 'unknown').toUpperCase()}
             </span>
-            <span className="chip chip--brand" title="Vector tiles — streamed live, not a downloadable offline map">VECTOR</span>
+            <span
+              className={`chip ${is3d ? 'chip--blue' : 'chip--brand'}`}
+              title={is3d ? '3D buildings — a downloadable package, not streamed' : 'Vector tiles — streamed live, not a downloadable offline map'}
+            >
+              {is3d ? '3D BUILDINGS' : 'VECTOR'}
+            </span>
             <span className="data-table__mono">{j.name}</span>
             <span className="studio-panel__dim" style={{ flexBasis: '100%' }}>
               {j.detail || j.area || j.bounds || ''}{when ? ` · ${when}` : ''}
@@ -336,6 +375,23 @@ export default function MapStudioContent({ map }) {
           }}>Delete</button>
         </div>
       ))}
+
+      {/* ---- 3D buildings packages ---- */}
+      <div className="studio-panel__sec">3D buildings packages · {packages3d.length}</div>
+      {packages3d.length === 0 && <div className="studio-panel__note">No 3D-buildings packages yet.</div>}
+      {packages3d.map((p) => (
+        <div key={p.name} className="studio-panel__row">
+          <span className="chip chip--blue" title="3D buildings — a downloadable package, not streamed">3D BUILDINGS</span>
+          <span className="data-table__mono">{p.name}</span>
+          <span className="studio-panel__dim">{fmtBytes(p.sizeBytes)}</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => downloadMapPackage3d(p.name)}>Download</button>
+        </div>
+      ))}
+      <p className="studio-panel__note">
+        Use a 3D-buildings package from Admin → Offline Maps&apos; "3D buildings" layer to bundle it into an
+        ATAK data package, or <b>Add to mission</b> from Admin → Map Studio.
+      </p>
 
       {/* ---- Tile sources ---- */}
       <div className="studio-panel__sec">Tile sources · {sources.length}</div>
