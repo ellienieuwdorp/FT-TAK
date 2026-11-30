@@ -55,6 +55,10 @@ export default function MapSources() {
   // Global enrollment switch: bundles Map Sources into the enrollment profile
   // at all. Per-source "Enrollment" chips (below) only matter while this is on.
   const [deployOnEnrollment, setDeployOnEnrollment] = useState(true);
+  // Default the per-source chip gets when a source is first created/imported —
+  // flip to "do not" to gate a batch of new/imported sources until reviewed,
+  // without touching any source that already exists.
+  const [deployNewByDefault, setDeployNewByDefault] = useState(true);
 
   const load = async () => {
     const s = await getMapSources();
@@ -69,12 +73,21 @@ export default function MapSources() {
   useEffect(() => {
     load();
     loadOverlays();
-    getSettings().then((s) => { if (s) setDeployOnEnrollment(s.enrollmentDeployMapSources ?? true); });
+    getSettings().then((s) => {
+      if (!s) return;
+      setDeployOnEnrollment(s.enrollmentDeployMapSources ?? true);
+      setDeployNewByDefault(s.enrollmentDeployNewMapSourcesByDefault ?? true);
+    });
   }, []);
 
   const toggleDeployOnEnrollment = async (checked) => {
     setDeployOnEnrollment(checked);
     await updateSettings({ enrollmentDeployMapSources: checked });
+  };
+
+  const toggleDeployNewByDefault = async (checked) => {
+    setDeployNewByDefault(checked);
+    await updateSettings({ enrollmentDeployNewMapSourcesByDefault: checked });
   };
 
   const toggleOverlay = async (o) => {
@@ -262,6 +275,16 @@ export default function MapSources() {
           Bundles the sources below into the enrollment profile so a freshly enrolled device
           imports the same basemaps as the web map. Only applies at enrollment, not on every
           reconnect. Turn individual sources off below without touching this switch.
+        </p>
+        <CheckField
+          label={deployNewByDefault ? 'New sources: deploy automatically' : 'New sources: do not deploy automatically'}
+          checked={deployNewByDefault}
+          onChange={toggleDeployNewByDefault}
+        />
+        <p className="note">
+          The Enrollment chip a source gets the moment it's added or imported (above) — on means
+          it goes out immediately, off means it starts excluded until you flip its chip below.
+          Only affects sources created from now on; existing ones keep whatever they're already set to.
         </p>
         <DataTable columns={columns} rows={sources} rowKey={(s) => s.id} empty="No map sources." />
       </Panel>

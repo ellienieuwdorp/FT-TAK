@@ -41,6 +41,7 @@ public static class SettingsEndpoints
             retentionLastSweepAt = retention.LastSweepAt,
             retentionLastSweepDeleted = retention.LastSweepDeleted,
             enrollmentDeployMapSources = options.Enrollment.DeployMapSources,
+            enrollmentDeployNewMapSourcesByDefault = options.Enrollment.DeployNewMapSourcesByDefault,
             // Experimental: gate the update server + Map Studio tiles on the
             // caller's existing device certificate instead of being public.
             requireDeviceCert = options.RequireDeviceCert,
@@ -121,9 +122,21 @@ public static class SettingsEndpoints
                 Persist(options, "Retention", JsonSerializer.SerializeToNode(options.Retention));
             }
 
+            var enrollmentTouched = false;
             if (req.EnrollmentDeployMapSources is { } deployMaps)
             {
                 options.Enrollment.DeployMapSources = deployMaps;
+                enrollmentTouched = true;
+            }
+
+            if (req.EnrollmentDeployNewMapSourcesByDefault is { } deployNewByDefault)
+            {
+                options.Enrollment.DeployNewMapSourcesByDefault = deployNewByDefault;
+                enrollmentTouched = true;
+            }
+
+            if (enrollmentTouched)
+            {
                 Persist(options, "Enrollment", JsonSerializer.SerializeToNode(options.Enrollment));
             }
 
@@ -285,4 +298,4 @@ internal sealed record UpdateSettingsRequest(
     bool? RetentionEnabled, int? RetentionCotMaxAgeDays,
     bool? RetentionKeepLatestPerUid, int? RetentionSweepMinutes, int? RetentionMaxPointsPerUid,
     string? EnrollmentCertType, string? EnrollmentCertFile, string? EnrollmentKeyFile,
-    bool? EnrollmentDeployMapSources, bool? RequireDeviceCert);
+    bool? EnrollmentDeployMapSources, bool? EnrollmentDeployNewMapSourcesByDefault, bool? RequireDeviceCert);

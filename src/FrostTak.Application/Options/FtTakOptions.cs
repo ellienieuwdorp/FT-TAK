@@ -174,6 +174,15 @@ public sealed class EnrollmentOptions
     public bool DeployMapSources { get; set; } = true;
 
     /// <summary>
+    /// The <c>MapSource.InstallOnEnrollment</c> value a newly created/imported
+    /// source gets by default. On by default (new sources go out immediately);
+    /// turn off to gate new sources until an admin explicitly opts each one in,
+    /// e.g. while vetting a batch of imported custom sources. Only affects
+    /// sources created from this point on — existing ones are untouched.
+    /// </summary>
+    public bool DeployNewMapSourcesByDefault { get; set; } = true;
+
+    /// <summary>
     /// Certificate served on the enrollment listener: <c>public</c> (the
     /// Let's Encrypt/uploaded certificate when one is loaded, falling back to
     /// the FT-TAK CA) or <c>selfsigned</c> (always the FT-TAK CA cert).

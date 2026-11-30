@@ -41,6 +41,7 @@ public static class MapSourceEndpoints
                 TileType = string.IsNullOrWhiteSpace(req.TileType) ? "png" : req.TileType!.Trim().ToLowerInvariant(),
                 BackgroundColor = string.IsNullOrWhiteSpace(req.BackgroundColor) ? "#000000" : req.BackgroundColor!,
                 CreatedAt = clock.UtcNow,
+                InstallOnEnrollment = options.Enrollment.DeployNewMapSourcesByDefault,
             };
             repo.Add(source);
             return Results.Ok(ToDto(source));
@@ -85,6 +86,7 @@ public static class MapSourceEndpoints
 
                 m.Id = Guid.NewGuid().ToString("N");
                 m.CreatedAt = clock.UtcNow;
+                m.InstallOnEnrollment = options.Enrollment.DeployNewMapSourcesByDefault;
                 repo.Add(m);
                 added.Add(ToDto(m));
             }
