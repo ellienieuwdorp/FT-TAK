@@ -11,6 +11,7 @@ import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import { REGION_PRESETS } from '../../components/OfflinePackageForm.jsx';
+import RegionCombo from '../../components/RegionCombo.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
@@ -254,11 +255,12 @@ export default function MapStudio() {
               <Field label="Map name" value={form.name} onChange={set('name')} placeholder="ao-north" />
               <label className="field">
                 <span className="field__label">Region (Geofabrik) — the data source</span>
-                <input className="field__input" list="mapstudio-regions" value={form.area}
-                  onChange={set('area')} placeholder="netherlands, germany, europe/netherlands…" />
-                <datalist id="mapstudio-regions">
-                  {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
-                </datalist>
+                <RegionCombo
+                  value={form.area}
+                  onChange={set('area')}
+                  presets={REGION_PRESETS.filter(Boolean)}
+                  placeholder="netherlands, germany, europe/netherlands…"
+                />
               </label>
               <Field
                 label="Trim to a box (optional)"

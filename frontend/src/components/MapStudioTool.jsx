@@ -63,7 +63,6 @@ export default function MapStudioContent({ map }) {
   const [packages3d, setPackages3d] = useState([]);
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, format: 'vector', full: false });
   const [regionText, setRegionText] = useState(''); // the searchable region combobox input
-  const [regionMenu, setRegionMenu] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -214,9 +213,6 @@ export default function MapStudioContent({ map }) {
     else setFeedback({ ok: false, msg: res.body?.error || `Failed (HTTP ${res.status || '—'}).` });
   };
 
-  const rq = regionText.trim().toLowerCase();
-  const regionMatches = rq ? REGION_PRESETS.filter((r) => r.includes(rq)) : REGION_PRESETS;
-
   const rowMenu = (e, kind, item) => {
     e.preventDefault(); e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, kind, item });
@@ -248,35 +244,12 @@ export default function MapStudioContent({ map }) {
         <input className="field__input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="ao-north" />
       </label>
       <label className="field"><span className="field__label">Region (Geofabrik) — data source</span>
-        <div className="studio-combo">
-          <input
-            className="field__input"
-            value={regionText}
-            placeholder="search region… e.g. netherlands, germany"
-            onFocus={() => setRegionMenu(true)}
-            onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
-            onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                const first = regionMatches[0];
-                if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
-              } else if (e.key === 'Escape') { setRegionMenu(false); }
-            }}
-          />
-          {regionMenu && (
-            <div className="studio-combo__menu">
-              {regionMatches.map((r) => (
-                <button
-                  key={r} type="button" className="studio-combo__opt"
-                  onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
-                >{r}</button>
-              ))}
-              {regionMatches.length === 0 && (
-                <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
-              )}
-            </div>
-          )}
-        </div>
+        <RegionCombo
+          value={regionText}
+          onChange={(v) => { setRegionText(v); set('area', v); }}
+          presets={REGION_PRESETS}
+          placeholder="search region… e.g. netherlands, germany"
+        />
       </label>
 
       <label className="field"><span className="field__label">Trim to a box (optional)</span>

@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Field, SelectField, CheckField } from './Field.jsx';
+import RegionCombo from './RegionCombo.jsx';
 import {
   getOfflineMaps, estimateOfflinePackage, composeOfflinePackage,
   getMissions, getMapPackages3d, getImageOverlays, getTeams,
@@ -280,17 +281,13 @@ export default function OfflinePackageForm({
             <Field label="New package name" value={genName} onChange={setGenName} placeholder="ao-buildings" disabled={genBusy} />
             <label className="field">
               <span className="field__label">Region (Geofabrik) — the data source</span>
-              <input
-                className="field__input"
-                list="offline-pkg-regions"
+              <RegionCombo
                 value={genRegion}
-                onChange={(e) => setGenRegion(e.target.value)}
+                onChange={setGenRegion}
+                presets={REGION_PRESETS.filter(Boolean)}
                 placeholder="netherlands, germany, europe/netherlands…"
                 disabled={genBusy}
               />
-              <datalist id="offline-pkg-regions">
-                {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
-              </datalist>
             </label>
             {bboxValid && (
               <CheckField
