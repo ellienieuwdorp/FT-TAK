@@ -462,15 +462,28 @@ export default function VideoTool({ map, missionNames, onMissionsChanged }) {
       setFeedback(null);
       setEditing(toForm(feed));
     };
+    // Right-click a video pin → Move: arm the existing "move on map" for that
+    // feed (resolved by uid), so the next map click repositions + saves it.
+    const onPlace = async (ev) => {
+      const uid = ev.detail?.uid;
+      if (!uid) return;
+      const list = await loadFeeds();
+      const feed = list.find((f) => f.uid === uid);
+      if (!feed) return;
+      setPlaceFeed(feed);
+      setPlacing(true);
+    };
     window.addEventListener('fttak:create-at', onCreateAt);
     window.addEventListener('fttak:map-mode-armed', onModeArmed);
     window.addEventListener('fttak:video-watch', onWatch);
     window.addEventListener('fttak:video-edit', onEdit);
+    window.addEventListener('fttak:video-place', onPlace);
     return () => {
       window.removeEventListener('fttak:create-at', onCreateAt);
       window.removeEventListener('fttak:map-mode-armed', onModeArmed);
       window.removeEventListener('fttak:video-watch', onWatch);
       window.removeEventListener('fttak:video-edit', onEdit);
+      window.removeEventListener('fttak:video-place', onPlace);
     };
   }, []);
 

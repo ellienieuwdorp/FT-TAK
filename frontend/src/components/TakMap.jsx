@@ -4380,6 +4380,16 @@ export default function TakMap({
               <button type="button" className="map-menu__item" onClick={menuCenterHere}>
                 Center here
               </button>
+              <button
+                type="button"
+                className="map-menu__item"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('fttak:video-place', { detail: { uid: menu.object.uid } }));
+                  setMenu(null);
+                }}
+              >
+                ✥ Move
+              </button>
               {sendActions}
               <button type="button" className="map-menu__item" onClick={menuEditVideo}>
                 Edit feed…
