@@ -1169,6 +1169,17 @@ export function deleteMapPackage(name) {
   return sendJson('DELETE', `/mapstudio/packages/${encodeURIComponent(name)}`);
 }
 
+/** Publish a vector/3D-buildings package as a data package (vector tiles +
+ *  StreamingTiles descriptor) → { package }. */
+export function publishMapPackage(name) {
+  return sendJson('POST', `/mapstudio/packages/${encodeURIComponent(name)}/package`);
+}
+
+/** Publish (if needed) + attach the package to a mission → { mission, package }. */
+export function attachMapPackageToMission(name, mission) {
+  return sendJson('POST', `/mapstudio/packages/${encodeURIComponent(name)}/mission`, { mission });
+}
+
 /** Register a video stream; returns the created stream. */
 export function createVideo(body) {
   return sendJson('POST', '/videos', body);

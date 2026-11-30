@@ -11,7 +11,7 @@ import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
-  getMapPackages, deleteMapPackage,
+  getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
 } from '../../api.js';
 
 // A handful of common Geofabrik regions as presets; any valid Geofabrik path
@@ -34,6 +34,9 @@ export default function MapStudio() {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
+  const [missions, setMissions] = useState([]);
+  const [pkgAttachFor, setPkgAttachFor] = useState(null); // package name whose mission picker is open
+  const [pkgAttachSel, setPkgAttachSel] = useState('');
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
@@ -54,6 +57,7 @@ export default function MapStudio() {
 
   useEffect(() => {
     load();
+    getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
     const t = setInterval(load, 4000); // builds take a while — poll status live
     return () => clearInterval(t);
   }, []);
@@ -78,9 +82,10 @@ export default function MapStudio() {
     return () => { cancelled = true; clearInterval(logPollRef.current); };
   }, [logFor, jobs]);
 
-  // Keep the live log scrolled to the newest output.
+  // Newest output is at the TOP (like the audit pane), so keep the view pinned
+  // there as new lines stream in.
   useEffect(() => {
-    if (logBoxRef.current) logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+    if (logBoxRef.current) logBoxRef.current.scrollTop = 0;
   }, [logText]);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v?.target ? v.target.value : v }));
@@ -161,6 +166,25 @@ export default function MapStudio() {
   const removePackage = async (name) => {
     // eslint-disable-next-line no-alert
     if (window.confirm(`Delete package "${name}"?`)) { await deleteMapPackage(name); load(); }
+  };
+
+  // Publish a vector/3D-buildings package as a data package (vector tiles +
+  // StreamingTiles descriptor) so it can be downloaded or synced like any other.
+  const publishPkg = async (name) => {
+    const res = await publishMapPackage(name);
+    setFeedback(res.ok
+      ? { ok: true, msg: `Published "${name}" as data package ${res.body.package.name} — on the Data Packages page.` }
+      : { ok: false, msg: res.body?.error || 'Packaging failed.' });
+  };
+
+  const attachPkgMission = async (name, mission) => {
+    if (!mission) return;
+    const res = await attachMapPackageToMission(name, mission);
+    setPkgAttachFor(null);
+    setPkgAttachSel('');
+    setFeedback(res.ok
+      ? { ok: true, msg: `Added "${name}" to mission ${res.body.mission} — subscribed devices pull it over sync.` }
+      : { ok: false, msg: res.body?.error || 'Attach failed.' });
   };
 
   return (
@@ -286,10 +310,11 @@ export default function MapStudio() {
                       }}
                     >
                       {logText
-                        || (logMeta && !logMeta.exists
+                        ? logText.split('\n').reverse().join('\n') // newest line first
+                        : (logMeta && !logMeta.exists
                           ? 'No log yet — the build hasn’t started writing output.'
                           : 'Loading…')}
-                      {logMeta?.truncated ? '\n\n— showing the last 256 KB —' : ''}
+                      {logText && logMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
                     </pre>
                   )}
                 </div>
@@ -310,6 +335,32 @@ export default function MapStudio() {
                     <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => makeAtakMapForPackage(p)} title="Build a raster ATAK map (Offline Maps) from this package's area" disabled={!Array.isArray(p.bounds)}>Make ATAK map</button>
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => atakVectorImport(p)} title="Stream these buildings into ATAK as 3D vector (render_height extrusion) — copies the tak:// import link">to ATAK (3D)</button>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => publishPkg(p.name)} title="Publish as a data package (vector tiles + ATAK StreamingTiles descriptor)">Publish</button>
+                    {pkgAttachFor === p.name ? (
+                      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                        <select
+                          className="field__input"
+                          style={{ height: 28, padding: '0 6px', maxWidth: 150 }}
+                          value={pkgAttachSel}
+                          onChange={(e) => setPkgAttachSel(e.target.value)}
+                        >
+                          <option value="">Mission…</option>
+                          {missions.map((m) => <option key={m.id || m.name} value={m.name}>{m.name}</option>)}
+                        </select>
+                        <button type="button" className="toggle-btn toggle-btn--off" disabled={!pkgAttachSel} onClick={() => attachPkgMission(p.name, pkgAttachSel)}>Add</button>
+                        <button type="button" className="toggle-btn toggle-btn--off" onClick={() => { setPkgAttachFor(null); setPkgAttachSel(''); }}>✕</button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="toggle-btn toggle-btn--off"
+                        disabled={missions.length === 0}
+                        title={missions.length === 0 ? 'No missions yet' : 'Publish (if needed) + add to a mission'}
+                        onClick={() => { setPkgAttachFor(p.name); setPkgAttachSel(''); }}
+                      >
+                        Add to mission
+                      </button>
+                    )}
                     <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removePackage(p.name)}>Delete</button>
                   </div>
                 </div>

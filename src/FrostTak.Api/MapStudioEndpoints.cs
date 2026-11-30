@@ -1,7 +1,16 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FrostTak.Api.Events;
+using FrostTak.Application.Abstractions;
+using FrostTak.Application.Admin;
+using FrostTak.Application.Messaging;
 using FrostTak.Application.Options;
+using FrostTak.Application.Ports;
+using FrostTak.Domain.DataPackages;
 using FrostTak.Domain.Identity;
+using FrostTak.Domain.Missions;
 using Microsoft.Data.Sqlite;
 
 namespace FrostTak.Api;
@@ -164,9 +173,10 @@ public static class MapStudioEndpoints
                     name = Path.GetFileNameWithoutExtension(f.Name),
                     sizeBytes = f.Length,
                     builtAt = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero),
-                    // [west, south, east, north] from MBTiles metadata — lets the
-                    // operator map auto-select the package(s) covering the view.
-                    bounds = ReadBounds(f.FullName),
+                    // [west, south, east, north] — from MBTiles metadata, else
+                    // derived from the tile coverage (building-only packages often
+                    // ship no bounds metadata, which left "Make ATAK map" disabled).
+                    bounds = ReadBounds(f.FullName) ?? DeriveBounds(f.FullName),
                     // One tile that actually exists (XYZ): building-only packages
                     // have NO low-zoom tiles, so the UI "tiles" probe must not
                     // hardcode 0/0/0 (that 404s for anything bigger than a city).
@@ -191,6 +201,79 @@ public static class MapStudioEndpoints
 
             try { File.Delete(f); } catch { /* best effort */ }
             return Results.Ok(new { removed = name });
+        });
+
+        // Publish a vector/buildings package as a data package so it can be
+        // downloaded or synced like any other: the vector MBTiles (the data) plus
+        // the ATAK StreamingTiles descriptor (the streaming source) in one DE26
+        // zip, registered in the data-package store.
+        api.MapPost("/packages/{name}/package", async (HttpContext ctx, string name,
+            IAdminStore<DataPackage> packages, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var f = SafePackage(pkgDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options)));
+            var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
+            audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.package", name,
+                pkg.Name, Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { package = pkg });
+        });
+
+        // Publish (if needed) + attach the package to an EXISTING mission. No blob
+        // copy — mission sync resolves the hash, so the ADD_CONTENT change + the
+        // mission-change CoT is all subscribed EUDs need to pull it.
+        api.MapPost("/packages/{name}/mission", async (HttpContext ctx, string name,
+            AttachMapPackageRequest req, IAdminStore<DataPackage> packages,
+            IAdminStore<Mission> missions, MissionDataService missionData, ISystemClock clock,
+            ICotBroker broker, ICotStore cotStore, AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Results.StatusCode(403);
+            }
+
+            var f = SafePackage(pkgDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var wanted = (req.Mission ?? "").Trim();
+            if (wanted.Length == 0)
+            {
+                return Results.BadRequest(new { error = "mission is required" });
+            }
+
+            var mission = (await missions.ListAsync(ct)).FirstOrDefault(m =>
+                string.Equals(m.Name, wanted, StringComparison.OrdinalIgnoreCase) || m.Id == wanted);
+            if (mission is null)
+            {
+                return Results.NotFound(new { error = $"mission '{wanted}' not found" });
+            }
+
+            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options)));
+            var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
+            if (pkg.Hash is not { Length: > 0 } hash)
+            {
+                return Results.StatusCode(500);
+            }
+
+            var actor = ctx.Items["username"] as string ?? "admin";
+            missionData.RecordChange(new MissionChangeEntry(
+                "ADD_CONTENT", mission.Name, mission.Id, clock.UtcNow, actor, null, hash));
+            await MissionChangeBroadcaster.PushAsync(broker, cotStore, clock, mission, "ADD_CONTENT", hash, actor, ct);
+            audit.Record(actor, "mapstudio.mission.attach", name,
+                $"package {pkg.Name} → mission {mission.Name}", Security.ClientIp.From(ctx), "web");
+            return Results.Ok(new { mission = mission.Name, package = pkg.Name });
         });
 
         // Serve vector tiles from a package — XYZ request, TMS row in MBTiles.
@@ -258,33 +341,175 @@ public static class MapStudioEndpoints
                 return Results.NotFound();
             }
 
-            var wgs = ReadBounds(f) ?? [-180.0, -85.0511, 180.0, 85.0511];
-            var maxZoom = ReadMaxZoom(f) ?? 14;
-            // ATAK fetches the tiles over the PUBLIC https host. Prefer the
-            // configured BaseHostname (nginx terminates TLS and forwards plain
-            // http to Kestrel, so ctx.Request.Scheme is "http" here); fall back to
-            // X-Forwarded-Proto, then the raw request (dev/scratch).
-            var proto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? ctx.Request.Scheme;
-            var baseUrl = !string.IsNullOrWhiteSpace(options.BaseHostname)
-                ? $"https://{options.BaseHostname}"
-                : $"{proto}://{ctx.Request.Host}";
-            return Results.Ok(new
-            {
-                schema = "4.0.0",
-                title = $"FT-TAK — {name}",
-                url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf",
-                attribution = "© OpenStreetMap contributors",
-                downloadable = true,
-                overlay = false,
-                srs = "EPSG:3857",
-                bounds = ProjectBounds(wgs),
-                isQuadtree = true,
-                numLevels = maxZoom + 1,
-                content = "vector",
-                mimeType = "application/vnd.mapbox-vector-tile",
-                metadata = new { styleSchema = "omt" },
-            });
+            return Results.Ok(DescriptorObject(name, f, BaseUrl(ctx, options)));
         });
+    }
+
+    // ATAK fetches tiles over the PUBLIC https host. Prefer the configured
+    // BaseHostname (nginx terminates TLS and forwards plain http to Kestrel, so
+    // ctx.Request.Scheme is "http" here); fall back to X-Forwarded-Proto, then
+    // the raw request (dev/scratch).
+    private static string BaseUrl(HttpContext ctx, FtTakOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.BaseHostname))
+        {
+            return $"https://{options.BaseHostname}";
+        }
+
+        var proto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? ctx.Request.Scheme;
+        return $"{proto}://{ctx.Request.Host}";
+    }
+
+    // The ATAK StreamingTiles 4.0.0 descriptor for a vector package — ATAK
+    // imports it (via tak://…/import?url=… or bundled in a package) and streams
+    // the OpenMapTiles vector tiles, rendering 3D building extrusion from
+    // render_height. Bounds fall back to the tile coverage when the MBTiles has
+    // no bounds metadata.
+    private static object DescriptorObject(string name, string file, string baseUrl)
+    {
+        var wgs = ReadBounds(file) ?? DeriveBounds(file) ?? [-180.0, -85.0511, 180.0, 85.0511];
+        var maxZoom = ReadMaxZoom(file) ?? 14;
+        return new
+        {
+            schema = "4.0.0",
+            title = $"FT-TAK — {name}",
+            url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf",
+            attribution = "© OpenStreetMap contributors",
+            downloadable = true,
+            overlay = false,
+            srs = "EPSG:3857",
+            bounds = ProjectBounds(wgs),
+            isQuadtree = true,
+            numLevels = maxZoom + 1,
+            content = "vector",
+            mimeType = "application/vnd.mapbox-vector-tile",
+            metadata = new { styleSchema = "omt" },
+        };
+    }
+
+    // Bundle a vector package (the .mbtiles + its StreamingTiles descriptor) into
+    // a content-addressed DE26 data package and register it. Mirrors
+    // OfflineMapService.PublishPackageAsync.
+    private static async Task<DataPackage> PublishVectorPackageAsync(
+        string name, string pkgFile, string descriptorJson, FtTakOptions options,
+        IAdminStore<DataPackage> packages, ISystemClock clock, CancellationToken ct)
+    {
+        var safe = Slug(name);
+        var dir = Path.Combine(options.DataDir, "datapackages");
+        Directory.CreateDirectory(dir);
+        var tmp = Path.Combine(dir, $".tmp-{Guid.NewGuid():N}");
+
+        var manifest = $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MissionPackageManifest version="2">
+               <Configuration>
+                  <Parameter name="uid" value="{Guid.NewGuid()}"/>
+                  <Parameter name="name" value="{System.Security.SecurityElement.Escape(name)}"/>
+                  <Parameter name="remarks" value="Map Studio 3D buildings (vector tiles)"/>
+               </Configuration>
+               <Contents>
+                  <Content ignore="false" zipEntry="mapstudio/{safe}.mbtiles">
+                     <Parameter name="name" value="{System.Security.SecurityElement.Escape(name)}"/>
+                     <Parameter name="contentType" value="External Native Data"/>
+                  </Content>
+                  <Content ignore="false" zipEntry="mapstudio/{safe}.descriptor.json">
+                     <Parameter name="name" value="{System.Security.SecurityElement.Escape(name)} descriptor"/>
+                  </Content>
+               </Contents>
+            </MissionPackageManifest>
+            """;
+
+        await using (var stream = File.Create(tmp))
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
+        {
+            var manifestEntry = zip.CreateEntry("MANIFEST/manifest.xml");
+            await using (var writer = manifestEntry.Open())
+            {
+                await writer.WriteAsync(Encoding.UTF8.GetBytes(manifest), ct);
+            }
+
+            // Vector MBTiles is already a sqlite blob — don't recompress it.
+            var mbEntry = zip.CreateEntry($"mapstudio/{safe}.mbtiles", CompressionLevel.NoCompression);
+            await using (var writer = mbEntry.Open())
+            await using (var src = File.OpenRead(pkgFile))
+            {
+                await src.CopyToAsync(writer, ct);
+            }
+
+            var descEntry = zip.CreateEntry($"mapstudio/{safe}.descriptor.json", CompressionLevel.Optimal);
+            await using (var writer = descEntry.Open())
+            {
+                await writer.WriteAsync(Encoding.UTF8.GetBytes(descriptorJson), ct);
+            }
+        }
+
+        string hash;
+        await using (var stream = File.OpenRead(tmp))
+        {
+            hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct)).ToLowerInvariant();
+        }
+
+        var finalPath = Path.Combine(dir, hash);
+        if (File.Exists(finalPath))
+        {
+            File.Delete(tmp);
+        }
+        else
+        {
+            File.Move(tmp, finalPath);
+        }
+
+        var pkg = new DataPackage
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = $"{safe}-3DBuildings.zip",
+            Hash = hash,
+            SizeBytes = new FileInfo(finalPath).Length,
+            MimeType = "application/zip",
+            CreatedAt = clock.UtcNow,
+        };
+        await packages.AddAsync(pkg, ct);
+        return pkg;
+    }
+
+    // [west, south, east, north] from the package's tile coverage at its highest
+    // zoom — the fallback when the MBTiles carries no bounds metadata (so the UI's
+    // "Make ATAK map" / area actions aren't stuck disabled).
+    private static double[]? DeriveBounds(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var zc = conn.CreateCommand();
+            zc.CommandText = "SELECT MAX(zoom_level) FROM tiles";
+            if (zc.ExecuteScalar() is not long zl)
+            {
+                return null;
+            }
+
+            var z = (int)zl;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT MIN(tile_column), MAX(tile_column), MIN(tile_row), MAX(tile_row) FROM tiles WHERE zoom_level=$z";
+            cmd.Parameters.AddWithValue("$z", z);
+            using var r = cmd.ExecuteReader();
+            if (!r.Read() || r.IsDBNull(0))
+            {
+                return null;
+            }
+
+            int minX = r.GetInt32(0), maxX = r.GetInt32(1), minRow = r.GetInt32(2), maxRow = r.GetInt32(3);
+            var n = 1 << z;
+            // MBTiles rows are TMS; XYZ y = (n-1) - row, so the max row is the north edge.
+            int minYxyz = n - 1 - maxRow, maxYxyz = n - 1 - minRow;
+            double X(int x) => (double)x / n * 360.0 - 180.0;
+            double Y(int y) => Math.Atan(Math.Sinh(Math.PI * (1 - 2.0 * y / n))) * 180.0 / Math.PI;
+            return [X(minX), Y(maxYxyz + 1), X(maxX + 1), Y(minYxyz)];
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // Max zoom present in the package (metadata, else a tiles scan).
@@ -441,3 +666,6 @@ public static class MapStudioEndpoints
 
 /// <summary>A Map Studio build request: a Geofabrik region OR a bounds box.</summary>
 public sealed record MapBuildRequest(string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom);
+
+/// <summary>Attach a published vector/buildings package to a mission by name or id.</summary>
+public sealed record AttachMapPackageRequest(string? Mission);
