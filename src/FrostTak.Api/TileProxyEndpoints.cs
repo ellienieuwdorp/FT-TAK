@@ -105,6 +105,20 @@ public static class TileProxyEndpoints
                 return Tile(ctx, await File.ReadAllBytesAsync(cacheFile, ct), contentType);
             }
 
+            // Last resort for the 3D-terrain DEM: terrarium (AWS) is preferred —
+            // global and smoother — so we only reach here offline or in an AWS gap.
+            // Where the operator has BUILT DTED covering this tile, synthesise a
+            // terrarium tile from it so 3D terrain still works. CPU-bound, so it
+            // runs off the request thread.
+            if (string.Equals(source, TerrainSource, StringComparison.OrdinalIgnoreCase))
+            {
+                var local = await Task.Run(() => LocalTerrainTiles.TryGetTile(options, z, x, y), ct);
+                if (local is not null)
+                {
+                    return Tile(ctx, local, "image/png");
+                }
+            }
+
             return Results.StatusCode(StatusCodes.Status502BadGateway);
         });
     }

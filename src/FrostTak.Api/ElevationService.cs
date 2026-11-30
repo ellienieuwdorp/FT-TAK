@@ -199,6 +199,7 @@ public sealed class ElevationService(
             }
         }
 
+        LocalTerrainTiles.Invalidate(); // the web-map terrain fallback reads these tiles
         return freed - CacheBytes(); // honest when a dir resisted deletion
     }
 
@@ -377,6 +378,10 @@ public sealed class ElevationService(
             j.CompletedAt = clock.UtcNow;
             return j;
         });
+        // The web map's 3D terrain falls back to this DTED where AWS terrarium is
+        // unavailable — drop any cached local-terrain tiles so the new (or
+        // higher-resolution) coverage is served without a restart.
+        LocalTerrainTiles.Invalidate();
         logger.LogInformation("Elevation '{Name}' done: {Count} DTED{Level} tile(s) ({Missing} ocean) — publish to a data package on demand",
             job.Name, produced.Count, job.Level, cells.Count - produced.Count);
     }
