@@ -95,6 +95,7 @@ export default function Dashboard() {
   const healthy = (health?.status ?? '').toLowerCase() === 'ok';
   const host = window.location.hostname || 'localhost';
   const cpu = pct(sys?.cpuPercent);
+  const stor = pct(sys?.storage?.usedPercent);
 
   const [restarting, setRestarting] = useState(false);
   const [supervised, setSupervised] = useState(true);
@@ -239,6 +240,20 @@ export default function Dashboard() {
             <div className="perf-tile__value num">{humanBytes(sys?.memory?.workingSetBytes)}</div>
             <div className="perf-tile__hint">
               managed {humanBytes(sys?.memory?.managedBytes)} · heap {humanBytes(sys?.memory?.gcHeapBytes)}
+            </div>
+          </div>
+          <div className="perf-tile" title={sys?.storage?.path ? `Data volume: ${sys.storage.path}` : undefined}>
+            <div className="perf-tile__label">Storage · Data Volume</div>
+            <div className="perf-tile__value num">
+              {sys?.storage ? `${humanBytes(sys.storage.usedBytes)} / ${humanBytes(sys.storage.totalBytes)}` : '—'}
+            </div>
+            <MeterBar value={stor} tone={stor != null && stor >= 90 ? 'fault' : stor != null && stor >= 75 ? 'warn' : 'brand'} />
+            <div className="perf-tile__hint">
+              {sys
+                ? (sys.storage
+                    ? `${humanBytes(sys.storage.availableBytes)} free${stor != null ? ` · ${stor.toFixed(0)}% used` : ''}`
+                    : 'disk usage unavailable')
+                : '—'}
             </div>
           </div>
           <div className="perf-tile">

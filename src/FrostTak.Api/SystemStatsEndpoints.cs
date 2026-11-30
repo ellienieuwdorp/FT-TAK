@@ -24,7 +24,7 @@ public static class SystemStatsEndpoints
     {
         var api = app.MapGroup("/api");
 
-        api.MapGet("/stats/system", (ISystemClock clock) =>
+        api.MapGet("/stats/system", (ISystemClock clock, FtTakOptions options) =>
         {
             var proc = Process.GetCurrentProcess();
             var now = clock.UtcNow;
@@ -59,6 +59,7 @@ public static class SystemStatsEndpoints
                 },
                 threads = proc.Threads.Count,
                 gc = new { gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2) },
+                storage = ReadStorage(options.DataDir),
                 runtime = Environment.Version.ToString(),
                 os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             });
@@ -106,5 +107,101 @@ public static class SystemStatsEndpoints
 
             return Results.Ok(new { byPlatform, byVersion, devices });
         });
+    }
+
+    /// <summary>
+    /// Disk usage for the filesystem that actually backs the data directory
+    /// (CoT DB, recordings, offline maps, data packages, map/overlay assets —
+    /// all live under <c>DataDir</c>). On Linux/Docker the data dir is often a
+    /// bind mount (e.g. <c>/data</c>) that shows up as its own mount point, so
+    /// we pick the ready drive whose root is the LONGEST path-prefix of the
+    /// resolved data dir — matching on segment boundaries so <c>/data</c> never
+    /// matches <c>/database</c>. "used" mirrors <c>df</c> (TotalSize −
+    /// TotalFreeSpace, i.e. incl. root-reserved blocks); "available" is what the
+    /// (non-root) server process can actually write. Returns null on any error
+    /// so the dashboard degrades to an em-dash rather than 500-ing the poll.
+    /// </summary>
+    private static object? ReadStorage(string dataDir)
+    {
+        try
+        {
+            var path = string.IsNullOrWhiteSpace(dataDir) ? AppContext.BaseDirectory : dataDir;
+            var full = Path.GetFullPath(path);
+
+            DriveInfo? best = null;
+            var bestRootLen = -1;
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                string root;
+                try
+                {
+                    if (!d.IsReady)
+                    {
+                        continue;
+                    }
+
+                    root = d.RootDirectory.FullName;
+                }
+                catch
+                {
+                    continue; // an unreadable/transient mount — skip it
+                }
+
+                if (PathIsUnder(full, root) && root.Length > bestRootLen)
+                {
+                    best = d;
+                    bestRootLen = root.Length;
+                }
+            }
+
+            if (best is null)
+            {
+                return null;
+            }
+
+            var total = best.TotalSize;
+            var available = best.AvailableFreeSpace; // free space usable by this (non-root) process
+            var used = total - best.TotalFreeSpace;  // actually consumed (df "Used")
+            if (used < 0)
+            {
+                used = 0;
+            }
+
+            return new
+            {
+                path = full,
+                mount = best.RootDirectory.FullName,
+                totalBytes = total,
+                usedBytes = used,
+                availableBytes = available,
+                usedPercent = total > 0 ? Math.Round(used / (double)total * 100.0, 1) : 0.0,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="full"/> is the mount root itself or sits
+    /// beneath it, comparing on path segments (so "/data" is under "/" and
+    /// under "/data", but "/database" is NOT under "/data").
+    /// </summary>
+    private static bool PathIsUnder(string full, string root)
+    {
+        if (string.IsNullOrEmpty(root))
+        {
+            return false;
+        }
+
+        if (root == "/")
+        {
+            return full.StartsWith('/');
+        }
+
+        var trimmed = root.TrimEnd('/');
+        return full == trimmed
+            || full.StartsWith(trimmed + "/", StringComparison.Ordinal);
     }
 }
