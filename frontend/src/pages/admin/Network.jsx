@@ -201,7 +201,20 @@ export default function Network() {
   };
 
   const columns = [
-    { key: 'label', header: 'Listener', render: (p) => p.label },
+    {
+      key: 'label',
+      header: 'Listener',
+      render: (p) => (
+        <span>
+          {p.label}
+          {p.proxied && (
+            <span className="chip chip--off" style={{ marginLeft: 8 }} title="Matched on the X-Forwarded-For client IP (behind nginx). Scoped to /api + /hub — device enrollment is never affected.">
+              proxied · XFF
+            </span>
+          )}
+        </span>
+      ),
+    },
     { key: 'port', header: 'Port', render: (p) => <span className="data-table__mono">:{p.port}</span> },
     {
       key: 'status',
@@ -229,15 +242,20 @@ export default function Network() {
     {
       key: 'actions',
       header: '',
-      render: (p) => (
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          onClick={() => patchPort(p.key, { enabled: !p.enabled })}
-        >
-          {p.enabled ? 'Disable' : 'Enable'}
-        </button>
-      ),
+      render: (p) =>
+        p.canDisable === false ? (
+          <span className="chip chip--brand" title="The web console can only be IP-restricted, never switched off">
+            always on
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => patchPort(p.key, { enabled: !p.enabled })}
+          >
+            {p.enabled ? 'Disable' : 'Enable'}
+          </button>
+        ),
     },
   ];
 
@@ -250,9 +268,10 @@ export default function Network() {
 
       <Panel title="Global IP Whitelist">
         <p className="panel__note">
-          When set, every TAK port below only accepts these sources (single IPs or CIDR blocks,
-          separated by commas). Per-port lists restrict further on top. The web console&apos;s own
-          HTTP port is never gated, so you cannot lock yourself out of this page.
+          When set, every <b>TAK</b> port below only accepts these sources (single IPs or CIDR blocks,
+          separated by commas). Per-port lists restrict further on top. This global list does
+          <b> not</b> apply to the Web console row — that has its own allowlist, with a lock-out guard
+          and a CLI bypass (see TAK Ports below).
         </p>
         <form className="form" onSubmit={(e) => e.preventDefault()}>
           <Field
@@ -442,6 +461,18 @@ export default function Network() {
           Disabling a port refuses new connections instantly; established streams stay up until the
           client reconnects. &ldquo;Not bound&rdquo; means the listener is switched off in the server
           configuration and the rules below will apply once it is bound again.
+        </p>
+        <p className="panel__note">
+          The <b>Web console</b> row is always on — you can only IP-restrict it, not disable it. It&apos;s
+          an app-level firewall for servers with no OS firewall: it matches the real client IP
+          (<code>X-Forwarded-For</code> behind nginx, the socket otherwise) and <b>denies the browser
+          console</b> (authenticated <code>/api</code> + <code>/hub</code>) from any IP not on its list.
+          It does <b>not</b> break the rest of the stack — TAK enrollment, device-facing endpoints
+          (truststore, ATAK descriptors/tiles, basemaps, data packages, the gateway installer, video
+          hooks) and <b>API-key machine clients</b> (field gateways, integrations) stay reachable from
+          any IP, since they self-authenticate. The global whitelist above does <b>not</b> touch this
+          row. If a bad list locks you out, set <code>FtTak__Network__WebFirewallBypass=true</code> on
+          the api container and restart to regain access.
         </p>
         <DataTable columns={columns} rows={ports} rowKey={(p) => p.key} empty="Loading…" />
         <div className="form-actions" style={{ marginTop: 12 }}>

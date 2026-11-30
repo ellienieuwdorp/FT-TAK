@@ -61,6 +61,12 @@ builder.Services.AddSingleton(certAuthority);
 builder.Services.AddSingleton(new FrostTak.Infrastructure.Persistence.JsonFileRepository<FrostTak.Domain.Video.VideoStream>(
     Path.Combine(dataDir, "videos", "streams.json")));
 
+// CoT gateway fleet: global settings (auto-update toggle) persisted as one JSON
+// row, plus the GitHub release resolver that drives the daemon self-update flow.
+builder.Services.AddSingleton(new FrostTak.Infrastructure.Persistence.JsonFileRepository<FrostTak.Domain.Gateways.GatewaySettings>(
+    Path.Combine(dataDir, "gateways", "settings.json")));
+builder.Services.AddSingleton<FrostTak.Api.GatewayReleaseService>();
+
 // Optional publicly trusted HTTPS cert (e.g. Let's Encrypt): when configured,
 // ONLY the certificate-enrollment endpoint (:8446) presents it, so a device
 // can enroll without importing a truststore first. Every other TLS surface
@@ -476,6 +482,9 @@ app.Use(async (ctx, next) =>
 app.Use(async (ctx, next) =>
 {
     var localPort = ctx.Connection.LocalPort;
+
+    // Direct TAK ports (Marti :8443, enrollment :8446) — un-proxied, so the socket
+    // peer IS the client; gate by the global + per-port allowlists.
     string? portKey = localPort == options.Enrollment.SecureApiPort
         ? FrostTak.Api.Security.NetworkPolicy.Marti
         : localPort == options.Enrollment.EnrollPort
@@ -486,6 +495,55 @@ app.Use(async (ctx, next) =>
     {
         ctx.Abort();
         return;
+    }
+
+    // Web console firewall — the APP-LEVEL stand-in for an OS firewall on the
+    // human-facing console: the nginx-fronted HTTP port (:8080) and the optional
+    // direct-HTTPS listener (:443). Gates the console's OWN traffic (/api, /hub)
+    // by the REAL client IP (ClientIp resolves X-Forwarded-For when proxied, the
+    // socket peer when direct). Deliberately NEVER gated, so an allowlist can't
+    // break the rest of the stack:
+    //   - TAK enrollment (/Marti — not under /api);
+    //   - device-facing public endpoints (truststore, ATAK descriptors/tiles,
+    //     basemaps, data packages, gateway installer, MediaMTX hooks);
+    //   - API-key machine clients (field gateways, integrations) — they
+    //     self-authenticate and connect from arbitrary/dynamic IPs; the browser
+    //     console only ever uses a session bearer, never an API key.
+    // Loopback always passes (AllowsWeb), and FtTak__Network__WebFirewallBypass=true
+    // (env/CLI only) disables it so a bad list is recoverable from the host.
+    if (!options.Network.WebFirewallBypass)
+    {
+        var webKey = localPort == options.HttpPort
+            ? FrostTak.Api.Security.NetworkPolicy.WebHttp
+            : webHttps && localPort == options.PublicCert.WebHttpsPort
+                ? FrostTak.Api.Security.NetworkPolicy.WebHttps
+                : null;
+
+        if (webKey is not null
+            && (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+                || ctx.Request.Path.StartsWithSegments("/hub", StringComparison.OrdinalIgnoreCase))
+            && !FrostTak.Api.AuthMiddleware.IsDeviceFacingPublic(ctx.Request.Path.Value ?? ""))
+        {
+            // Exempt VALIDATED API-key machine clients (field gateways, integrations):
+            // they self-authenticate and connect from arbitrary/dynamic IPs. The key
+            // must RESOLVE to a real principal — a forged ftk_-shaped header must NOT
+            // skip the gate, or the allowlist is trivially nullified (send junk key +
+            // a session bearer). The resolve only runs for the rare request that both
+            // targets a gated console path AND carries an ftk_-shaped credential.
+            var presentedKey = FrostTak.Api.ApiKeyAuth.Extract(ctx);
+            var machineClient = presentedKey is not null
+                && await FrostTak.Api.ApiKeyAuth.ResolveAsync(ctx.RequestServices, presentedKey, ctx.RequestAborted) is not null;
+
+            if (!machineClient)
+            {
+                var client = FrostTak.Api.Security.ClientIp.ToAddress(ctx);
+                if (client is not null && !networkPolicy.AllowsWeb(webKey, client))
+                {
+                    ctx.Abort();
+                    return;
+                }
+            }
+        }
     }
 
     await next();

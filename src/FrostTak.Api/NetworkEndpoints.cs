@@ -46,6 +46,7 @@ public static class NetworkEndpoints
                      {
                          req.GlobalAllowList, req.CotTcp?.AllowList, req.CotTls?.AllowList,
                          req.Marti?.AllowList, req.Enrollment?.AllowList,
+                         req.WebHttp?.AllowList, req.WebHttps?.AllowList,
                      })
             {
                 var error = list?.Select(NetworkPolicy.ValidateEntry).FirstOrDefault(e => e is not null);
@@ -56,6 +57,35 @@ public static class NetworkEndpoints
             }
 
             var network = options.Network;
+
+            // Lock-out guard: refuse a web-console allowlist that would exclude the
+            // IP the admin is editing from — otherwise this very request's author
+            // loses the console. The web gate matches the port's OWN list only
+            // (global stays TAK-scoped), loopback is always admitted, and the env
+            // bypass is the final escape hatch. Only checked when a web list is set.
+            var callerIp = ClientIp.ToAddress(ctx);
+            var guardLegs = new List<(string Label, List<string>? List)> { ("web console", req.WebHttp?.AllowList) };
+            // Only guard the direct-HTTPS list when that listener is actually in play
+            // (standalone: WebAccess on). On a proxied deploy nginx owns :443 and
+            // WebHttps serves nothing, so a list there can't lock anyone out — don't
+            // refuse pre-staging it.
+            if (options.PublicCert.WebAccess)
+            {
+                guardLegs.Add(("direct-HTTPS web", req.WebHttps?.AllowList));
+            }
+
+            foreach (var (label, list) in guardLegs)
+            {
+                if (list is { } webList && !NetworkPolicy.AdmitsWeb(Clean(webList), callerIp))
+                {
+                    return Results.BadRequest(new
+                    {
+                        error = $"Refusing: this {label} allowlist would lock out your current IP ({ClientIp.From(ctx)}). "
+                              + "Add it (or a covering CIDR) first, or recover via FtTak__Network__WebFirewallBypass=true.",
+                    });
+                }
+            }
+
             if (req.GlobalAllowList is not null)
             {
                 network.GlobalAllowList = Clean(req.GlobalAllowList);
@@ -65,6 +95,9 @@ public static class NetworkEndpoints
             Apply(network.CotTls, req.CotTls);
             Apply(network.Marti, req.Marti);
             Apply(network.Enrollment, req.Enrollment);
+            Apply(network.WebHttp, req.WebHttp);
+            Apply(network.WebHttps, req.WebHttps);
+            network.WebHttp.Enabled = true; // the console can only be IP-gated, never disabled
 
             policy.Update(network);
             Persist(options, "Network", JsonSerializer.SerializeToNode(network));
@@ -72,7 +105,8 @@ public static class NetworkEndpoints
             audit.Record(ctx.Items["username"] as string ?? "system", "network.update", "port firewall",
                 $"global [{string.Join(", ", network.GlobalAllowList)}]; " +
                 $"cotTcp {Describe(network.CotTcp)}; cotTls {Describe(network.CotTls)}; " +
-                $"marti {Describe(network.Marti)}; enrollment {Describe(network.Enrollment)}");
+                $"marti {Describe(network.Marti)}; enrollment {Describe(network.Enrollment)}; " +
+                $"webHttp {Describe(network.WebHttp)}; webHttps {Describe(network.WebHttps)}");
 
             return Results.Ok(Snapshot(options));
         });
@@ -451,6 +485,12 @@ public static class NetworkEndpoints
             Port("cotTls", "CoT stream (mTLS)", options.Tls.Port, options.Tls.Enabled, options.Network.CotTls),
             Port("marti", "Secure Marti API (mTLS)", options.Enrollment.SecureApiPort, options.Enrollment.Enabled, options.Network.Marti),
             Port("enrollment", "Certificate enrollment", options.Enrollment.EnrollPort, options.Enrollment.Enabled, options.Network.Enrollment),
+            // The web console (HTTP/API) is always on — only IP-restrictable.
+            // canDisable=false tells the UI to hide its enable toggle; proxied=true
+            // means it is matched on the FORWARDED client IP (a bad list locks the
+            // console, recoverable via the env bypass).
+            WebPort("webHttp", "Web console (HTTP / API)", options.HttpPort, true, options.Network.WebHttp, canDisable: false, proxied: true),
+            WebPort("webHttps", "Web console (direct HTTPS)", options.PublicCert.WebHttpsPort, options.PublicCert.WebAccess, options.Network.WebHttps, canDisable: true, proxied: false),
         },
         // Configured service ports (settings.json values; bind at startup).
         servicePorts = new
@@ -479,6 +519,23 @@ public static class NetworkEndpoints
         boundAtBoot,
         enabled = policy.Enabled,
         allowList = policy.AllowList,
+        canDisable = true,
+        proxied = false,
+    };
+
+    // Web-console firewall rows carry two extra flags the UI honours: canDisable
+    // (webHttp is always-on, no enable toggle) and proxied (matched on the
+    // X-Forwarded-For client IP, not the socket — a bad list locks the console).
+    private static object WebPort(string key, string label, int port, bool boundAtBoot, PortPolicy policy, bool canDisable, bool proxied) => new
+    {
+        key,
+        label,
+        port,
+        boundAtBoot,
+        enabled = canDisable ? policy.Enabled : true,
+        allowList = policy.AllowList,
+        canDisable,
+        proxied,
     };
 
     // Same mechanism as SettingsEndpoints: settings.json overlays appsettings on
@@ -529,4 +586,6 @@ public sealed record UpdateNetworkRequest(
     PortPolicyDto? CotTcp,
     PortPolicyDto? CotTls,
     PortPolicyDto? Marti,
-    PortPolicyDto? Enrollment);
+    PortPolicyDto? Enrollment,
+    PortPolicyDto? WebHttp = null,
+    PortPolicyDto? WebHttps = null);

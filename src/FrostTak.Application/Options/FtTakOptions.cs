@@ -247,6 +247,34 @@ public sealed class NetworkOptions
 
     /// <summary>Certificate enrollment (:8446).</summary>
     public PortPolicy Enrollment { get; set; } = new();
+
+    /// <summary>
+    /// Web console + REST API (the HTTP port, nginx-fronted). Unlike the direct
+    /// TAK ports this is PROXIED, so the gate matches the X-Forwarded-For client
+    /// IP (not the proxy socket) and only the console's own traffic (/api, /hub)
+    /// — proxied TAK enrollment (/Marti) shares the port and is never blocked.
+    /// Cannot be disabled (only IP-restricted): the console must never be able to
+    /// switch itself off. An empty list means no restriction.
+    /// </summary>
+    public PortPolicy WebHttp { get; set; } = new();
+
+    /// <summary>
+    /// Direct HTTPS web listener (:443) — bound/enforced only when FT-TAK serves
+    /// HTTPS itself (no fronting proxy). On a proxied deploy nginx owns :443, so
+    /// this policy is inert there (shown for standalone deployments).
+    /// </summary>
+    public PortPolicy WebHttps { get; set; } = new();
+
+    /// <summary>
+    /// CLI/env escape hatch: when true (set e.g. FtTak__Network__WebFirewallBypass=true
+    /// and restart) the web-console IP allowlist is NOT enforced — recover from a
+    /// lock-out without editing the stored allowlist. The direct TAK ports stay gated.
+    /// [JsonIgnore] keeps it ENV-ONLY: the config binder still reads it from the
+    /// environment, but PUT /api/network's SerializeToNode must never bake it into
+    /// settings.json (settings.json outranks env, which would defeat the recovery).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool WebFirewallBypass { get; set; }
 }
 
 public sealed class PortPolicy

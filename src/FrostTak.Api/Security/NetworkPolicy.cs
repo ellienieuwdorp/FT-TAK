@@ -17,6 +17,8 @@ public sealed class NetworkPolicy
     public const string CotTls = "cotTls";
     public const string Marti = "marti";
     public const string Enrollment = "enrollment";
+    public const string WebHttp = "webHttp";
+    public const string WebHttps = "webHttps";
 
     private sealed record CompiledList(IReadOnlyList<IPAddress> Addresses, IReadOnlyList<IPNetwork> Networks)
     {
@@ -134,5 +136,47 @@ public sealed class NetworkPolicy
             [CotTls] = new(network.CotTls.Enabled, CompileList(network.CotTls.AllowList)),
             [Marti] = new(network.Marti.Enabled, CompileList(network.Marti.AllowList)),
             [Enrollment] = new(network.Enrollment.Enabled, CompileList(network.Enrollment.AllowList)),
+            // The web console is never disable-able — always enabled, only IP-gated.
+            [WebHttp] = new(true, CompileList(network.WebHttp.AllowList)),
+            [WebHttps] = new(network.WebHttps.Enabled, CompileList(network.WebHttps.AllowList)),
         });
+
+    /// <summary>
+    /// Web-console gate: matches the port's OWN allowlist only — the global list
+    /// stays scoped to the TAK ports, so a TAK-oriented global allowlist never
+    /// gates the console (and existing deployments see no change on upgrade). An
+    /// empty list admits everyone; loopback always passes (host-local recovery).
+    /// </summary>
+    public bool AllowsWeb(string portKey, IPAddress? remote)
+    {
+        var state = _state;
+        if (!state.Ports.TryGetValue(portKey, out var port) || !port.Enabled)
+        {
+            return false;
+        }
+
+        if (remote is null)
+        {
+            return port.Allow.IsEmpty;
+        }
+
+        var ip = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
+        return IPAddress.IsLoopback(ip) || Matches(port.Allow, ip);
+    }
+
+    /// <summary>
+    /// Would this web allowlist admit the IP? Used by the Network API to REFUSE a
+    /// list that would lock the editing admin out of the console. Mirrors
+    /// <see cref="AllowsWeb"/>: own list only, empty = everyone, loopback always.
+    /// </summary>
+    public static bool AdmitsWeb(IEnumerable<string> webList, IPAddress? ip)
+    {
+        if (ip is null)
+        {
+            return false;
+        }
+
+        var norm = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return IPAddress.IsLoopback(norm) || Matches(CompileList(webList), norm);
+    }
 }

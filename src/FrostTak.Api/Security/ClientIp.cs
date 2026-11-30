@@ -58,6 +58,12 @@ public static class ClientIp
     /// <summary>Socket address as a display string (IPv4-mapped IPv6 unwrapped).</summary>
     public static string? FromAddress(IPAddress? ip) => Normalize(ip)?.ToString();
 
+    /// <summary>The resolved client address as an IPAddress (null if unresolvable) —
+    /// for the web-console IP firewall, which matches on the forwarded client, not
+    /// the proxy socket.</summary>
+    public static IPAddress? ToAddress(HttpContext ctx) =>
+        IPAddress.TryParse(From(ctx), out var ip) ? Normalize(ip) : null;
+
     private static IPAddress? Normalize(IPAddress? ip) =>
         ip is null ? null : ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
 

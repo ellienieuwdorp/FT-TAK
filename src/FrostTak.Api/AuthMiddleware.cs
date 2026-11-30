@@ -177,6 +177,34 @@ public static class AuthMiddleware
         path.StartsWith("/api/gateways/", StringComparison.OrdinalIgnoreCase)
         && path.EndsWith("/install.sh", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Device-facing, session-less <c>/api</c> endpoints that ATAK/iTAK, MapLibre
+    /// or a field gateway fetch WITHOUT a web login. The web-console IP firewall
+    /// exempts these (like it exempts <c>/Marti</c> enrollment) so restricting the
+    /// admin console by IP never breaks device onboarding, basemaps, ATAK vector
+    /// descriptors/tiles, data-package pulls, or the gateway one-shot installer.
+    /// Deliberately excludes login/setup/health so a non-allowed IP still cannot
+    /// reach or use the console itself.
+    /// </summary>
+    public static bool IsDeviceFacingPublic(string path) =>
+        path.Equals("/api/truststore", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/connection", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/tiles/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/mapstudio/tiles/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/mapstudio/atak/", StringComparison.OrdinalIgnoreCase)
+        // MediaMTX's container-to-container hooks (sidecar → api, and nginx's HLS
+        // auth_request → api): no nginx client hop / no XFF, so their source is the
+        // docker-bridge IP — never an allowlisted client. They self-auth (stream
+        // creds / hook secret / the viewer's forwarded bearer), so the web firewall
+        // must not gate them or video publish + HLS playback break. The manager
+        // routes (/paths, /settings, …) come from the browser WITH an XFF and stay
+        // IP-gated like the rest of the console.
+        || path.Equals("/api/mediamtx/auth", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/mediamtx/notify", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/mediamtx/validate", StringComparison.OrdinalIgnoreCase)
+        || IsDeviceFacingPackagePath(path)
+        || IsGatewayInstallPath(path);
+
     private static bool IsOtsPath(string path) =>
         OtsExactPaths.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase))
         || OtsPrefixPaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
