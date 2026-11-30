@@ -64,6 +64,7 @@ export default function SecurityMap() {
   const [otsEuds, setOtsEuds] = useState(null);
   const [certs, setCerts] = useState(null);
   const [view, setView] = useState('user');
+  const [q, setQ] = useState(''); // free-text search over callsign/uid/user/serial/CN
   const [filter, setFilter] = useState(null); // 'unowned' | 'unbound' | 'revoked'
   const [certSel, setCertSel] = useState(() => new Set()); // serials ticked for mass revoke
   const [focus, setFocus] = useState(null); // { type, id, n } — transient highlight
@@ -126,15 +127,18 @@ export default function SecurityMap() {
 
   /** EUDs grouped by owner username (unowned rows excluded). */
   const eudsByUser = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const hit = (e) => !s || (e.username ?? '').toLowerCase().includes(s)
+      || [e.callsign, e.uid, e.team, e.device, e.platform].some((v) => String(v ?? '').toLowerCase().includes(s));
     const m = new Map();
     for (const e of otsEuds ?? []) {
-      if (!e.username) continue;
+      if (!e.username || !hit(e)) continue;
       const list = m.get(e.username);
       if (list) list.push(e);
       else m.set(e.username, [e]);
     }
     return m;
-  }, [otsEuds]);
+  }, [otsEuds, q]);
 
   /** Certs bound to an EUD, keyed by eudUid. */
   const certsByEud = useMemo(() => {
@@ -168,14 +172,22 @@ export default function SecurityMap() {
   /** Pivot rows after the tile filters. */
   const eudRows = useMemo(() => {
     if (!otsEuds) return null;
-    return filter === 'unowned' ? otsEuds.filter((e) => !e.username) : otsEuds;
-  }, [otsEuds, filter]);
+    let rows = filter === 'unowned' ? otsEuds.filter((e) => !e.username) : otsEuds;
+    const s = q.trim().toLowerCase();
+    if (s) rows = rows.filter((e) => [e.callsign, e.uid, e.username, e.team, e.device, e.platform]
+      .some((v) => String(v ?? '').toLowerCase().includes(s)));
+    return rows;
+  }, [otsEuds, filter, q]);
   const certRows = useMemo(() => {
     if (!certs) return null;
-    if (filter === 'unbound') return certs.filter((c) => !c.eudUid);
-    if (filter === 'revoked') return certs.filter((c) => c.revoked && !isExpired(c));
-    return certs;
-  }, [certs, filter]);
+    let rows = certs;
+    if (filter === 'unbound') rows = certs.filter((c) => !c.eudUid);
+    else if (filter === 'revoked') rows = certs.filter((c) => c.revoked && !isExpired(c));
+    const s = q.trim().toLowerCase();
+    if (s) rows = rows.filter((c) => [c.commonName, c.serialNumber, c.username, c.eudUid]
+      .some((v) => String(v ?? '').toLowerCase().includes(s)));
+    return rows;
+  }, [certs, filter, q]);
 
   // ---- actions (mirror CertificatesPanel's revoke UX) --------------------
 
@@ -606,6 +618,14 @@ export default function SecurityMap() {
       <div className="page-head">
         <h1 className="page-head__title">Security Map</h1>
         <div className="page-head__sub">User → EUD → certificate accountability</div>
+        <input
+          className="field__input"
+          style={{ maxWidth: 300, marginTop: 8 }}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search callsign, UID, user, serial, CN…"
+          aria-label="Search devices and certificates"
+        />
       </div>
 
       <div className="stat-grid">

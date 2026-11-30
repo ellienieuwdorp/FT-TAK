@@ -17,6 +17,7 @@ export default function Devices() {
   const [euds, setEuds] = useState(null);
   const [otsEuds, setOtsEuds] = useState(null); // ownership roster (by uid)
   const [certs, setCerts] = useState(null); // issued-cert ledger
+  const [q, setQ] = useState(''); // free-text search over callsign/uid/owner/team/platform
 
   // Ownership + certificate bindings change rarely: mount + Refresh only.
   const loadBindings = async () => {
@@ -64,6 +65,18 @@ export default function Devices() {
     }
     return m;
   }, [certs]);
+
+  /** Devices after the free-text search (callsign/uid/owner/team/platform). */
+  const shownEuds = useMemo(() => {
+    if (!euds) return null;
+    const s = q.trim().toLowerCase();
+    if (!s) return euds;
+    return euds.filter((e) => {
+      const o = otsByUid.get(e.uid) ?? {};
+      return [e.callsign, e.uid, o.username, o.team, o.device, o.platform]
+        .some((v) => String(v ?? '').toLowerCase().includes(s));
+    });
+  }, [euds, q, otsByUid]);
 
   const remove = async (eud) => {
     // eslint-disable-next-line no-alert
@@ -182,9 +195,17 @@ export default function Devices() {
       <div className="page-head">
         <h1 className="page-head__title">EUDs</h1>
         <div className="page-head__sub">End User Devices on the network</div>
+        <input
+          className="field__input"
+          style={{ maxWidth: 300, marginTop: 8 }}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search callsign, UID, owner, team, platform…"
+          aria-label="Search devices"
+        />
       </div>
       <Panel
-        title={`EUDs · ${euds?.length ?? 0}`}
+        title={`EUDs · ${shownEuds?.length ?? 0}`}
         actions={
           <button type="button" className="btn btn--ghost btn--sm" onClick={reload}>
             Refresh
@@ -193,9 +214,9 @@ export default function Devices() {
       >
         <DataTable
           columns={columns}
-          rows={euds}
+          rows={shownEuds}
           rowKey={(e) => e.uid}
-          empty="No devices have reported presence yet."
+          empty={q ? 'No devices match your search.' : 'No devices have reported presence yet.'}
         />
       </Panel>
     </>
