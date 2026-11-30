@@ -294,6 +294,32 @@ public static class MissionWebEndpoints
 
             return Results.Ok(new { removed = uid });
         });
+
+        // Remove a hash-addressed CONTENT item (photo/file) from the mission. The
+        // journal REMOVE_CONTENT (by ContentHash) drops it from FileHashesFor and
+        // notifies ATAK, but the shared blob is left on disk — another mission or
+        // data package may still reference the same hash.
+        api.MapDelete("/missions/{name}/contents/{hash}", async (
+            string name, string hash,
+            IAdminStore<Domain.Missions.Mission> missions,
+            MissionDataService missionData, ISystemClock clock,
+            Application.Messaging.ICotBroker broker, Application.Ports.ICotStore cotStore,
+            CancellationToken ct) =>
+        {
+            var mission = (await missions.ListAsync(ct))
+                .FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (mission is null)
+            {
+                return Results.NotFound(new { error = "mission not found" });
+            }
+
+            missionData.RecordChange(new MissionChangeEntry(
+                "REMOVE_CONTENT", mission.Name, mission.Id, clock.UtcNow, "web", null, hash));
+            await MissionChangeBroadcaster.PushAsync(
+                broker, cotStore, clock, mission, "REMOVE_CONTENT", hash, "web", ct);
+
+            return Results.Ok(new { removed = hash });
+        });
     }
 }
 

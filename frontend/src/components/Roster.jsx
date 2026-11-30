@@ -17,6 +17,7 @@ import {
   downloadContent,
   fetchContentBlob,
   removeMissionItem,
+  removeMissionContent,
   sendCot,
   updateMarker,
   updateMission,
@@ -338,7 +339,7 @@ function MarkerEditPop({ c, onClose }) {
 
 /** A mission photo tile: lazily fetches the content blob to an object URL for
  *  an inline thumbnail (revoked on unmount); click downloads the full file. */
-function MissionPhoto({ photo }) {
+function MissionPhoto({ photo, onMenu }) {
   const [url, setUrl] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -358,8 +359,9 @@ function MissionPhoto({ photo }) {
     <button
       type="button"
       className="mission__photo"
-      title={`${photo.name} · ${humanBytes(photo.size)} — click to download`}
+      title={`${photo.name} · ${humanBytes(photo.size)} — click to download, right-click for options`}
       onClick={() => downloadContent(photo.hash, photo.name)}
+      onContextMenu={(e) => { e.preventDefault(); onMenu?.(photo, e); }}
     >
       {url ? (
         <img className="mission__photo-img" src={url} alt={photo.name} />
@@ -388,6 +390,22 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
   const [busy, setBusy] = useState(false);
   const [itemQuery, setItemQuery] = useState(''); // Map Items search
   const [mapOpen, setMapOpen] = useState(false); // Map Items collapsed by default
+  const [contentMenu, setContentMenu] = useState(null); // right-click on a photo/file: { x, y, content }
+
+  // Dismiss the content right-click menu on a click outside / scroll. Same-tick
+  // guard: a Mac ctrl-click / two-finger tap fires contextmenu AND click.
+  useEffect(() => {
+    if (!contentMenu) return undefined;
+    const openedAt = Date.now();
+    const close = (e) => {
+      if (Date.now() - openedAt < 50) return;
+      if (e.type === 'click' && e.target.closest?.('.map-menu')) return;
+      setContentMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('scroll', close, true); };
+  }, [contentMenu]);
   // The roster's right-click menu asks us to open the inline editor (the form
   // is this component's local state, so the request arrives as a prop pulse).
   useEffect(() => {
@@ -658,7 +676,11 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
           ) : (
             <div className="mission__photos">
               {photos.map((p) => (
-                <MissionPhoto key={p.hash} photo={p} />
+                <MissionPhoto
+                  key={p.hash}
+                  photo={p}
+                  onMenu={(c, e) => setContentMenu({ x: e.clientX, y: e.clientY, content: c })}
+                />
               ))}
             </div>
           )}
@@ -673,8 +695,9 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
                 key={f.hash}
                 type="button"
                 className="mission__file"
-                title={`Download ${f.name}`}
+                title={`Download ${f.name} — right-click for options`}
                 onClick={() => downloadContent(f.hash, f.name)}
+                onContextMenu={(e) => { e.preventDefault(); setContentMenu({ x: e.clientX, y: e.clientY, content: f }); }}
               >
                 <span className="mission__file-icon">▤</span>
                 <span className="mission__file-name">{f.name}</span>
@@ -701,6 +724,34 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {contentMenu && (
+        <div className="map-menu" style={{ position: 'fixed', left: contentMenu.x, top: contentMenu.y, zIndex: 60 }}>
+          <div className="map-menu__head">{contentMenu.content.name}</div>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={() => { downloadContent(contentMenu.content.hash, contentMenu.content.name); setContentMenu(null); }}
+          >
+            ↓ Download
+          </button>
+          <button
+            type="button"
+            className="map-menu__item"
+            onClick={async () => {
+              const c = contentMenu.content;
+              setContentMenu(null);
+              // eslint-disable-next-line no-alert
+              if (window.confirm(`Remove "${c.name}" from ${m.name}? (the file itself is kept)`)) {
+                await removeMissionContent(m.name, c.hash);
+                onChanged?.();
+              }
+            }}
+          >
+            ✕ Remove from mission
+          </button>
         </div>
       )}
     </div>

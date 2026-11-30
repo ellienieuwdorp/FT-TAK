@@ -348,6 +348,15 @@ export function removeMissionItem(name, uid) {
   );
 }
 
+/** Remove a hash-addressed content item (photo/file) from a mission. The shared
+ * blob stays on disk (other missions/packages may reference it). { removed }. */
+export function removeMissionContent(name, hash) {
+  return sendJson(
+    'DELETE',
+    `/missions/${encodeURIComponent(name)}/contents/${encodeURIComponent(hash)}`
+  );
+}
+
 /**
  * Re-populate the map from a mission: re-ingest each item's CoT (live copy or
  * attach-time snapshot) with fresh timestamps. uids narrow the restore; empty
@@ -862,6 +871,12 @@ export function setGatewaySettings(body) {
  * version defaults to 'latest'. Daemons self-update on their next poll. */
 export function upgradeGateways(body) {
   return sendJson('POST', '/gateways/upgrade', body);
+}
+
+/** Re-reveal the one-shot install command + API key for an existing gateway
+ * (same id/key/config): { name, apiKey, installCommand }. */
+export function reinstallGateway(id) {
+  return sendJson('POST', `/gateways/${encodeURIComponent(id)}/reinstall`);
 }
 
 // ---- device profiles (preferences pushed to TAK devices) ------------------
