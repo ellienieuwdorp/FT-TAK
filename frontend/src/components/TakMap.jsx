@@ -24,7 +24,7 @@ import {
   addMissionItems, createMarker, updateMarker, sendCot, getMapSources, getToken,
   getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
   getGeofences, updateGeofence, deleteGeofence,
-  getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayUrl,
+  getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayTilesUrl,
   getVideos, deleteVideo, getMapPackages,
 } from '../api.js';
 import { Field, SelectField } from './Field.jsx';
@@ -2259,9 +2259,19 @@ export default function TakMap({
                 cLon + (x * Math.cos(rot) - y * Math.sin(rot)) / mLon,
                 cLat + (x * Math.sin(rot) + y * Math.cos(rot)) / mLat,
               ]);
+          // Axis-aligned extent of the (possibly rotated/quad) overlay — the
+          // server warps the image into these XYZ tiles, which MapLibre drapes
+          // on the DEM (an `image` source stays a flat sea-level plane → floats
+          // in 3D). Tiles outside the overlay shape come back empty (transparent).
+          const bounds = [
+            Math.min(...corners.map((c) => c[0])), Math.min(...corners.map((c) => c[1])),
+            Math.max(...corners.map((c) => c[0])), Math.max(...corners.map((c) => c[1])),
+          ];
           try {
             if (!m.getSource(`src-${key}`)) {
-              m.addSource(`src-${key}`, { type: 'image', url: imageOverlayUrl(o.id), coordinates: corners });
+              m.addSource(`src-${key}`, {
+                type: 'raster', tiles: [imageOverlayTilesUrl(o.id)], tileSize: 256, bounds, minzoom: 0, maxzoom: 24,
+              });
             }
             if (!m.getLayer(`ovl-${key}`)) {
               m.addLayer({

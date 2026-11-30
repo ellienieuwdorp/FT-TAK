@@ -79,6 +79,65 @@ public static class ImageOverlayEndpoints
             return Results.File(path, type ?? "application/octet-stream");
         });
 
+        // Warped XYZ tiles of the overlay so MapLibre drapes it on the DEM in
+        // 3D/3D+ (an `image` source stays a flat sea-level plane). Rendered once
+        // then cached under {DataDir}/tiles/overlay-{id}/; fetched by the map with
+        // the bearer via transformRequest, like /overlays/{id}/image.
+        api.MapGet("/overlays/{id}/tiles/{z:int}/{x:int}/{y:int}.png", (
+            string id, int z, int x, int y, HttpContext ctx) =>
+        {
+            var o = Repository(options).List().FirstOrDefault(v => v.Id == id);
+            if (o is null || z is < 0 or > 24
+                || o.ImageFile.Contains("..") || o.ImageFile.Contains('/') || o.ImageFile.Contains('\\'))
+            {
+                return Results.NotFound();
+            }
+
+            var cacheFile = Path.Combine(options.DataDir, "tiles", $"overlay-{id}", z.ToString(), $"{x}_{y}.png");
+            byte[]? png = null;
+            try
+            {
+                if (File.Exists(cacheFile))
+                {
+                    png = File.ReadAllBytes(cacheFile);
+                }
+            }
+            catch (IOException)
+            {
+                // racing writer — fall through and re-render
+            }
+
+            if (png is null)
+            {
+                var imgPath = Path.Combine(ImageDir(options), o.ImageFile);
+                if (!File.Exists(imgPath))
+                {
+                    return Results.NotFound();
+                }
+
+                png = OverlayTiler.RenderTile(o, imgPath, z, x, y);
+                if (png is null)
+                {
+                    return Results.NotFound(); // tile is outside the overlay
+                }
+
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(cacheFile)!);
+                    var tmp = cacheFile + ".tmp" + Guid.NewGuid().ToString("N")[..8];
+                    File.WriteAllBytes(tmp, png);
+                    File.Move(tmp, cacheFile, overwrite: true);
+                }
+                catch (IOException)
+                {
+                    // best-effort cache
+                }
+            }
+
+            ctx.Response.Headers.CacheControl = "public, max-age=86400";
+            return Results.File(png, "image/png");
+        });
+
         api.MapPut("/overlays/{id}", (string id, ImageOverlayPatch patch) =>
         {
             var found = Repository(options).Update(x => x.Id == id, o =>

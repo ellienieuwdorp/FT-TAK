@@ -8,6 +8,11 @@
   <ItemGroup>
     <PackageReference Include="Certes" Version="3.0.4" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="9.0.6" />
+    <!-- Warp image overlays (GRGs) into map tiles so they drape on 3D terrain.
+         NoDependencies native assets = no libfontconfig/GL needed in the container
+         (we only decode + draw images, no text rendering). -->
+    <PackageReference Include="SkiaSharp" Version="2.88.8" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="2.88.8" />
   </ItemGroup>
 
   <PropertyGroup>

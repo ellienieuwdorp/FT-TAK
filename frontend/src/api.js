@@ -222,6 +222,12 @@ export function imageOverlayUrl(id) {
   return `${window.location.origin}${BASE}/overlays/${encodeURIComponent(id)}/image`;
 }
 
+/** XYZ raster-tile template for the overlay, warped server-side so MapLibre
+ *  drapes it on the DEM in 3D/3D+ (bearer added via transformRequest). */
+export function imageOverlayTilesUrl(id) {
+  return `${window.location.origin}${BASE}/overlays/${encodeURIComponent(id)}/tiles/{z}/{x}/{y}.png`;
+}
+
 export function getChat(limit = 200) {
   return getJson(`/chat?limit=${limit}`);
 }
