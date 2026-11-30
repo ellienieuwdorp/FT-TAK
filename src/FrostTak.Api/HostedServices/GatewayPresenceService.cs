@@ -152,7 +152,12 @@ public sealed class GatewayPresenceService(
         var stale = Stamp(now + Stale);
         var callsign = string.IsNullOrWhiteSpace(g.Name) ? g.Id : g.Name;
 
-        return $"<event version=\"2.0\" uid=\"gateway-{X(g.Id)}\" type=\"a-f-G-E-S\" how=\"m-g\" " +
+        // Type MUST NOT match CotType.IsPresence (a-f-G-U* / a-f-G-E*), or the
+        // marker is projected as an EUD and rendered as a plain affiliation dot
+        // via the member path — which drops the <fticon> antenna + green/grey
+        // colour. a-f-G-I-U-S (friendly ground installation) renders as a normal
+        // marker, so the fticon glyph + colour win.
+        return $"<event version=\"2.0\" uid=\"gateway-{X(g.Id)}\" type=\"a-f-G-I-U-S\" how=\"m-g\" " +
                $"time=\"{t}\" start=\"{t}\" stale=\"{stale}\">" +
                $"<point lat=\"{N(lat)}\" lon=\"{N(lon)}\" hae=\"9999999\" ce=\"9999999\" le=\"9999999\"/>" +
                "<detail>" +
