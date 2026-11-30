@@ -1733,6 +1733,12 @@ export function deleteElevationJob(id) {
   return sendJson('DELETE', `/elevation/jobs/${encodeURIComponent(id)}`);
 }
 
+/** Publish a finished job's cached DTED data as a data package (the build no
+ *  longer auto-publishes). Returns { package, job }. */
+export function publishElevationJobPackage(id) {
+  return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/package`);
+}
+
 /** Delete the data package a finished job produced (record + unshared blob);
  *  clears the job's packageId so it isn't offered twice. */
 export function deleteElevationJobPackage(id) {

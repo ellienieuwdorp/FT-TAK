@@ -358,25 +358,58 @@ public sealed class ElevationService(
                 "no DEM tiles exist for this area — Copernicus has no tiles over open ocean");
         }
 
-        _jobs.Update(j => j.Id == job.Id, j =>
+        // Build produces the DTED DATA (cached tiles) and stops — it no longer
+        // auto-publishes. The data package is created on demand via PublishAsync
+        // ("Add to data package" in the UI), the same build-then-publish pattern
+        // used for Map Studio / offline-map packages.
+        long dataSize = 0;
+        foreach (var p in produced)
         {
-            j.Stage = "packaging";
-            return j;
-        });
-        var pkg = await PackageAsync(job, produced, ct);
+            try { dataSize += new FileInfo(p.Path).Length; } catch { /* tile vanished — ignore */ }
+        }
 
         _jobs.Update(j => j.Id == job.Id, j =>
         {
             j.Status = "done";
             j.Stage = null;
             j.TilesMissing = cells.Count - produced.Count;
-            j.SizeBytes = pkg.SizeBytes;
-            j.PackageId = pkg.Id;
+            j.SizeBytes = dataSize;
             j.CompletedAt = clock.UtcNow;
             return j;
         });
-        logger.LogInformation("Elevation '{Name}' done: {Count} DTED{Level} tile(s) ({Missing} ocean), package {Pkg}",
-            job.Name, produced.Count, job.Level, cells.Count - produced.Count, pkg.Name);
+        logger.LogInformation("Elevation '{Name}' done: {Count} DTED{Level} tile(s) ({Missing} ocean) — publish to a data package on demand",
+            job.Name, produced.Count, job.Level, cells.Count - produced.Count);
+    }
+
+    /// <summary>
+    /// Publish a finished job's cached DTED data as an RBAC-scoped data package
+    /// (idempotent-ish: re-publishing re-registers the same hash). Returns null
+    /// when the job isn't found or isn't done. Tiles are already cached from the
+    /// build, so this only gathers + zips them — no re-download.
+    /// </summary>
+    public async Task<DataPackage?> PublishAsync(string jobId, CancellationToken ct)
+    {
+        var job = Get(jobId);
+        if (job is null || job.Status != "done")
+        {
+            return null;
+        }
+
+        var produced = await ProduceDtedAsync(job.South, job.West, job.North, job.East, job.Level, null, null, ct);
+        if (produced.Count == 0)
+        {
+            return null;
+        }
+
+        var pkg = await PackageAsync(job, produced, ct);
+        _jobs.Update(j => j.Id == jobId, j =>
+        {
+            j.PackageId = pkg.Id;
+            j.SizeBytes = pkg.SizeBytes;
+            return j;
+        });
+        logger.LogInformation("Elevation '{Name}' published package {Pkg}", job.Name, pkg.Name);
+        return pkg;
     }
 
     /// <summary>

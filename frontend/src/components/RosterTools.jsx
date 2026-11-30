@@ -19,6 +19,7 @@ import {
   cancelElevationJob,
   deleteElevationJob,
   deleteElevationJobPackage,
+  publishElevationJobPackage,
   clearElevationCache,
   addElevationJobToMission,
   getMissions,
@@ -264,6 +265,18 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
     refreshJobs();
   };
 
+  // The build produces the DTED data only; this publishes it as a data package
+  // on demand (build-then-publish, like Map Studio / offline maps).
+  const publishJob = async (j) => {
+    setElevMsg({ ok: true, msg: `Publishing "${j.name}" as a data package…` });
+    const res = await publishElevationJobPackage(j.id);
+    setElevMsg(res.ok
+      ? { ok: true, msg: `Published "${j.name}" — see Data Packages.` }
+      : { ok: false, msg: res.body?.error || 'Publish failed.' });
+    refreshJobs();
+    if (res.ok) window.dispatchEvent(new CustomEvent('fttak:packages-changed'));
+  };
+
   const clearCache = async () => {
     // eslint-disable-next-line no-alert
     if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
@@ -486,6 +499,17 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                     >
                       ⌖
                     </button>
+                    {j.status === 'done' && !j.packageId && (
+                      <button
+                        type="button"
+                        className="obj-btn"
+                        title="Publish the DTED data as a data package"
+                        aria-label={`Add ${j.name} to a data package`}
+                        onClick={() => publishJob(j)}
+                      >
+                        📦
+                      </button>
+                    )}
                     {j.status === 'done' && j.packageId && (
                       <button
                         type="button"
@@ -601,6 +625,9 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
             <>
               <div className="map-menu__head">{rowMenu.item.name}</div>
               <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; onGoTo?.({ bounds: [[j.west, j.south], [j.east, j.north]] }); setRowMenu(null); }}>◎ Go to area</button>
+              {rowMenu.item.status === 'done' && !rowMenu.item.packageId && (
+                <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); publishJob(j); }}>📦 Add to data package</button>
+              )}
               {rowMenu.item.status === 'done' && rowMenu.item.packageId && (
                 <>
                   <button type="button" className="map-menu__item" onClick={() => { const j = rowMenu.item; setRowMenu(null); openMissionPick(j); }}>◆ Add to mission</button>

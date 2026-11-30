@@ -19,6 +19,7 @@ import {
   cancelElevationJob,
   deleteElevationJob,
   deleteElevationJobPackage,
+  publishElevationJobPackage,
   clearElevationCache,
   getTeams,
 } from '../../api.js';
@@ -156,6 +157,16 @@ export default function Elevation() {
     load();
   };
 
+  // Build produces the DTED data; publish it as a data package on demand.
+  const publishPkg = async (j) => {
+    setFeedback({ ok: true, msg: `Publishing "${j.name}"…` });
+    const res = await publishElevationJobPackage(j.id);
+    setFeedback(res.ok
+      ? { ok: true, msg: `Published "${j.name}" — now on Data Packages.` }
+      : { ok: false, msg: res.body?.error || 'Publish failed.' });
+    load();
+  };
+
   const clearCache = async () => {
     // eslint-disable-next-line no-alert
     if (!window.confirm(`Clear ${mb(cacheBytes)} of cached DEM/DTED tiles? Future packages re-download what they need.`)) return;
@@ -206,6 +217,11 @@ export default function Elevation() {
           {(j.status === 'running' || j.status === 'queued') && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => cancel(j)}>
               Cancel
+            </button>
+          )}
+          {j.status === 'done' && !j.packageId && (
+            <button type="button" className="btn btn--sm" onClick={() => publishPkg(j)}>
+              Add to data package
             </button>
           )}
           {j.status === 'done' && j.packageId && (

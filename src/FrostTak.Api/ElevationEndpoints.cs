@@ -136,6 +136,27 @@ public static class ElevationEndpoints
             return Results.NoContent();
         });
 
+        // Publish a finished job's cached DTED data as a data package — the build
+        // no longer auto-publishes; "Add to data package" does it on demand (the
+        // same build-then-publish pattern as Map Studio / offline-map packages).
+        api.MapPost("/jobs/{id}/package", async (string id, HttpContext ctx, ElevationService elevation,
+            AuditLog audit, CancellationToken ct) =>
+        {
+            if (!IsAdmin(ctx))
+            {
+                return Forbidden();
+            }
+
+            var pkg = await elevation.PublishAsync(id, ct);
+            if (pkg is null)
+            {
+                return Results.BadRequest(new { error = "job not found, not finished, or has no DTED data to package" });
+            }
+
+            audit.Record(Actor(ctx), "elevation.package", elevation.Get(id)?.Name ?? id, pkg.Name);
+            return Results.Ok(new { package = pkg, job = elevation.Get(id) });
+        });
+
         // Delete the data package a finished job produced (record + blob when
         // unshared, same safety as the admin datapackages delete) and clear
         // the job's package reference so the UI stops offering it.
