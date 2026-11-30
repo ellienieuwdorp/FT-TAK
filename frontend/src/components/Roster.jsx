@@ -387,6 +387,7 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
   const [editing, setEditing] = useState(null); // { description, tool } | null
   const [busy, setBusy] = useState(false);
   const [itemQuery, setItemQuery] = useState(''); // Map Items search
+  const [mapOpen, setMapOpen] = useState(false); // Map Items collapsed by default
   // The roster's right-click menu asks us to open the inline editor (the form
   // is this component's local state, so the request arrives as a prop pulse).
   useEffect(() => {
@@ -512,80 +513,94 @@ function MissionRow({ m, detail, items, expanded, hidden, onToggleExpand, onTogg
           {detail?.description && <div className="mission__desc">{detail.description}</div>}
 
           {/* Map Items — the same full marker rows as the MARKERS tab
-              (go-to, broadcast, send, edit, delete) plus a search box and a
-              remove-from-mission action. */}
-          <div className="mission__cat-head">Map Items ({nMap})</div>
-          {mapItems == null ? (
-            <div className="mission__none">Loading items…</div>
-          ) : mapItems.length === 0 ? (
-            <div className="mission__none">No map items in this mission.</div>
-          ) : (
-            (() => {
-              const q = itemQuery.trim().toLowerCase();
-              const shown = q
-                ? mapItems.filter((f) =>
-                    (f.callsign || '').toLowerCase().includes(q) ||
-                    (f.uid || '').toLowerCase().includes(q) ||
-                    (f.type || '').toLowerCase().includes(q))
-                : mapItems;
-              return (
-                <>
-                  {mapItems.length > 5 && (
-                    <input
-                      className="field__input"
-                      type="search"
-                      placeholder={`Search ${m.name} items…`}
-                      value={itemQuery}
-                      onChange={(e) => setItemQuery(e.target.value)}
-                      style={{ margin: '2px 0 6px' }}
-                    />
-                  )}
-                  {q && shown.length === 0 && (
+              (go-to, broadcast, send, edit, delete) plus a remove action. The
+              search sits ABOVE a COLLAPSIBLE header (collapsed by default) so it
+              no longer reads as part of the header; typing auto-expands. */}
+          {(() => {
+            const list = Array.isArray(mapItems) ? mapItems : [];
+            const q = itemQuery.trim().toLowerCase();
+            const shown = q
+              ? list.filter((f) =>
+                  (f.callsign || '').toLowerCase().includes(q) ||
+                  (f.uid || '').toLowerCase().includes(q) ||
+                  (f.type || '').toLowerCase().includes(q))
+              : list;
+            const open = mapOpen || q.length > 0;
+            return (
+              <>
+                {list.length > 5 && (
+                  <input
+                    className="field__input"
+                    type="search"
+                    placeholder={`Search ${m.name} items…`}
+                    value={itemQuery}
+                    onChange={(e) => setItemQuery(e.target.value)}
+                    style={{ margin: '2px 0 6px' }}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="mission__cat-head"
+                  onClick={() => setMapOpen((o) => !o)}
+                  aria-expanded={open}
+                  style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, width: '100%', textAlign: 'left' }}
+                >
+                  <span aria-hidden="true" style={{ opacity: 0.7, fontSize: 10 }}>{open ? '▾' : '▸'}</span>
+                  Map Items ({nMap})
+                </button>
+                {open && (
+                  mapItems == null ? (
+                    <div className="mission__none">Loading items…</div>
+                  ) : list.length === 0 ? (
+                    <div className="mission__none">No map items in this mission.</div>
+                  ) : q && shown.length === 0 ? (
                     <div className="mission__none">No items match “{itemQuery}”.</div>
-                  )}
-                  {shown.map((f) =>
-                    renderItem ? (
-                      renderItem(f, {
-                        onMenu: (item, e) => onItemMenu?.(f, e),
-                        extraAction: {
-                          icon: '⊖',
-                          title: `Remove from ${m.name} (stays on the board)`,
-                          onClick: () => onRemoveItem(f),
-                        },
-                      })
-                    ) : (
-                      <div
-                        key={f.uid}
-                        className="mission__item"
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onItemMenu?.(f, e);
-                        }}
-                      >
-                        <span className="member__avatar obj-chip">
-                          <ObjectChip c={f} />
-                        </span>
-                        <div className="member__main">
-                          <div className="member__name">{f.callsign || f.uid}</div>
-                          <div className="member__meta">
-                            <span className="obj-row__type">{f.type || '—'}</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="obj-btn obj-btn--danger"
-                          title="Remove from mission"
-                          aria-label={`Remove ${f.callsign || f.uid} from ${m.name}`}
-                          onClick={() => onRemoveItem(f)}
+                  ) : (
+                    shown.map((f) =>
+                      renderItem ? (
+                        renderItem(f, {
+                          onMenu: (item, e) => onItemMenu?.(f, e),
+                          extraAction: {
+                            icon: '⊖',
+                            title: `Remove from ${m.name} (stays on the board)`,
+                            onClick: () => onRemoveItem(f),
+                          },
+                        })
+                      ) : (
+                        <div
+                          key={f.uid}
+                          className="mission__item"
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            onItemMenu?.(f, e);
+                          }}
                         >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                </>
-              );
-            })()
-          )}
+                          <span className="member__avatar obj-chip">
+                            <ObjectChip c={f} />
+                          </span>
+                          <div className="member__main">
+                            <div className="member__name">{f.callsign || f.uid}</div>
+                            <div className="member__meta">
+                              <span className="obj-row__type">{f.type || '—'}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="obj-btn obj-btn--danger"
+                            title="Remove from mission"
+                            aria-label={`Remove ${f.callsign || f.uid} from ${m.name}`}
+                            onClick={() => onRemoveItem(f)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )
+                    )
+                  )
+                )}
+              </>
+            );
+          })()}
 
           {/* Items the mission kept after their marker was deleted from the
               map — restorable individually or all at once. */}
