@@ -141,6 +141,8 @@ export default function DataPackages() {
     const res = await updateDataPackage(editing.id, {
       name: editing.name,
       groups: editing.groups || [],
+      installOnEnrollment: !!editing.installOnEnrollment,
+      installOnConnection: !!editing.installOnConnection,
     });
     if (res.ok) {
       setFeedback({ ok: true, msg: `Package ${editing.name} updated.` });
@@ -197,6 +199,18 @@ export default function DataPackages() {
           : '—';
       },
     },
+    {
+      key: 'autoinstall',
+      header: 'Auto-install',
+      render: (p) => {
+        const tags = [];
+        if (p.installOnEnrollment) tags.push('enroll');
+        if (p.installOnConnection) tags.push('connect');
+        return tags.length
+          ? <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{tags.map((t) => <span key={t} className="chip chip--brand">{t}</span>)}</span>
+          : '—';
+      },
+    },
     { key: 'createdAt', header: 'Created', render: (p) => dateTime(p.createdAt) },
     {
       key: 'actions',
@@ -216,6 +230,8 @@ export default function DataPackages() {
               id: p.id,
               name: p.name || '',
               groups: p.groups && p.groups.length ? [...p.groups] : (p.group ? [p.group] : []),
+              installOnEnrollment: !!p.installOnEnrollment,
+              installOnConnection: !!p.installOnConnection,
             })}
           >
             Edit
@@ -341,6 +357,25 @@ export default function DataPackages() {
               selected={editing.groups || []}
               onToggle={toggleEdit}
             />
+            <div style={{ marginTop: 4 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Auto-install (device profile)</div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!editing.installOnEnrollment}
+                  onChange={(e) => setEditing({ ...editing, installOnEnrollment: e.target.checked })}
+                />
+                Install on enrollment — pushed once in the profile ATAK fetches after cert enrollment
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer', marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={!!editing.installOnConnection}
+                  onChange={(e) => setEditing({ ...editing, installOnConnection: e.target.checked })}
+                />
+                Install on connection — pushed on connect, honouring ATAK&apos;s sync window
+              </label>
+            </div>
             <div className="form-actions">
               <button className="btn" type="submit" disabled={!editing.name.trim()}>
                 Save Changes

@@ -169,6 +169,12 @@ public static class AdminEndpoints
                 return Results.BadRequest(new { error = "name is required" });
             }
 
+            if ((req.InstallOnEnrollment == true || req.InstallOnConnection == true)
+                && req.Name.Trim().EndsWith("_CONFIG.zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { error = "a connection/_CONFIG package can't be installed on enrollment or connection" });
+            }
+
             var pkg = new DataPackage
             {
                 Id = NewId(),
@@ -178,6 +184,9 @@ public static class AdminEndpoints
                 MimeType = req.MimeType,
                 Groups = CleanGroups(req.Groups, req.Group),
                 CreatedAt = clock.UtcNow,
+                InstallOnEnrollment = req.InstallOnEnrollment ?? false,
+                InstallOnConnection = req.InstallOnConnection ?? false,
+                PublishTime = clock.UtcNow,
             };
             await store.AddAsync(pkg, ct);
             return Results.Created($"/api/datapackages/{pkg.Id}", pkg);
@@ -237,6 +246,7 @@ public static class AdminEndpoints
                 MimeType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
                 Groups = CleanGroups(formGroups, form["group"].ToString()),
                 CreatedAt = clock.UtcNow,
+                PublishTime = clock.UtcNow,
             };
             await store.AddAsync(pkg, ct);
             audit.Record(ctx.Items["username"] as string ?? "system", "package.upload", pkg.Name,
@@ -264,7 +274,7 @@ public static class AdminEndpoints
             return Results.File(path, pkg.MimeType ?? "application/octet-stream", pkg.Name);
         });
 
-        api.MapPut("/datapackages/{id}", async (string id, UpdateDataPackageRequest req, IAdminStore<DataPackage> store, CancellationToken ct) =>
+        api.MapPut("/datapackages/{id}", async (string id, UpdateDataPackageRequest req, IAdminStore<DataPackage> store, ISystemClock clock, CancellationToken ct) =>
         {
             var pkg = await store.GetAsync(id, ct);
             if (pkg is null)
@@ -281,6 +291,23 @@ public static class AdminEndpoints
             {
                 pkg.Groups = CleanGroups(req.Groups, req.Group);
                 pkg.Group = null; // migrate off the legacy single-group field
+            }
+
+            // Auto-install flags. The generated connection/_CONFIG package must
+            // never be pushed on enroll/connect — that would loop the enrollment.
+            var wantEnroll = req.InstallOnEnrollment ?? pkg.InstallOnEnrollment;
+            var wantConnect = req.InstallOnConnection ?? pkg.InstallOnConnection;
+            if ((wantEnroll || wantConnect)
+                && pkg.Name.EndsWith("_CONFIG.zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { error = "a connection/_CONFIG package can't be installed on enrollment or connection" });
+            }
+
+            if (wantEnroll != pkg.InstallOnEnrollment || wantConnect != pkg.InstallOnConnection)
+            {
+                pkg.InstallOnEnrollment = wantEnroll;
+                pkg.InstallOnConnection = wantConnect;
+                pkg.PublishTime = clock.UtcNow; // re-enter ATAK's syncSecago delta window
             }
 
             await store.UpdateAsync(pkg, ct);
@@ -401,13 +428,16 @@ internal sealed record UpdateMissionRequest(string? Description, string? Tool);
 
 internal sealed record UpdateFederationRequest(string? Name, string? Host, int? Port, string? Protocol, bool? Enabled);
 
-internal sealed record UpdateDataPackageRequest(string? Name, string? Group, List<string>? Groups);
+internal sealed record UpdateDataPackageRequest(
+    string? Name, string? Group, List<string>? Groups, bool? InstallOnEnrollment, bool? InstallOnConnection);
 
 internal sealed record UpdateRoleRequest(string? Description);
 
 internal sealed record CreateFederationRequest(string Name, string Host, int Port, string? Protocol, bool Enabled);
 
-internal sealed record CreateDataPackageRequest(string Name, string? Hash, long? SizeBytes, string? MimeType, string? Group, List<string>? Groups);
+internal sealed record CreateDataPackageRequest(
+    string Name, string? Hash, long? SizeBytes, string? MimeType, string? Group, List<string>? Groups,
+    bool? InstallOnEnrollment, bool? InstallOnConnection);
 
 internal sealed record CreateRoleRequest(string Name, string? Description);
 

@@ -32,8 +32,34 @@ same list.
 - **Download the whole package.** Served with its stored MIME type and name;
   uploads and downloads through this page are recorded in the audit log.
 - **Rename or re-scope a stored package** without re-uploading it (Edit).
+- **Auto-install a package on enrollment and/or connection** — push it into the
+  device profile ATAK fetches, so devices receive it without a manual download
+  (see below).
 - **Delete a package.** Removes the record; the blob on disk is deleted only
   when no other package record still references the same hash.
+
+## Auto-install on enrollment / connection
+
+A package can ride along in the **device profile** ATAK fetches automatically —
+once right after certificate enrollment, and/or on connect — so operators get
+your maps, certs or configs without hunting for a download. Open **Edit** on a
+package and tick:
+
+- **Install on enrollment** — bundled into the one-shot profile ATAK pulls from
+  `/Marti/api/tls/profile/enrollment` right after it enrolls a client
+  certificate. Use this for content every new device should start with.
+- **Install on connection** — bundled into the profile ATAK pulls on connect
+  (`/Marti/api/device/profile/connection`). It installs **once** per change, not
+  on every reconnect: flagging (or re-flagging) a package bumps its publish time
+  so it re-enters ATAK's `syncSecago` sync window, is delivered again, then
+  settles.
+
+Only packages the device's **teams** can see are delivered (the same RBAC group
+scope as the rest of the page — a public package reaches everyone). The package
+rides inside the profile as a nested mission package, so ATAK imports it
+recursively. The generated server-connection package (`*_CONFIG.zip`) is refused
+for either flag — auto-installing it would loop enrollment. Flagged packages show
+`enroll` / `connect` chips in the Auto-install column.
 
 ## API
 
@@ -45,7 +71,7 @@ same list.
 | GET | `/api/datapackages/{id}/download` | Download the stored package blob. |
 | GET | `/api/datapackages/{id}/contents` | List the entries inside the package zip. |
 | GET | `/api/datapackages/{id}/entry?path=…` | Download one entry out of the package zip. |
-| PUT | `/api/datapackages/{id}` | Rename and/or replace the package's team scope (`name`, `groups`). |
+| PUT | `/api/datapackages/{id}` | Rename, re-scope, or set the auto-install flags (`name`, `groups`, `installOnEnrollment`, `installOnConnection`). |
 | DELETE | `/api/datapackages/{id}` | Delete the record; the blob goes too once no record shares its hash. |
 
 All endpoints require an authenticated caller (bearer token or API key); the
@@ -59,3 +85,4 @@ and `GET /api/mapsources` (builder picker).
 - [Offline Maps](./offline-maps.md) — MBTiles exports that publish into this package list.
 - [Elevation](./elevation.md) — DTED (Digital Terrain Elevation Data) packages, also published here.
 - [Access Control](./access-control.md) — the teams that package group scoping refers to.
+- [Device Profiles](./device-profiles.md) — the preference entries delivered in the same profile as auto-installed packages.

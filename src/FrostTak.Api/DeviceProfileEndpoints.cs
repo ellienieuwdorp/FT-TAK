@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using FrostTak.Api.Security;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Options;
+using FrostTak.Domain.DataPackages;
 using FrostTak.Domain.Packages;
 using FrostTak.Domain.Profiles;
 using FrostTak.Infrastructure.Persistence;
@@ -38,6 +39,7 @@ public static class DeviceProfileEndpoints
         var enrollmentHandler = async (
             HttpContext ctx, HttpRequest request, DevCertificateAuthority ca,
             Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
+            Application.Admin.IAdminStore<DataPackage> dataPackages,
             Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
             Events.AuditLog audit, CancellationToken ct) =>
         {
@@ -45,26 +47,32 @@ public static class DeviceProfileEndpoints
             var entries = SelectProfiles(
                 repo.List().Where(p => p.Active && p.Enrollment && p.EudUid is null), groups, clientUid: null);
             var apks = packages.List().Where(p => p.InstallOnEnrollment).ToList();
+            // Data packages flagged install-on-enrollment, RBAC-scoped to the
+            // caller's groups (no syncSecago at enrollment — this is the one-shot
+            // first fetch). Mirrors OTS DataPackage.install_on_enrollment.
+            var dps = SelectDataPackages(
+                await dataPackages.ListAsync(ct), d => d.InstallOnEnrollment, cutoff: null, groups);
             // Server map sources ride along on enrollment (OTS: OTS_PROFILE_MAP_SOURCES)
             // so a freshly enrolled ATAK imports the same imagery the web map has.
             var maps = MapSourceEndpoints.Repository(options).List();
             app.Logger.LogInformation(
-                "Enrollment profile for groups [{Groups}]: {Entries} prefs, {Apks} APKs, {Maps} map sources",
-                string.Join(",", groups), entries.Count, apks.Count, maps.Count);
+                "Enrollment profile for groups [{Groups}]: {Entries} prefs, {Apks} APKs, {Dps} data packages, {Maps} map sources",
+                string.Join(",", groups), entries.Count, apks.Count, dps.Count, maps.Count);
             // HEAD is ATAK's existence probe; only audit the actual GET pull so the
             // trail reads one entry per real profile fetch.
             if (HttpMethods.IsGet(request.Method))
             {
                 audit.Record(ProfileActor(ctx, clientUid: null), "device.profile.enrollment", "device profile",
-                    $"{entries.Count} prefs, {apks.Count} APKs, {maps.Count} map sources");
+                    $"{entries.Count} prefs, {apks.Count} APKs, {dps.Count} data packages, {maps.Count} map sources");
             }
 
-            return ProfileZip(request, options, ca, entries, apks, packagesDir, maps);
+            return ProfileZip(request, options, ca, entries, apks, dps, packagesDir, maps);
         };
 
         var connectionHandler = async (
             HttpContext ctx, HttpRequest request, DevCertificateAuthority ca, ISystemClock clock,
             Application.Admin.IAdminStore<Domain.Access.GroupMember> groupMembers,
+            Application.Admin.IAdminStore<DataPackage> dataPackages,
             Microsoft.EntityFrameworkCore.IDbContextFactory<TakDbContext> dbf,
             Events.AuditLog audit, int? syncSecago, string? clientUid, CancellationToken ct) =>
         {
@@ -83,16 +91,21 @@ public static class DeviceProfileEndpoints
                 .Where(p => p.InstallOnConnection)
                 .Where(p => cutoff is null || p.PublishTime >= cutoff)
                 .ToList();
+            // Data packages flagged install-on-connection. Like APKs, they honour
+            // syncSecago (via PublishTime) so a large bundle installs once rather
+            // than re-importing on every reconnect. RBAC-scoped to the caller.
+            var dps = SelectDataPackages(
+                await dataPackages.ListAsync(ct), d => d.InstallOnConnection, cutoff, groups);
             app.Logger.LogInformation(
-                "Connection profile for {ClientUid} (secago {Secago}, groups [{Groups}]): {Entries} prefs, {Apks} APKs",
-                clientUid ?? "?", syncSecago ?? -1, string.Join(",", groups), entries.Count, apks.Count);
+                "Connection profile for {ClientUid} (secago {Secago}, groups [{Groups}]): {Entries} prefs, {Apks} APKs, {Dps} data packages",
+                clientUid ?? "?", syncSecago ?? -1, string.Join(",", groups), entries.Count, apks.Count, dps.Count);
             if (HttpMethods.IsGet(request.Method))
             {
                 audit.Record(ProfileActor(ctx, clientUid), "device.profile.connection", "device profile",
-                    $"{entries.Count} prefs, {apks.Count} APKs");
+                    $"{entries.Count} prefs, {apks.Count} APKs, {dps.Count} data packages");
             }
 
-            return ProfileZip(request, options, ca, entries, apks, packagesDir, maps: []);
+            return ProfileZip(request, options, ca, entries, apks, dps, packagesDir, maps: []);
         };
 
         app.MapMethods("/Marti/api/tls/profile/enrollment", ["GET", "HEAD"], enrollmentHandler);
@@ -400,12 +413,73 @@ public static class DeviceProfileEndpoints
             .ToList();
     }
 
+    /// <summary>
+    /// Pick the data packages flagged for this profile kind, within ATAK's
+    /// <c>syncSecago</c> window (<paramref name="cutoff"/>; null = no window),
+    /// that the caller's groups may see. Packages with no stored blob are skipped.
+    /// </summary>
+    private static List<DataPackage> SelectDataPackages(
+        IEnumerable<DataPackage> all, Func<DataPackage, bool> flagged,
+        DateTimeOffset? cutoff, IReadOnlySet<string> callerGroups) =>
+        all.Where(flagged)
+            .Where(d => !string.IsNullOrEmpty(d.Hash))
+            .Where(d => cutoff is null || d.PublishTime >= cutoff)
+            .Where(d => CallerGroups.CanSee(d.AssignedGroups, callerGroups))
+            .ToList();
+
+    /// <summary>
+    /// A unique, ATAK-importable file name for a data package inside the profile
+    /// zip: the package's own name, sanitised and forced to a <c>.zip</c>
+    /// extension, with a numeric suffix if two packages would otherwise collide.
+    /// </summary>
+    private static string UniqueZipName(DataPackage dp, HashSet<string> used)
+    {
+        var raw = string.IsNullOrWhiteSpace(dp.Name) ? dp.Hash! : dp.Name;
+        var cleaned = string.Concat(raw.Select(c =>
+            char.IsLetterOrDigit(c) || c is '.' or '-' or '_' or ' ' ? c : '_')).Trim();
+        if (cleaned.Length == 0)
+        {
+            cleaned = dp.Hash!;
+        }
+
+        if (!cleaned.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            cleaned += ".zip";
+        }
+
+        var name = cleaned;
+        var stem = name[..^4]; // strip ".zip"
+        var n = 2;
+        while (!used.Add(name))
+        {
+            name = $"{stem}-{n++}.zip";
+        }
+
+        return name;
+    }
+
     private static IResult ProfileZip(
         HttpRequest request, FtTakOptions options, DevCertificateAuthority ca,
-        IReadOnlyList<DeviceProfile> entries, IReadOnlyList<ProductPackage> apks, string packagesDir,
+        IReadOnlyList<DeviceProfile> entries, IReadOnlyList<ProductPackage> apks,
+        IReadOnlyList<DataPackage> dataPackages, string packagesDir,
         IReadOnlyList<Domain.Maps.MapSource> maps)
     {
         var host = !string.IsNullOrWhiteSpace(options.BaseHostname) ? options.BaseHostname : request.Host.Host;
+
+        // Resolve unique, ATAK-importable (.zip) entry names for the bundled data
+        // packages once, so the manifest and the zip body agree on filenames.
+        var dpDir = Path.Combine(options.DataDir, "datapackages");
+        var dpEntries = new List<(DataPackage Dp, string Entry)>();
+        var dpNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dp in dataPackages)
+        {
+            // Only reference blobs actually present on disk, so the manifest never
+            // lists a content entry the zip body doesn't carry.
+            if (!string.IsNullOrEmpty(dp.Hash) && File.Exists(Path.Combine(dpDir, dp.Hash)))
+            {
+                dpEntries.Add((dp, UniqueZipName(dp, dpNames)));
+            }
+        }
 
         var pref = new StringBuilder();
         pref.Append("<?xml version='1.0' standalone='yes'?><preferences>");
@@ -453,6 +527,10 @@ public static class DeviceProfileEndpoints
         {
             manifest.Append($"<Content ignore=\"false\" zipEntry=\"{Folder}/{X(apk.FileName)}\"/>");
         }
+        foreach (var (_, entry) in dpEntries)
+        {
+            manifest.Append($"<Content ignore=\"false\" zipEntry=\"{Folder}/{X(entry)}\"/>");
+        }
 
         var mapEntries = new List<(string Entry, string Xml)>();
         foreach (var m in maps)
@@ -491,6 +569,17 @@ public static class DeviceProfileEndpoints
                 if (File.Exists(path))
                 {
                     zip.CreateEntryFromFile(path, $"{Folder}/{apk.FileName}");
+                }
+            }
+            // Each flagged data package is embedded whole (it is itself a mission
+            // package zip); ATAK recursively imports the nested package. The blob
+            // is stored content-addressed under its hash on disk.
+            foreach (var (dp, entry) in dpEntries)
+            {
+                var path = Path.Combine(options.DataDir, "datapackages", dp.Hash!);
+                if (File.Exists(path))
+                {
+                    zip.CreateEntryFromFile(path, $"{Folder}/{entry}");
                 }
             }
         }

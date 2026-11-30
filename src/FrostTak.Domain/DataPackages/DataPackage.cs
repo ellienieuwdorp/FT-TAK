@@ -29,6 +29,28 @@ public sealed class DataPackage
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>
+    /// Auto-install this package into the device profile ATAK fetches right after
+    /// certificate enrollment (<c>/Marti/api/tls/profile/enrollment</c>). Mirrors
+    /// the APK <see cref="FrostTak.Domain.Packages.ProductPackage.InstallOnEnrollment"/>.
+    /// </summary>
+    public bool InstallOnEnrollment { get; set; }
+
+    /// <summary>
+    /// Auto-install this package into the connection profile ATAK fetches on
+    /// connect (<c>/Marti/api/device/profile/connection</c>). Honours ATAK's
+    /// <c>syncSecago</c> window (via <see cref="PublishTime"/>) so a large map
+    /// bundle installs once, not on every reconnect.
+    /// </summary>
+    public bool InstallOnConnection { get; set; }
+
+    /// <summary>
+    /// When the install flags were last (re)published. Bumped when an admin
+    /// toggles an install flag so the package re-enters ATAK's <c>syncSecago</c>
+    /// delta window and is re-pushed once. Defaults to <see cref="CreatedAt"/>.
+    /// </summary>
+    public DateTimeOffset PublishTime { get; set; }
+
     /// <summary>The effective group set — <see cref="Groups"/>, or the legacy single <see cref="Group"/>.</summary>
     public IReadOnlyList<string> AssignedGroups =>
         Groups is { Count: > 0 } ? Groups
