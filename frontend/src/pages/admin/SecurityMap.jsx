@@ -27,6 +27,8 @@ import {
   getCerts,
   revokeCert,
   unrevokeCert,
+  revokeCerts,
+  unrevokeCerts,
   deleteCert,
   deleteEud,
 } from '../../api.js';
@@ -63,6 +65,7 @@ export default function SecurityMap() {
   const [certs, setCerts] = useState(null);
   const [view, setView] = useState('user');
   const [filter, setFilter] = useState(null); // 'unowned' | 'unbound' | 'revoked'
+  const [certSel, setCertSel] = useState(() => new Set()); // serials ticked for mass revoke
   const [focus, setFocus] = useState(null); // { type, id, n } — transient highlight
   const location = useLocation();
   const navigate = useNavigate();
@@ -194,6 +197,30 @@ export default function SecurityMap() {
       // eslint-disable-next-line no-alert
       window.alert(res.body?.error || 'Action failed.');
     }
+  };
+
+  const bulkRevoke = async () => {
+    const serials = [...certSel];
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`)) return;
+    const res = await revokeCerts(serials);
+    if (res.ok) {
+      const dropped = res.body?.connectionsDropped ?? 0;
+      // eslint-disable-next-line no-alert
+      window.alert(`Revoked ${res.body?.revoked ?? serials.length} — dropped ${dropped} live connection${dropped === 1 ? '' : 's'}.`);
+      setCertSel(new Set());
+      load();
+    } else {
+      // eslint-disable-next-line no-alert
+      window.alert(res.body?.error || 'Mass revoke failed.');
+    }
+  };
+
+  const bulkRestore = async () => {
+    const res = await unrevokeCerts([...certSel]);
+    if (res.ok) { setCertSel(new Set()); load(); }
+    // eslint-disable-next-line no-alert
+    else window.alert(res.body?.error || 'Mass restore failed.');
   };
 
   const removeCert = async (c) => {
@@ -486,7 +513,37 @@ export default function SecurityMap() {
   };
 
   const renderByCert = () => {
+    const list = certRows ?? [];
+    const allSel = list.length > 0 && list.every((c) => certSel.has(c.serialNumber));
+    const someSel = certSel.size > 0 && !allSel;
+    const toggleOne = (serial) => setCertSel((prev) => {
+      const next = new Set(prev);
+      if (next.has(serial)) next.delete(serial); else next.add(serial);
+      return next;
+    });
+    const toggleAll = () => setCertSel(allSel ? new Set() : new Set(list.map((c) => c.serialNumber)));
+
     const columns = [
+      {
+        key: 'select',
+        header: (
+          <input
+            type="checkbox"
+            checked={allSel}
+            ref={(el) => { if (el) el.indeterminate = someSel; }}
+            onChange={toggleAll}
+            aria-label="Select all certificates"
+          />
+        ),
+        render: (c) => (
+          <input
+            type="checkbox"
+            checked={certSel.has(c.serialNumber)}
+            onChange={() => toggleOne(c.serialNumber)}
+            aria-label={`Select ${c.commonName}`}
+          />
+        ),
+      },
       {
         key: 'commonName',
         header: 'Common Name',
@@ -517,6 +574,14 @@ export default function SecurityMap() {
     ];
     return (
       <Panel title={`Certificates · ${certRows?.length ?? 0}`}>
+        {certSel.size > 0 && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+            <span className="page-head__sub">{certSel.size} selected</span>
+            <button type="button" className="btn btn--sm" onClick={bulkRevoke}>Revoke selected</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={bulkRestore}>Restore selected</button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setCertSel(new Set())}>Clear</button>
+          </div>
+        )}
         <DataTable
           columns={columns}
           rows={certRows}

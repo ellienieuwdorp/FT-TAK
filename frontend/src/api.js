@@ -1173,6 +1173,11 @@ export function getMapStudioSources() {
   return getJson('/mapstudio/sources');
 }
 
+/** Build-agent (mapbuilder sidecar) liveness: { online, lastContact, ageSeconds, building }. */
+export function getMapStudioAgent() {
+  return getJson('/mapstudio/agent');
+}
+
 /** Vector-tile build jobs. */
 export function getMapBuilds() {
   return getJson('/mapstudio/jobs');
@@ -1210,6 +1215,21 @@ export function publishMapPackage(name) {
 /** Publish (if needed) + attach the package to a mission → { mission, package }. */
 export function attachMapPackageToMission(name, mission) {
   return sendJson('POST', `/mapstudio/packages/${encodeURIComponent(name)}/mission`, { mission });
+}
+
+/** Tile-access token that locks Map Studio tiles/descriptor to our devices → { token, enabled }. */
+export function getTileToken() {
+  return getJson('/mapstudio/tiletoken');
+}
+
+/** Mint a new tile-access token (enables the lock) → { token, enabled }. */
+export function regenerateTileToken() {
+  return sendJson('POST', '/mapstudio/tiletoken/regenerate');
+}
+
+/** Clear the tile-access token (tiles open again) → { token:'', enabled:false }. */
+export function clearTileToken() {
+  return sendJson('DELETE', '/mapstudio/tiletoken');
 }
 
 /** Register a video stream; returns the created stream. */
@@ -1450,6 +1470,17 @@ export function revokeCert(serial) {
 /** Restore a previously revoked certificate. */
 export function unrevokeCert(serial) {
   return sendJson('POST', `/certs/${encodeURIComponent(serial)}/unrevoke`);
+}
+
+/** Mass-revoke certs by serial in one call. One CRL rebuild for the whole batch;
+ * returns { revoked, connectionsDropped }. */
+export function revokeCerts(serials) {
+  return sendJson('POST', '/certs/revoke', { serials });
+}
+
+/** Mass-restore (unrevoke) certs by serial. Returns { unrevoked }. */
+export function unrevokeCerts(serials) {
+  return sendJson('POST', '/certs/unrevoke', { serials });
 }
 
 /**

@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import Panel from './Panel.jsx';
 import DataTable from './DataTable.jsx';
 import { Field } from './Field.jsx';
-import { getCerts, issueCert, revokeCert, unrevokeCert } from '../api.js';
+import { getCerts, issueCert, revokeCert, unrevokeCert, revokeCerts, unrevokeCerts } from '../api.js';
 import { dateTime } from '../format.js';
 
 function downloadPfx(commonName, base64) {
@@ -43,6 +43,7 @@ export default function CertificatesPanel({ compact = false }) {
   const [cn, setCn] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [selected, setSelected] = useState(() => new Set()); // serials ticked for mass actions
 
   const load = async () => {
     const d = await getCerts();
@@ -99,6 +100,63 @@ export default function CertificatesPanel({ compact = false }) {
     ),
   };
 
+  // ---- multi-select for mass revoke/restore ----
+  const rows = data?.issued ?? [];
+  const allSelected = rows.length > 0 && rows.every((c) => selected.has(c.serialNumber));
+  const someSelected = selected.size > 0 && !allSelected;
+
+  const toggleOne = (serial) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(serial)) next.delete(serial); else next.add(serial);
+    return next;
+  });
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(rows.map((c) => c.serialNumber)));
+
+  const bulkRevoke = async () => {
+    const serials = [...selected];
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Revoke ${serials.length} certificate${serials.length === 1 ? '' : 's'}? This drops their live connections and blocks reconnection.`)) return;
+    const res = await revokeCerts(serials);
+    if (res.ok) {
+      const dropped = res.body?.connectionsDropped ?? 0;
+      // eslint-disable-next-line no-alert
+      window.alert(`Revoked ${res.body?.revoked ?? serials.length} — dropped ${dropped} live connection${dropped === 1 ? '' : 's'}.`);
+      setSelected(new Set());
+      load();
+    } else {
+      // eslint-disable-next-line no-alert
+      window.alert(res.body?.error || 'Mass revoke failed.');
+    }
+  };
+
+  const bulkRestore = async () => {
+    const res = await unrevokeCerts([...selected]);
+    if (res.ok) { setSelected(new Set()); load(); }
+    // eslint-disable-next-line no-alert
+    else window.alert(res.body?.error || 'Mass restore failed.');
+  };
+
+  const selectColumn = {
+    key: 'select',
+    header: (
+      <input
+        type="checkbox"
+        checked={allSelected}
+        ref={(el) => { if (el) el.indeterminate = someSelected; }}
+        onChange={toggleAll}
+        aria-label="Select all certificates"
+      />
+    ),
+    render: (c) => (
+      <input
+        type="checkbox"
+        checked={selected.has(c.serialNumber)}
+        onChange={() => toggleOne(c.serialNumber)}
+        aria-label={`Select ${c.commonName}`}
+      />
+    ),
+  };
+
   return (
     <Panel title="Certificate Authority">
       <div style={{ marginBottom: 16 }}>
@@ -138,7 +196,15 @@ export default function CertificatesPanel({ compact = false }) {
 
       {!compact && (
         <div style={{ marginTop: 16 }}>
-          <DataTable columns={[...COLUMNS, revokeColumn]} rows={data?.issued ?? null} empty="No certificates issued yet." />
+          {selected.size > 0 && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+              <span className="page-head__sub">{selected.size} selected</span>
+              <button type="button" className="btn btn--sm" onClick={bulkRevoke}>Revoke selected</button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={bulkRestore}>Restore selected</button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setSelected(new Set())}>Clear</button>
+            </div>
+          )}
+          <DataTable columns={[selectColumn, ...COLUMNS, revokeColumn]} rows={data?.issued ?? null} empty="No certificates issued yet." />
         </div>
       )}
     </Panel>

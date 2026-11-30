@@ -176,6 +176,50 @@ public static class SecurityEndpoints
             return Results.Ok(new { revoked = false, serialNumber = cert.SerialNumber });
         });
 
+        // Bulk revoke / restore (mass actions from the console). The CRL rebuild
+        // and revocation refresh run ONCE for the whole batch, not per cert, and
+        // the dropped-connection counts are summed. Unknown/already-in-state
+        // serials are skipped silently so a partial selection still succeeds.
+        api.MapPost("/certs/revoke", async (
+            BulkCertRequest req, DevCertificateAuthority ca, IAdminStore<IssuedCertificate> certs,
+            ICertificateRevocationService revocation, IConnectionRegistry registry, ISystemClock clock,
+            CancellationToken ct) =>
+        {
+            var all = (await certs.ListAsync(ct)).ToList();
+            var targets = Select(all, req.Serials);
+            var dropped = 0;
+            foreach (var cert in targets)
+            {
+                if (!cert.Revoked)
+                {
+                    cert.Revoked = true;
+                    cert.RevokedAt = clock.UtcNow;
+                    await certs.UpdateAsync(cert, ct);
+                }
+                dropped += registry.DisconnectBySerial(cert.SerialNumber);
+            }
+            await revocation.RefreshAsync(ct);
+            RebuildCrl(ca, all, clock);
+            return Results.Ok(new { revoked = targets.Count, connectionsDropped = dropped });
+        });
+
+        api.MapPost("/certs/unrevoke", async (
+            BulkCertRequest req, DevCertificateAuthority ca, IAdminStore<IssuedCertificate> certs,
+            ICertificateRevocationService revocation, ISystemClock clock, CancellationToken ct) =>
+        {
+            var all = (await certs.ListAsync(ct)).ToList();
+            var targets = Select(all, req.Serials);
+            foreach (var cert in targets.Where(c => c.Revoked))
+            {
+                cert.Revoked = false;
+                cert.RevokedAt = null;
+                await certs.UpdateAsync(cert, ct);
+            }
+            await revocation.RefreshAsync(ct);
+            RebuildCrl(ca, all, clock);
+            return Results.Ok(new { unrevoked = targets.Count });
+        });
+
         // Delete an issued-cert record. Only revoked or expired certs may be
         // deleted: removing an ACTIVE cert's row would leave a certificate that
         // still passes the mTLS handshake with no trace in the registry.
@@ -361,6 +405,19 @@ public static class SecurityEndpoints
             all.Where(c => c.Revoked).Select(c => (c.SerialNumber, clock.UtcNow)),
             clock.UtcNow);
 
+    // The certs in `all` matching any requested serial (normalized) or record id.
+    private static List<IssuedCertificate> Select(List<IssuedCertificate> all, List<string>? serials)
+    {
+        if (serials is null || serials.Count == 0)
+        {
+            return [];
+        }
+
+        var norm = serials.Select(ConnectionRegistry.Normalize).ToHashSet();
+        var ids = serials.ToHashSet(StringComparer.Ordinal);
+        return all.Where(c => norm.Contains(ConnectionRegistry.Normalize(c.SerialNumber)) || ids.Contains(c.Id)).ToList();
+    }
+
     private static string NormalizeRole(string? role) => role switch
     {
         "administrator" => "administrator",
@@ -374,6 +431,8 @@ internal sealed record CreateUserRequest(string Username, string? DisplayName, s
 internal sealed record SetPasswordRequest(string Password);
 
 internal sealed record IssueCertRequest(string CommonName, string? Username = null);
+
+internal sealed record BulkCertRequest(List<string>? Serials);
 
 internal sealed record CreateAdminRequest(string Username, string? DisplayName, string? Password);
 
