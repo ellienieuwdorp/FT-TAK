@@ -265,6 +265,7 @@ builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, F
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.AcmeRenewalJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeAuditLogJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeServerLogsJobRunner>();
+builder.Services.AddSingleton<FrostTak.Api.HostedServices.IScheduledJobRunner, FrostTak.Api.HostedServices.PurgeTempFilesJobRunner>();
 builder.Services.AddSingleton<FrostTak.Api.HostedServices.JobRegistry>();
 builder.Services.AddHostedService<FrostTak.Api.HostedServices.JobSchedulerService>();
 builder.Services.AddHostedService<TakTcpListenerService>();
@@ -697,6 +698,8 @@ static async Task SeedDefaultsAsync(IServiceProvider services)
             "Deletes audit-trail and server-event records older than N days", 1440, 30),
         ("purge-server-logs", "Purge buffered server logs", "purge_server_logs",
             "Drops admin-Logs ring-buffer lines older than N days (the ring also caps itself by count)", 1440, 7),
+        ("purge-temp-files", "Purge orphaned temp files", "purge_temp_files",
+            "Removes staging files (.tmp/.warp) left by a crashed data-package, tile or elevation write — only when old enough to be certainly orphaned (≥2h)", 360, 0),
     })
     {
         if (await jobs.GetAsync(id, CancellationToken.None) is null)

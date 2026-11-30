@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
+using FrostTak.Application.Options;
 using FrostTak.Application.Ports;
 using FrostTak.Domain.Jobs;
 using FrostTak.Infrastructure.Persistence;
@@ -90,6 +91,89 @@ public sealed class PurgeServerLogsJobRunner(InMemoryLogSink sink, ISystemClock 
         var days = Math.Max(1, job.ParamDays ?? 7);
         var dropped = sink.PurgeOlderThan(clock.UtcNow.AddDays(-days));
         return Task.FromResult($"dropped {dropped} buffered log line(s) older than {days}d");
+    }
+}
+
+/// <summary>
+/// Sweeps orphaned staging files left behind when a write died mid-flight — the
+/// write-then-rename temp files under datapackages / tiles / elevation
+/// (<c>.tmp-*</c> package zips, <c>*.tmp*</c> cache tiles, <c>.warp-*</c> GDAL
+/// scratch). These are normally moved or deleted in-process; a crash orphans
+/// them. Only files older than a conservative age are removed (packages/tiles
+/// are written in seconds, the longest op is a minutes-long GDAL warp), so an
+/// in-flight build is never touched. The Map Studio sidecar cleans its own
+/// <c>work/</c> dirs, so those are left to it.
+/// </summary>
+public sealed class PurgeTempFilesJobRunner(
+    FtTakOptions options, ISystemClock clock, ILogger<PurgeTempFilesJobRunner> logger) : IScheduledJobRunner
+{
+    public string Kind => "purge_temp_files";
+
+    public Task<string> RunAsync(ScheduledJob job, CancellationToken ct)
+    {
+        // Floor the threshold at 2h regardless of ParamDays so we never race a
+        // build; an admin can raise ParamDays for an even more cautious sweep.
+        var maxAge = TimeSpan.FromHours(Math.Max(2.0, (job.ParamDays ?? 0) * 24.0));
+        var cutoff = clock.UtcNow.UtcDateTime - maxAge;
+
+        var targets = new (string Dir, string[] Globs)[]
+        {
+            (Path.Combine(options.DataDir, "datapackages"), [".tmp-*"]),
+            (Path.Combine(options.DataDir, "tiles"), ["*.tmp*"]),
+            (Path.Combine(options.DataDir, "elevation"), [".warp-*", "*.tmp*"]),
+        };
+
+        long removed = 0, bytes = 0;
+        foreach (var (dir, globs) in targets)
+        {
+            if (!Directory.Exists(dir))
+            {
+                continue;
+            }
+
+            foreach (var glob in globs)
+            {
+                IEnumerable<string> files;
+                try
+                {
+                    files = Directory.EnumerateFiles(dir, glob, SearchOption.AllDirectories);
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+
+                foreach (var file in files)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        if (info.LastWriteTimeUtc >= cutoff)
+                        {
+                            continue;
+                        }
+
+                        var len = info.Length;
+                        File.Delete(file);
+                        removed++;
+                        bytes += len;
+                    }
+                    catch (IOException)
+                    {
+                        // in use or vanished — skip
+                    }
+                }
+            }
+        }
+
+        if (removed > 0)
+        {
+            logger.LogInformation(
+                "Temp-file sweep removed {Count} orphaned staging file(s), {Mb} MB", removed, bytes / 1024 / 1024);
+        }
+
+        return Task.FromResult($"removed {removed} orphaned temp file(s), {bytes / 1024 / 1024} MB");
     }
 }
 
