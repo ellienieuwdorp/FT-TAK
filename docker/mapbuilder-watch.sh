@@ -125,12 +125,26 @@ while true; do
           java "-Xmx${MAPBUILDER_XMX:-2g}" -jar /planetiler.jar \
           --area="$area" --download --only_layers=building \
           --minzoom="$minz" --maxzoom="$maxz" \
+          ${bounds:+--bounds="$bounds"} \
           --output="$tmpout" --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
         rc=$?
         if [ "$rc" = 0 ]; then
           extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | grep -i "$area" | head -n1)
           [ -z "$extract" ] && extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | head -n1)
           if [ -n "$extract" ]; then
+            # A bounds box also clips the raw extract before extrusion — the
+            # regional .osm.pbf can be huge, and without this the 3D Tiles
+            # output always covered the WHOLE region regardless of the box
+            # (buildings3d.py itself has no bbox option, it extrudes everything
+            # it's handed).
+            if [ -n "$bounds" ] && command -v osmium >/dev/null 2>&1; then
+              status running "$id" "clipping extract to the box"
+              if osmium extract -b "$bounds" -o "$WORK/$id/clip.osm.pbf" --overwrite "$extract" >> "$log" 2>&1; then
+                extract="$WORK/$id/clip.osm.pbf"
+              else
+                echo "bbox clip failed, extruding the whole region instead" >> "$log"
+              fi
+            fi
             status running "$id" "extruding buildings to 3D Tiles"
             mkdir -p "$OUT3D" "$WORK/$id/3d"
             "${PY3D:-python3}" /buildings3d.py "$extract" "$WORK/$id/3d" \

@@ -24,6 +24,16 @@ const DTED_LEVELS = [
 
 const GENERATE_VALUE = '__generate__';
 
+// A handful of common Geofabrik regions as presets; any valid Geofabrik path
+// (e.g. "europe/netherlands") also works typed into the field. "planet" is the
+// EXPLICIT whole-world source (~90GB download + a long build) — deliberately a
+// typed/selected choice so a bounds box never pulls it by accident. Shared with
+// Map Studio's own "Generate map" form (MapStudio.jsx) — one preset list.
+export const REGION_PRESETS = [
+  '', 'monaco', 'netherlands', 'belgium', 'great-britain', 'ireland-and-northern-ireland',
+  'france', 'germany', 'switzerland', 'us/california', 'us/new-york', 'planet',
+];
+
 export const mb = (bytes) => (bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes === 0 ? '0 B' : '—');
 
 /** Multi-select team/group picker (checkbox list). Empty = public. */
@@ -103,6 +113,7 @@ export default function OfflinePackageForm({
   const [genOpen, setGenOpen] = useState(false);
   const [genName, setGenName] = useState('');
   const [genRegion, setGenRegion] = useState('');
+  const [genScoped, setGenScoped] = useState(true); // clip the build to this area's box
   const [genBusy, setGenBusy] = useState(false);
   const [genStatus, setGenStatus] = useState(null); // { ok, msg } | null
   const genPollRef = useRef(null);
@@ -189,7 +200,7 @@ export default function OfflinePackageForm({
       minZoom: 13, maxZoom: 14,
       format: '3dbuildings',
     };
-    if (bboxValid) req.bounds = `${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}`;
+    if (genScoped && bboxValid) req.bounds = `${bbox.minLon},${bbox.minLat},${bbox.maxLon},${bbox.maxLat}`;
     const res = await createMapBuild(req);
     if (!res.ok) {
       setGenBusy(false);
@@ -267,9 +278,31 @@ export default function OfflinePackageForm({
         {genOpen && (
           <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Field label="New package name" value={genName} onChange={setGenName} placeholder="ao-buildings" disabled={genBusy} />
-            <Field label="Region (Geofabrik)" value={genRegion} onChange={setGenRegion} placeholder="netherlands, germany, europe/netherlands…" disabled={genBusy} />
+            <label className="field">
+              <span className="field__label">Region (Geofabrik) — the data source</span>
+              <input
+                className="field__input"
+                list="offline-pkg-regions"
+                value={genRegion}
+                onChange={(e) => setGenRegion(e.target.value)}
+                placeholder="netherlands, germany, europe/netherlands…"
+                disabled={genBusy}
+              />
+              <datalist id="offline-pkg-regions">
+                {REGION_PRESETS.filter(Boolean).map((r) => <option key={r} value={r} />)}
+              </datalist>
+            </label>
+            {bboxValid && (
+              <CheckField
+                label="Scope to this area's box"
+                checked={genScoped}
+                onChange={setGenScoped}
+              />
+            )}
             <span className="panel__note" style={{ margin: 0 }}>
-              {bboxValid ? "Clipped to this area's box automatically." : 'Needs a Geofabrik region as the data source; large regions take minutes.'}
+              {bboxValid
+                ? (genScoped ? "Clipped to this area's box — only buildings inside it are extruded." : 'Building the WHOLE region — large regions take minutes and a lot of disk.')
+                : 'Needs a Geofabrik region as the data source; large regions take minutes.'}
             </span>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <button type="button" className="btn btn--sm" disabled={genBusy} onClick={startGenerate}>

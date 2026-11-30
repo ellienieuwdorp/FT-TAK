@@ -7,7 +7,7 @@ FROM eclipse-temurin:21-jre
 
 ARG PLANETILER_VERSION=0.8.3
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      jq curl ca-certificates python3 python3-venv python3-pip \
+      jq curl ca-certificates python3 python3-venv python3-pip osmium-tool \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL -o /planetiler.jar \
        "https://github.com/onthegomap/planetiler/releases/download/v${PLANETILER_VERSION}/planetiler.jar" \

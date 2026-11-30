@@ -10,6 +10,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import { useConfirm } from '../../components/ConfirmDialog.jsx';
+import { REGION_PRESETS } from '../../components/OfflinePackageForm.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
@@ -17,15 +18,6 @@ import {
   getTileToken, regenerateTileToken, clearTileToken,
   getMapPackages3d, downloadMapPackage3d, publishMapPackage3d,
 } from '../../api.js';
-
-// A handful of common Geofabrik regions as presets; any valid Geofabrik path
-// (e.g. "europe/netherlands") also works typed into the field. "planet" is the
-// EXPLICIT whole-world source (~90GB download + a long build) — deliberately a
-// typed/selected choice so a bounds box never pulls it by accident.
-const REGION_PRESETS = [
-  '', 'monaco', 'netherlands', 'belgium', 'great-britain', 'ireland-and-northern-ireland',
-  'france', 'germany', 'switzerland', 'us/california', 'us/new-york', 'planet',
-];
 
 const fmtBytes = (n) => {
   const v = Number(n) || 0;
