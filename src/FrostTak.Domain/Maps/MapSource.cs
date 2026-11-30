@@ -29,5 +29,13 @@ public sealed class MapSource
     /// <summary>Seeded built-in (default basemap) vs user-added.</summary>
     public bool BuiltIn { get; set; }
 
+    /// <summary>
+    /// Bundle this source into the ATAK enrollment profile zip (subject to the
+    /// server-wide <c>EnrollmentOptions.DeployMapSources</c> switch). On by
+    /// default; turn off per-source to keep a one-off/test basemap out of
+    /// every EUD's enrollment bundle.
+    /// </summary>
+    public bool InstallOnEnrollment { get; set; } = true;
+
     public DateTimeOffset CreatedAt { get; set; }
 }

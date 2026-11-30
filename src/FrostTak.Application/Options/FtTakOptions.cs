@@ -155,6 +155,16 @@ public sealed class EnrollmentOptions
     public int SecureApiPort { get; set; } = 8443;
 
     /// <summary>
+    /// Bundle server map sources into the enrollment profile zip so a freshly
+    /// enrolled ATAK imports the same imagery the web map has. On by default;
+    /// turn off if you'd rather EUDs pick up basemaps some other way (e.g. a
+    /// data package) and not have the enrollment bundle grow with every
+    /// custom source added. Individual sources can also opt out via
+    /// <c>MapSource.InstallOnEnrollment</c>.
+    /// </summary>
+    public bool DeployMapSources { get; set; } = true;
+
+    /// <summary>
     /// Certificate served on the enrollment listener: <c>public</c> (the
     /// Let's Encrypt/uploaded certificate when one is loaded, falling back to
     /// the FT-TAK CA) or <c>selfsigned</c> (always the FT-TAK CA cert).

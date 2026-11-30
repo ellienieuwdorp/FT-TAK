@@ -115,6 +115,27 @@ public static class MapSourceEndpoints
             return m is null ? Results.NotFound() : Results.Text(BuildXml(m), "application/xml");
         });
 
+        // Patch a source's enrollment flag (e.g. opt a one-off basemap out of
+        // every EUD's enrollment bundle without deleting it).
+        api.MapPut("/mapsources/{id}", (string id, UpdateMapSourceRequest req) =>
+        {
+            var updated = repo.Update(m => m.Id == id, m =>
+            {
+                if (req.InstallOnEnrollment is { } install)
+                {
+                    m.InstallOnEnrollment = install;
+                }
+
+                return m;
+            });
+            if (!updated)
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Ok(ToDto(repo.List().First(m => m.Id == id)));
+        });
+
         api.MapDelete("/mapsources/{id}", (string id) =>
         {
             var m = repo.List().FirstOrDefault(m => m.Id == id);
@@ -285,6 +306,7 @@ public static class MapSourceEndpoints
         tileType = m.TileType,
         backgroundColor = m.BackgroundColor,
         builtIn = m.BuiltIn,
+        installOnEnrollment = m.InstallOnEnrollment,
         createdAt = m.CreatedAt,
     };
 
@@ -330,3 +352,5 @@ public static class MapSourceEndpoints
 }
 
 internal sealed record MapSourceRequest(string? Name, string? Url, int? MinZoom, int? MaxZoom, string? TileType, string? BackgroundColor);
+
+internal sealed record UpdateMapSourceRequest(bool? InstallOnEnrollment);

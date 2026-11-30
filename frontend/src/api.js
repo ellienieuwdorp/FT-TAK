@@ -667,6 +667,11 @@ export function deleteMapSource(id) {
   return sendJson('DELETE', `/mapsources/${encodeURIComponent(id)}`);
 }
 
+/** Patch a map source's enrollment flag: { installOnEnrollment }. */
+export function updateMapSource(id, patch) {
+  return sendJson('PUT', `/mapsources/${encodeURIComponent(id)}`, patch);
+}
+
 // ---- offline maps (area downloads for disconnected ops) -------------------
 
 /** { maxTiles, sources: [{id,label,maxZoom}], jobs: [{id,name,status,tilesDone,…}] }. */

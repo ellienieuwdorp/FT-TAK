@@ -160,6 +160,7 @@ export default function Settings() {
   const [certValidityDays, setCertValidityDays] = useState('730');
   const [retention, setRetention] = useState({ enabled: true, days: '7', keepLatest: true, sweepMinutes: '60', maxPoints: '0' });
   const [enrollCert, setEnrollCert] = useState({ type: 'selfsigned', certFile: '', keyFile: '' });
+  const [deployMapsOnEnrollment, setDeployMapsOnEnrollment] = useState(true);
   const [feedback, setFeedback] = useState(null);
   const [sweepFeedback, setSweepFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -184,6 +185,7 @@ export default function Settings() {
           certFile: s.enrollmentCertFile || '',
           keyFile: s.enrollmentKeyFile || '',
         });
+        setDeployMapsOnEnrollment(s.enrollmentDeployMapSources ?? true);
       }
     })();
   }, []);
@@ -204,6 +206,7 @@ export default function Settings() {
       enrollmentCertType: enrollCert.type,
       enrollmentCertFile: enrollCert.certFile.trim(),
       enrollmentKeyFile: enrollCert.keyFile.trim(),
+      enrollmentDeployMapSources: deployMapsOnEnrollment,
     });
     setBusy(false);
     if (res.ok) {
@@ -312,6 +315,16 @@ export default function Settings() {
               ? <>Active: <b>custom cert</b> — {settings.enrollmentCertSubject} · expires {settings.enrollmentCertExpires ? new Date(settings.enrollmentCertExpires).toLocaleDateString() : '—'}.</>
               : <>Active: <b>FT-TAK CA cert</b> (self-signed).</>}
             {' '}<b>Changing this requires a server restart</b> — Kestrel binds the cert at startup.
+          </p>
+          <CheckField
+            label="Deploy map sources to ATAK on enrollment"
+            checked={deployMapsOnEnrollment}
+            onChange={setDeployMapsOnEnrollment}
+          />
+          <p className="note">
+            Bundles Admin → Map Sources into the enrollment profile so a freshly enrolled device
+            imports the same basemaps as the web map. Only applies at enrollment, not on every
+            reconnect; individual sources can also be excluded from Admin → Map Sources.
           </p>
           <div className="form-actions">
             <button className="btn" type="submit" disabled={busy}>

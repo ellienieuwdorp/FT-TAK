@@ -53,8 +53,11 @@ public static class DeviceProfileEndpoints
             var dps = SelectDataPackages(
                 await dataPackages.ListAsync(ct), d => d.InstallOnEnrollment, cutoff: null, groups);
             // Server map sources ride along on enrollment (OTS: OTS_PROFILE_MAP_SOURCES)
-            // so a freshly enrolled ATAK imports the same imagery the web map has.
-            var maps = MapSourceEndpoints.Repository(options).List();
+            // so a freshly enrolled ATAK imports the same imagery the web map has —
+            // unless disabled server-wide, or opted out per-source.
+            var maps = options.Enrollment.DeployMapSources
+                ? MapSourceEndpoints.Repository(options).List().Where(m => m.InstallOnEnrollment).ToList()
+                : [];
             app.Logger.LogInformation(
                 "Enrollment profile for groups [{Groups}]: {Entries} prefs, {Apks} APKs, {Dps} data packages, {Maps} map sources",
                 string.Join(",", groups), entries.Count, apks.Count, dps.Count, maps.Count);

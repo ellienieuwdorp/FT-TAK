@@ -5,18 +5,21 @@
 //   POST   /api/mapsources           { name, url, minZoom?, maxZoom?, tileType?, backgroundColor? }
 //   POST   /api/mapsources/upload    (multipart xml)
 //   GET    /api/mapsources/{id}/xml
+//   PUT    /api/mapsources/{id}      { installOnEnrollment }
 //   DELETE /api/mapsources/{id}
 
 import { useEffect, useRef, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getMapSources,
   createMapSource,
   uploadMapSource,
   exportMapSources,
   downloadMapSourceXml,
+  updateMapSource,
   deleteMapSource,
   getImageOverlays,
   updateImageOverlay,
@@ -32,6 +35,7 @@ const TILE_TYPES = [
 const EMPTY_FORM = { name: '', url: '', minZoom: '0', maxZoom: '19', tileType: 'png' };
 
 export default function MapSources() {
+  const confirm = useConfirm();
   const [sources, setSources] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
@@ -73,8 +77,7 @@ export default function MapSources() {
   };
 
   const removeOverlay = async (o) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`)) return;
+    if (!(await confirm(`Delete image overlay ${o.name}? The image is removed for every operator.`))) return;
     await deleteImageOverlay(o.id);
     loadOverlays();
   };
@@ -122,10 +125,14 @@ export default function MapSources() {
   };
 
   const remove = async (s) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete map source ${s.name}?`)) return;
+    if (!(await confirm(`Delete map source ${s.name}?`))) return;
     await deleteMapSource(s.id);
     load();
+  };
+
+  const toggleEnrollment = async (s) => {
+    setSources((prev) => prev.map((x) => (x.id === s.id ? { ...x, installOnEnrollment: !s.installOnEnrollment } : x)));
+    await updateMapSource(s.id, { installOnEnrollment: !s.installOnEnrollment });
   };
 
   const columns = [
@@ -137,6 +144,21 @@ export default function MapSources() {
     },
     { key: 'zoom', header: 'Zoom', render: (s) => `${s.minZoom ?? 0}–${s.maxZoom ?? 19}` },
     { key: 'tileType', header: 'Tiles', render: (s) => (s.tileType || '—').toUpperCase() },
+    {
+      key: 'installOnEnrollment',
+      header: 'Enrollment',
+      render: (s) => (
+        <button
+          type="button"
+          className={`chip ${s.installOnEnrollment ? 'chip--brand' : 'chip--off'}`}
+          style={{ cursor: 'pointer' }}
+          title="Toggle whether this source is bundled into ATAK's enrollment profile"
+          onClick={() => toggleEnrollment(s)}
+        >
+          {s.installOnEnrollment ? 'deploys' : 'skipped'}
+        </button>
+      ),
+    },
     {
       key: 'url',
       header: 'URL',

@@ -40,6 +40,7 @@ public static class SettingsEndpoints
             retentionSweepMinutes = options.Retention.SweepMinutes,
             retentionLastSweepAt = retention.LastSweepAt,
             retentionLastSweepDeleted = retention.LastSweepDeleted,
+            enrollmentDeployMapSources = options.Enrollment.DeployMapSources,
             // read-only context so the UI can show the effective connection params
             tlsPort = options.Tls.Port,
             tcpPort = options.Tcp.Port,
@@ -115,6 +116,12 @@ public static class SettingsEndpoints
             if (retentionTouched)
             {
                 Persist(options, "Retention", JsonSerializer.SerializeToNode(options.Retention));
+            }
+
+            if (req.EnrollmentDeployMapSources is { } deployMaps)
+            {
+                options.Enrollment.DeployMapSources = deployMaps;
+                Persist(options, "Enrollment", JsonSerializer.SerializeToNode(options.Enrollment));
             }
 
             return Results.Ok(new { baseHostname = options.BaseHostname, certValidityDays = options.CertValidityDays });
@@ -268,4 +275,5 @@ internal sealed record UpdateSettingsRequest(
     string? BaseHostname, int? CertValidityDays,
     bool? RetentionEnabled, int? RetentionCotMaxAgeDays,
     bool? RetentionKeepLatestPerUid, int? RetentionSweepMinutes, int? RetentionMaxPointsPerUid,
-    string? EnrollmentCertType, string? EnrollmentCertFile, string? EnrollmentKeyFile);
+    string? EnrollmentCertType, string? EnrollmentCertFile, string? EnrollmentKeyFile,
+    bool? EnrollmentDeployMapSources);
