@@ -82,7 +82,15 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
   const refreshJobs = async () => {
     const r = await getElevationJobs();
     if (r) {
-      setJobs(r.jobs);
+      setJobs((prev) => {
+        // A job that newly reached 'done' with a package just published it —
+        // tell the Packages views to refresh so it shows up without a reload.
+        const pending = new Set((prev ?? []).filter((j) => j.status !== 'done').map((j) => j.id));
+        if (r.jobs.some((j) => j.status === 'done' && j.packageId && pending.has(j.id))) {
+          window.dispatchEvent(new CustomEvent('fttak:packages-changed'));
+        }
+        return r.jobs;
+      });
       setCacheBytes(r.cacheBytes ?? 0);
     }
   };
@@ -457,34 +465,12 @@ export default function RosterTools({ onShowPackages, onGoTo }) {
                     {j.status === 'done' && j.packageId && (
                       <button
                         type="button"
-                        className="obj-btn"
-                        title="View in Packages"
-                        aria-label={`View ${j.name} in Packages`}
-                        onClick={onShowPackages}
-                      >
-                        ⇥
-                      </button>
-                    )}
-                    {j.status === 'done' && j.packageId && (
-                      <button
-                        type="button"
                         className={`obj-btn ${missionPickFor === j.id ? 'obj-btn--active' : ''}`}
                         title="Add to a mission (subscribed devices sync it)"
                         aria-label={`Add ${j.name} to a mission`}
                         onClick={() => openMissionPick(j)}
                       >
                         ◆
-                      </button>
-                    )}
-                    {j.status === 'done' && j.packageId && (
-                      <button
-                        type="button"
-                        className="obj-btn"
-                        title="Send a notice to the chat net"
-                        aria-label={`Announce ${j.name} in chat`}
-                        onClick={() => sendNotice(j)}
-                      >
-                        ➤
                       </button>
                     )}
                     {j.status === 'done' && j.packageId && (

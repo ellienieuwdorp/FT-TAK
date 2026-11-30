@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild,
-  getMapPackages, deleteMapPackage,
+  getMapPackages, deleteMapPackage, getMapBuildLog, getMapStudioAgent, getTileToken,
 } from '../api.js';
 
 // Common Geofabrik area slugs for the search box. The combobox also accepts any
@@ -55,27 +55,48 @@ export default function MapStudioContent({ map }) {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [packages, setPackages] = useState([]);
-  const [form, setForm] = useState({ name: '', mode: 'region', area: 'monaco', bounds: '', minZoom: 0, maxZoom: 14 });
-  const [regionText, setRegionText] = useState('monaco'); // the searchable region combobox input
+  const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
+  const [regionText, setRegionText] = useState(''); // the searchable region combobox input
   const [regionMenu, setRegionMenu] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [menu, setMenu] = useState(null); // { x, y, kind:'build'|'package', item }
+  const [agent, setAgent] = useState(null); // mapbuilder sidecar liveness { online, ageSeconds, building }
+  const [logFor, setLogFor] = useState(null); // build id whose log modal is open
+  const [logText, setLogText] = useState('');
+  const [tileToken, setTileToken] = useState(''); // tile-access token ('' = open) — embedded in the ATAK QR
   const [qr, setQr] = useState(null); // { name, link, descriptor } — ATAK import QR
   const [tick, setTick] = useState(0); // re-render so "updated Xs ago" stays fresh
   const drawRef = useRef(null);
 
   const load = async () => {
-    const [s, j, p] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages()]);
+    const [s, j, p, a] = await Promise.all([getMapStudioSources(), getMapBuilds(), getMapPackages(), getMapStudioAgent()]);
     if (Array.isArray(s)) setSources(s);
     if (Array.isArray(j)) setJobs(j);
     if (Array.isArray(p)) setPackages(p);
+    if (a) setAgent(a);
   };
+
+  // Live-tail the open build's log: pull on open, then poll while it runs.
+  useEffect(() => {
+    if (!logFor) { setLogText(''); return undefined; }
+    let cancelled = false;
+    const pull = async () => {
+      const r = await getMapBuildLog(logFor);
+      if (cancelled || !r) return;
+      setLogText(r.log || (r.exists ? '' : 'No output yet — the build agent hasn’t written to this log.'));
+    };
+    pull();
+    const job = jobs.find((j) => j.id === logFor);
+    const t = (job && (job.state === 'running' || job.state === 'queued')) ? setInterval(pull, 2000) : null;
+    return () => { cancelled = true; if (t) clearInterval(t); };
+  }, [logFor, jobs]);
 
   // Poll while mounted (the Roster only mounts this while the Studio tab is open).
   useEffect(() => {
     load();
+    getTileToken().then((r) => { if (r) setTileToken(r.token || ''); });
     const t = setInterval(load, 4000);
     const ht = setInterval(() => setTick((n) => n + 1), 1000); // heartbeat clock
     return () => { clearInterval(t); clearInterval(ht); };
@@ -165,12 +186,12 @@ export default function MapStudioContent({ map }) {
     setFeedback(null);
     if (!form.name.trim()) { setFeedback({ ok: false, msg: 'Name the map.' }); return; }
     const body = { name: form.name.trim(), minZoom: Number(form.minZoom) || 0, maxZoom: Number(form.maxZoom) || 14 };
-    if (form.mode === 'region') {
-      if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick a region.' }); return; }
-      body.area = form.area.trim();
-    } else {
+    // A region is always the data source; the box just trims it to a slice.
+    if (!form.area.trim()) { setFeedback({ ok: false, msg: 'Pick a region — the data source (type "planet" for the whole world).' }); return; }
+    body.area = form.area.trim();
+    if (form.bounds.trim()) {
       if (!/^-?\d+(\.\d+)?(,-?\d+(\.\d+)?){3}$/.test(form.bounds.trim())) {
-        setFeedback({ ok: false, msg: 'Draw a box or use the current view first.' }); return;
+        setFeedback({ ok: false, msg: 'Trim box must be W,S,E,N — or clear it to build the whole region.' }); return;
       }
       body.bounds = form.bounds.trim();
     }
@@ -200,52 +221,46 @@ export default function MapStudioContent({ map }) {
       <label className="field"><span className="field__label">Map name</span>
         <input className="field__input" value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="ao-north" />
       </label>
-      <div className="studio-panel__seg" style={{ margin: '4px 0 8px' }}>
-        <button type="button" className={`btn btn--sm ${form.mode === 'region' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'region')}>Region</button>
-        <button type="button" className={`btn btn--sm ${form.mode === 'bounds' ? '' : 'btn--ghost'}`} onClick={() => set('mode', 'bounds')}>Bounds</button>
-      </div>
+      <label className="field"><span className="field__label">Region (Geofabrik) — data source</span>
+        <div className="studio-combo">
+          <input
+            className="field__input"
+            value={regionText}
+            placeholder="search region… e.g. netherlands, germany"
+            onFocus={() => setRegionMenu(true)}
+            onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
+            onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                const first = regionMatches[0];
+                if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
+              } else if (e.key === 'Escape') { setRegionMenu(false); }
+            }}
+          />
+          {regionMenu && (
+            <div className="studio-combo__menu">
+              {regionMatches.map((r) => (
+                <button
+                  key={r} type="button" className="studio-combo__opt"
+                  onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
+                >{r}</button>
+              ))}
+              {regionMatches.length === 0 && (
+                <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
+              )}
+            </div>
+          )}
+        </div>
+      </label>
 
-      {form.mode === 'region' ? (
-        <label className="field"><span className="field__label">Geofabrik region</span>
-          <div className="studio-combo">
-            <input
-              className="field__input"
-              value={regionText}
-              placeholder="search region… e.g. netherlands"
-              onFocus={() => setRegionMenu(true)}
-              onBlur={() => setTimeout(() => setRegionMenu(false), 120)}
-              onChange={(e) => { setRegionText(e.target.value); set('area', e.target.value); setRegionMenu(true); }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  const first = regionMatches[0];
-                  if (first) { e.preventDefault(); setRegionText(first); set('area', first); setRegionMenu(false); }
-                } else if (e.key === 'Escape') { setRegionMenu(false); }
-              }}
-            />
-            {regionMenu && (
-              <div className="studio-combo__menu">
-                {regionMatches.map((r) => (
-                  <button
-                    key={r} type="button" className="studio-combo__opt"
-                    onMouseDown={(e) => { e.preventDefault(); setRegionText(r); set('area', r); setRegionMenu(false); }}
-                  >{r}</button>
-                ))}
-                {regionMatches.length === 0 && (
-                  <div className="studio-combo__empty">No preset match — “{regionText.trim()}” is used as a custom Geofabrik area.</div>
-                )}
-              </div>
-            )}
-          </div>
-        </label>
-      ) : (
-        <label className="field"><span className="field__label">Bounds (W,S,E,N)</span>
-          <input className="field__input" value={form.bounds} onChange={(e) => set('bounds', e.target.value)} placeholder="4.7,52.3,5.0,52.45" />
-          <div className="studio-panel__draw">
-            <button type="button" className={`btn btn--sm ${drawing ? '' : 'btn--ghost'}`} onClick={armDraw}>{drawing ? '◻ Drawing… (drag the map)' : '✏ Draw on map'}</button>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={useMapView}>⬓ Use view</button>
-          </div>
-        </label>
-      )}
+      <label className="field"><span className="field__label">Trim to a box (optional)</span>
+        <input className="field__input" value={form.bounds} onChange={(e) => set('bounds', e.target.value)} placeholder="blank = whole region · or draw/use view below" />
+        <div className="studio-panel__draw">
+          <button type="button" className={`btn btn--sm ${drawing ? '' : 'btn--ghost'}`} onClick={armDraw}>{drawing ? '◻ Drawing… (drag the map)' : '✏ Draw box on map'}</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={useMapView}>⬓ Use view</button>
+          {form.bounds.trim() && <button type="button" className="btn btn--ghost btn--sm" onClick={() => set('bounds', '')}>✕ Clear box</button>}
+        </div>
+      </label>
 
       <div className="studio-panel__grid2" style={{ marginTop: 10 }}>
         <label className="field"><span className="field__label">Min zoom</span>
@@ -260,7 +275,15 @@ export default function MapStudioContent({ map }) {
       <p className="studio-panel__note">Builds keep running on the server even if you close this or the server restarts. Enable <b>3D Buildings</b> in the Layers panel once a build finishes.</p>
 
       {/* ---- Builds ---- */}
-      <div className="studio-panel__sec">Builds · {jobs.length}</div>
+      <div className="studio-panel__sec">
+        Builds · {jobs.length}
+        {agent && (
+          <span className="studio-panel__dim" style={{ marginLeft: 8, fontWeight: 400 }} title="mapbuilder sidecar">
+            · agent {agent.online ? 'online' : 'offline'}
+            {agent.ageSeconds != null ? ` · last contact ${Math.round(agent.ageSeconds)}s ago` : ' · no contact'}
+          </span>
+        )}
+      </div>
       {jobs.length === 0 && <div className="studio-panel__note">No builds yet.</div>}
       {jobs.map((j) => {
         const live = j.state === 'running' || j.state === 'queued';
@@ -312,7 +335,8 @@ export default function MapStudioContent({ map }) {
           {menu.kind === 'package' && (
             <>
               <button type="button" className="map-menu__item" onClick={() => {
-                const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(menu.item.name)}/descriptor.json`;
+                const key = tileToken ? `?key=${encodeURIComponent(tileToken)}` : '';
+                const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(menu.item.name)}/descriptor.json${key}`;
                 const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
                 navigator.clipboard?.writeText(link);
                 setQr({ name: menu.item.name, link, descriptor });
@@ -328,12 +352,32 @@ export default function MapStudioContent({ map }) {
           )}
           {menu.kind === 'build' && (
             <>
+              <button type="button" className="map-menu__item" onClick={() => { setLogFor(menu.item.id); setMenu(null); }}>View logs</button>
               {menu.item.detail && <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(String(menu.item.detail)); setMenu(null); }}>Copy status detail</button>}
               <button type="button" className="map-menu__item" onClick={() => { cancelMapBuild(menu.item.id).then(load); setMenu(null); }}>
                 {menu.item.state === 'running' || menu.item.state === 'queued' ? 'Cancel build' : 'Remove'}
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {logFor && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{ position: 'fixed', inset: '8% 6%', zIndex: 70, display: 'flex', flexDirection: 'column',
+            background: 'var(--panel, #0d1117)', border: '1px solid var(--border, #30363d)', borderRadius: 8, padding: 12 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <strong className="data-table__mono">{jobs.find((j) => j.id === logFor)?.name || logFor}</strong>
+            <span className="studio-panel__dim">build log · newest first</span>
+            <span style={{ flex: 1 }} />
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLogFor(null)}>Close</button>
+          </div>
+          <pre style={{ flex: 1, overflow: 'auto', margin: 0, fontSize: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {logText ? logText.split('\n').reverse().join('\n') : '…'}
+          </pre>
         </div>
       )}
 

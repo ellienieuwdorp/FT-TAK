@@ -38,6 +38,7 @@ import {
   restoreMissionItems,
   getVideos,
   getGateways,
+  getGatewayLog,
   updateGateway,
   deleteVideo,
   sendVideo,
@@ -1016,13 +1017,17 @@ export default function Roster({
   const [pkgShown, setPkgShown] = useState(() => new Set());
   const [pkgEdit, setPkgEdit] = useState(null); // { id, name, groups } | null
   const [pkgBusy, setPkgBusy] = useState(false);
-  useEffect(() => {
-    getDataPackages().then((l) => Array.isArray(l) && setDataPackages(l));
-  }, []);
   const reloadPackages = async () => {
     const l = await getDataPackages();
     if (Array.isArray(l)) setDataPackages(l);
   };
+  useEffect(() => {
+    reloadPackages();
+    // Refresh when a package appears elsewhere — e.g. a DTED/elevation job just
+    // finished and published its data package.
+    window.addEventListener('fttak:packages-changed', reloadPackages);
+    return () => window.removeEventListener('fttak:packages-changed', reloadPackages);
+  }, []);
   const togglePkgOnMap = async (p) => {
     if (pkgShown.has(p.id)) {
       window.dispatchEvent(new CustomEvent('fttak:package-overlay', { detail: { id: p.id, name: p.name, items: null } }));
@@ -1103,6 +1108,31 @@ export default function Roster({
       clearInterval(t);
     };
   }, []);
+
+  // Right-click gateway → Logs: live-tail the daemon log the gateway streams up,
+  // newest line first (like the Map Studio build log).
+  const [gatewayLogs, setGatewayLogs] = useState(null); // { id, name } whose log panel is open
+  const [gwLogText, setGwLogText] = useState('');
+  const [gwLogMeta, setGwLogMeta] = useState(null);
+  const gwLogBoxRef = useRef(null);
+  const gwLogPollRef = useRef(null);
+  useEffect(() => {
+    clearInterval(gwLogPollRef.current);
+    if (!gatewayLogs) { setGwLogText(''); setGwLogMeta(null); return undefined; }
+    let cancelled = false;
+    const pull = async () => {
+      const r = await getGatewayLog(gatewayLogs.id);
+      if (cancelled || !r) return;
+      setGwLogText(r.log || '');
+      setGwLogMeta({ exists: r.exists, bytes: r.bytes, truncated: r.truncated });
+    };
+    pull();
+    gwLogPollRef.current = setInterval(pull, 3000);
+    return () => { cancelled = true; clearInterval(gwLogPollRef.current); };
+  }, [gatewayLogs]);
+  useEffect(() => {
+    if (gwLogBoxRef.current) gwLogBoxRef.current.scrollTop = 0; // newest at top, pin there
+  }, [gwLogText]);
 
   const broadcastVideoRow = async (v) => {
     const res = await sendVideo(v.id);
@@ -2595,6 +2625,9 @@ export default function Roster({
                       ◌ Remove from map
                     </button>
                   )}
+                  <button type="button" className="member-menu__item" onClick={act(() => setGatewayLogs({ id: item.id, name: item.name }))}>
+                    📜 Logs
+                  </button>
                   <a className="member-menu__item" href="/admin/gateways" onClick={close}>
                     ⚙ Configure in admin
                   </a>
@@ -2748,6 +2781,35 @@ export default function Roster({
             </div>
           );
         })(),
+        document.body,
+      )}
+      {gatewayLogs && createPortal(
+        <div
+          onClick={() => setGatewayLogs(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 'min(780px, 92vw)', maxHeight: '82vh', display: 'flex', flexDirection: 'column', background: 'var(--panel, #12151c)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 10, overflow: 'hidden' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+              <b style={{ flex: 1 }}>Gateway log · {gatewayLogs.name}</b>
+              <span className="page-head__sub" style={{ fontSize: 11 }}>live · newest first</span>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setGatewayLogs(null)}>Close</button>
+            </div>
+            <pre
+              ref={gwLogBoxRef}
+              style={{ margin: 0, padding: 12, overflow: 'auto', fontSize: 11, lineHeight: 1.45, whiteSpace: 'pre-wrap', wordBreak: 'break-word', flex: 1, background: 'rgba(0,0,0,0.3)' }}
+            >
+              {gwLogText
+                ? gwLogText.split('\n').reverse().join('\n')
+                : (gwLogMeta && !gwLogMeta.exists
+                  ? 'No logs yet — this gateway hasn’t pushed any. Update the daemon to a build that streams logs (fleet auto-update), then wait for its next push.'
+                  : 'Loading…')}
+              {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated —' : ''}
+            </pre>
+          </div>
+        </div>,
         document.body,
       )}
     </aside>
