@@ -30,6 +30,7 @@ import {
   downloadOfflineMap,
   uploadOfflineMap,
   getMissions,
+  getMapPackages,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -45,6 +46,7 @@ export default function OfflineMaps() {
   const [sources, setSources] = useState([]);
   const [jobs, setJobs] = useState(null);
   const [missions, setMissions] = useState([]);
+  const [buildingPkgs, setBuildingPkgs] = useState([]); // Map Studio vector packages (3D buildings)
   const [form, setForm] = useState(EMPTY_FORM);
   const [estimate, setEstimate] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +69,22 @@ export default function OfflineMaps() {
   useEffect(() => {
     load();
     getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
+    getMapPackages().then((p) => { if (Array.isArray(p)) setBuildingPkgs(p); });
   }, []);
+
+  // Stream a Map Studio vector package into ATAK as 3D buildings (render_height
+  // extrusion) — the companion to a raster offline map. Copies the tak:// import
+  // deep link for the ATAK vector-streaming descriptor.
+  const atakBuildings = async (name) => {
+    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(name)}/descriptor.json`;
+    const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setFeedback({ ok: true, msg: `3D buildings "${name}" — ATAK import link copied. Import it alongside this map's imagery (or ATAK → Import Manager → URL → ${descriptor}).` });
+    } catch {
+      setFeedback({ ok: true, msg: link });
+    }
+  };
 
   // "Make ATAK map" in Map Studio navigates here with the build's bbox so the
   // operator only has to pick a raster source + zoom, then Download Area.
@@ -362,6 +379,31 @@ export default function OfflineMaps() {
 
       <Panel title={`Downloads · ${jobs?.length ?? 0}`}>
         <DataTable columns={columns} rows={jobs} rowKey={(j) => j.id} empty="No offline maps yet." />
+      </Panel>
+
+      <Panel title="3D Buildings for ATAK">
+        <p className="panel__note">
+          Add <b>3D buildings</b> alongside an offline map: pick a Map Studio vector package and import it
+          into ATAK as a vector-streaming source — ATAK extrudes the building footprints in 3D
+          (<span className="data-table__mono">render_height</span>) and drapes your imagery underneath.
+          Build a package in <b>Map Studio</b> for the area first.
+        </p>
+        {buildingPkgs.length === 0 ? (
+          <span className="panel__note" style={{ margin: 0 }}>No Map Studio vector packages yet — build one in Map Studio.</span>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {buildingPkgs.map((p) => (
+              <div key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className="data-table__mono">{p.name}</span>
+                <span style={{ flex: 1 }} />
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => atakBuildings(p.name)}
+                  title="Copy the ATAK import link to stream these buildings into ATAK as 3D vector">
+                  Copy ATAK buildings link
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </Panel>
     </>
   );

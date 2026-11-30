@@ -1463,6 +1463,34 @@ export async function downloadEnrollmentPackage(client, name, host, cn) {
   }
 }
 
+/**
+ * Mint an ATAK enrollment QR for a user via the OTS-compatible
+ * POST /api/atak_qr_string. Returns { ok, status, body } where body.qr_string
+ * is a `tak://com.atakmap.app/enroll?host=…&username=…&token=<JWT>` deep link
+ * the device scans to auto-enroll a client certificate. `max` caps the number
+ * of enrollments the token allows (1 = genuinely one-time; the signClient
+ * endpoint rejects it once total_uses reaches max); `exp` is an epoch-second
+ * expiry. Admins may target any `username`; others only themselves.
+ */
+export async function generateAtakQr(username, { exp, max } = {}) {
+  const body = {};
+  if (username) body.username = username;
+  if (exp !== undefined) body.exp = exp;
+  if (max !== undefined) body.max = max;
+  return sendJson('POST', '/atak_qr_string', body);
+}
+
+/**
+ * Delete a user's enrollment token row (idempotent — 200 even with no row).
+ * Needed before re-minting a spent one-time token: the POST upsert never
+ * resets total_uses, so a fresh row (total_uses 0, new iat) is the only way to
+ * re-issue a working max:1 QR. Admins may target any `username`.
+ */
+export async function deleteAtakQr(username) {
+  const qs = username ? `?username=${encodeURIComponent(username)}` : '';
+  return sendJson('DELETE', `/atak_qr_string${qs}`);
+}
+
 // ---- server settings ------------------------------------------------------
 
 /** { baseHostname, tlsPort, tcpPort, enrollPort, secureApiPort, httpPort }. */

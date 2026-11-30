@@ -51,6 +51,8 @@ public static class AuthMiddleware
         // raster proxy: MapLibre fetches them without a bearer. Management of
         // Map Studio (jobs/packages/sources) stays admin-gated, not here.
         "/api/mapstudio/tiles/",
+        // ATAK fetches the vector-streaming descriptor on import without a bearer.
+        "/api/mapstudio/atak/",
     ];
 
     // OTS-compat surface: auth is resolved but never enforced here.

@@ -206,7 +206,14 @@ function applyBuildings(map, names) {
     for (const s of Object.keys(style?.sources ?? {})) {
       if (s.startsWith(BUILDINGS_PREFIX) && map.getSource(s)) map.removeSource(s);
     }
-    const firstNonBase = map.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
+    // Insert buildings ABOVE base rasters AND all image/tile overlays (ovl-*),
+    // but below shapes/markers — so a GRG / image overlay renders UNDER the 3D
+    // buildings instead of covering them. (Overlays also anchor at "first
+    // non-base", so without skipping ovl-* the z-order was whoever-added-last,
+    // and buildings re-assert on every view change — hence the fl/flicker.)
+    const firstNonBase = map.getStyle()?.layers?.find(
+      (l) => !l.id.startsWith('base-') && !l.id.startsWith('ovl-'),
+    )?.id;
     for (const pkg of want) {
       const sid = `${BUILDINGS_PREFIX}-${pkg}`;
       // Source minzoom 13: building-only packages carry tiles ONLY at z13-14

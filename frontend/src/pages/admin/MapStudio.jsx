@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
 import Panel from '../../components/Panel.jsx';
 import { Field, SelectField } from '../../components/Field.jsx';
 import {
@@ -35,6 +36,7 @@ export default function MapStudio() {
   const [packages, setPackages] = useState([]);
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14 });
   const [feedback, setFeedback] = useState(null);
+  const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
 
@@ -91,6 +93,38 @@ export default function MapStudio() {
     navigate('/admin/offlinemaps', {
       state: { prefill: { name: form.name.trim() || 'atak-map', minLon, minLat, maxLon, maxLat } },
     });
+  };
+
+  // Same as "Make ATAK map" but for an ALREADY-built package: use its stored
+  // bounds ([west, south, east, north] from the MBTiles) instead of the form.
+  const makeAtakMapForPackage = (p) => {
+    setFeedback(null);
+    const b = p.bounds;
+    if (!Array.isArray(b) || b.length !== 4) {
+      setFeedback({ ok: false, msg: `No bounds stored on "${p.name}" — rebuild it to make an ATAK map from it.` });
+      return;
+    }
+    const [minLon, minLat, maxLon, maxLat] = b;
+    navigate('/admin/offlinemaps', {
+      state: { prefill: { name: p.name, minLon, minLat, maxLon, maxLat } },
+    });
+  };
+
+  // Stream a package's OpenMapTiles vector tiles into ATAK as 3D buildings
+  // (render_height extrusion) via the ATAK vector-streaming descriptor — the
+  // map-room approach. Copies the tak:// import deep link; ATAK can also import
+  // the descriptor URL directly (Import Manager -> URL).
+  const atakVectorImport = async (p) => {
+    setFeedback(null);
+    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(p.name)}/descriptor.json`;
+    const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
+    setAtakImport({ name: p.name, link, descriptor }); // show the scannable QR
+    try {
+      await navigator.clipboard.writeText(link);
+      setFeedback({ ok: true, msg: `ATAK import link for "${p.name}" copied — scan the QR with the device, or in ATAK: Import Manager → URL.` });
+    } catch {
+      setFeedback({ ok: true, msg: `Scan the QR with the device, or in ATAK: Import Manager → URL → ${descriptor}` });
+    }
   };
 
   const removeBuild = async (id) => { await cancelMapBuild(id); load(); };
@@ -153,6 +187,21 @@ export default function MapStudio() {
                   </span>
                 )}
               </div>
+              {atakImport && (
+                <div className="studio__row" style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+                  <div style={{ background: '#fff', padding: 10, borderRadius: 8, lineHeight: 0 }}>
+                    <QRCodeSVG value={atakImport.link} size={168} level="M" marginSize={1} />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 220, flex: 1 }}>
+                    <div><b>Scan in ATAK</b> — opens Import Manager and streams <b>{atakImport.name}</b> as 3D buildings.</div>
+                    <div className="data-table__mono" style={{ wordBreak: 'break-all', fontSize: 11, opacity: 0.7 }}>{atakImport.descriptor}</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button type="button" className="toggle-btn toggle-btn--off" onClick={() => navigator.clipboard?.writeText(atakImport.link)}>Copy link</button>
+                      <button type="button" className="toggle-btn toggle-btn--off" onClick={() => setAtakImport(null)}>Close</button>
+                    </div>
+                  </div>
+                </div>
+              )}
               <p className="note">
                 Builds run in the Map Builder sidecar (Planetiler). Output is <b>vector</b> tiles with
                 building heights — enable <b>3D Buildings</b> on the map once a package is ready.
@@ -183,14 +232,17 @@ export default function MapStudio() {
             <div className="form">
               {jobs.length === 0 && <span className="page-head__sub">No builds yet.</span>}
               {jobs.map((j) => (
-                <div key={j.id} className="studio__row">
-                  <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
-                    <span className="chip__dot" />{j.state.toUpperCase()}
-                  </span>
-                  <span className="data-table__mono">{j.name}</span>
-                  <span className="page-head__sub">{j.area || j.bounds || ''}{j.detail ? ` · ${j.detail}` : ''}</span>
-                  <span style={{ flex: 1 }} />
-                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removeBuild(j.id)}>✕</button>
+                <div key={j.id} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className={`chip ${STATE_CHIP[j.state] || 'chip--off'}`}>
+                      <span className="chip__dot" />{j.state.toUpperCase()}
+                    </span>
+                    <span className="data-table__mono">{j.name}</span>
+                    <span className="page-head__sub">{j.area || j.bounds || ''}{j.detail ? ` · ${j.detail}` : ''}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removeBuild(j.id)}>✕ Remove</button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -200,12 +252,17 @@ export default function MapStudio() {
             <div className="form">
               {packages.length === 0 && <span className="page-head__sub">No vector packages built yet.</span>}
               {packages.map((p) => (
-                <div key={p.name} className="studio__row">
-                  <span className="data-table__mono">{p.name}</span>
-                  <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
-                  <span style={{ flex: 1 }} />
-                  <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
-                  <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removePackage(p.name)}>Delete</button>
+                <div key={p.name} className="studio__row" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="data-table__mono">{p.name}</span>
+                    <span className="page-head__sub">{fmtBytes(p.sizeBytes)}</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <a className="toggle-btn toggle-btn--off" href={`/api/mapstudio/tiles/${encodeURIComponent(p.name)}/${p.sample ? `${p.sample.z}/${p.sample.x}/${p.sample.y}` : '0/0/0'}.pbf`} target="_blank" rel="noopener" title="Open a real sample tile (building packages only carry data at high zoom)">tiles</a>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => makeAtakMapForPackage(p)} title="Build a raster ATAK map (Offline Maps) from this package's area" disabled={!Array.isArray(p.bounds)}>Make ATAK map</button>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => atakVectorImport(p)} title="Stream these buildings into ATAK as 3D vector (render_height extrusion) — copies the tak:// import link">to ATAK (3D)</button>
+                    <button type="button" className="toggle-btn toggle-btn--off" onClick={() => removePackage(p.name)}>Delete</button>
+                  </div>
                 </div>
               ))}
               <p className="note">Served at <code>/api/mapstudio/tiles/&lt;name&gt;/&#123;z&#125;/&#123;x&#125;/&#123;y&#125;.pbf</code> — a vector basemap &amp; 3D Buildings layer on the operator map.</p>

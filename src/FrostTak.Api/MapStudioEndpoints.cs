@@ -197,6 +197,88 @@ public static class MapStudioEndpoints
             await ctx.Response.Body.WriteAsync(data);
             return Results.Empty;
         });
+
+        // ATAK native vector-streaming descriptor (StreamingTiles schema 4.0.0)
+        // for a package. ATAK imports this via
+        // tak://com.atakmap.app/import?url=<this>, streams the OpenMapTiles vector
+        // tiles above, and renders them — INCLUDING 3D building extrusion from
+        // render_height — with its built-in OMT styling. Public so the device can
+        // fetch it on import (allowlisted like the tiles). Mirrors map-room's
+        // buildAtakVectorDescriptor.
+        api.MapGet("/atak/{name}/descriptor.json", (HttpContext ctx, string name) =>
+        {
+            var f = SafePackage(pkgDir, name);
+            if (f is null || !File.Exists(f))
+            {
+                return Results.NotFound();
+            }
+
+            var wgs = ReadBounds(f) ?? [-180.0, -85.0511, 180.0, 85.0511];
+            var maxZoom = ReadMaxZoom(f) ?? 14;
+            // ATAK fetches the tiles over the PUBLIC https host. Prefer the
+            // configured BaseHostname (nginx terminates TLS and forwards plain
+            // http to Kestrel, so ctx.Request.Scheme is "http" here); fall back to
+            // X-Forwarded-Proto, then the raw request (dev/scratch).
+            var proto = ctx.Request.Headers["X-Forwarded-Proto"].FirstOrDefault() ?? ctx.Request.Scheme;
+            var baseUrl = !string.IsNullOrWhiteSpace(options.BaseHostname)
+                ? $"https://{options.BaseHostname}"
+                : $"{proto}://{ctx.Request.Host}";
+            return Results.Ok(new
+            {
+                schema = "4.0.0",
+                title = $"FT-TAK — {name}",
+                url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf",
+                attribution = "© OpenStreetMap contributors",
+                downloadable = true,
+                overlay = false,
+                srs = "EPSG:3857",
+                bounds = ProjectBounds(wgs),
+                isQuadtree = true,
+                numLevels = maxZoom + 1,
+                content = "vector",
+                mimeType = "application/vnd.mapbox-vector-tile",
+                metadata = new { styleSchema = "omt" },
+            });
+        });
+    }
+
+    // Max zoom present in the package (metadata, else a tiles scan).
+    private static int? ReadMaxZoom(string file)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadOnly;Cache=Shared");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM metadata WHERE name='maxzoom' LIMIT 1";
+            if (cmd.ExecuteScalar() is string s && int.TryParse(s, out var z))
+            {
+                return z;
+            }
+
+            using var cmd2 = conn.CreateCommand();
+            cmd2.CommandText = "SELECT MAX(zoom_level) FROM tiles";
+            if (cmd2.ExecuteScalar() is long mz)
+            {
+                return (int)mz;
+            }
+        }
+        catch { /* unknown */ }
+        return null;
+    }
+
+    // WGS84 [w,s,e,n] → EPSG:3857 metres [minX,minY,maxX,maxY] (ATAK descriptor srs).
+    private static double[] ProjectBounds(double[] wgs)
+    {
+        const double R = 6378137.0;
+        static double X(double lon) => R * lon * Math.PI / 180.0;
+        static double Y(double lat)
+        {
+            var l = Math.Clamp(lat, -85.05112878, 85.05112878) * Math.PI / 180.0;
+            return R * Math.Log(Math.Tan(Math.PI / 4.0 + l / 2.0));
+        }
+
+        return [X(wgs[0]), Y(wgs[1]), X(wgs[2]), Y(wgs[3])];
     }
 
     // Read the [west, south, east, north] bounds from an MBTiles' metadata table.
