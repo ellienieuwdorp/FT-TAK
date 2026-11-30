@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   getMe, getEuds, getOtsEuds, getAllChannels, getTeams, getChannelSubscriptions, setDeviceChannel,
-  getMyChannels, setMyChannel,
+  getMyChannels, setMyChannel, deleteEud,
 } from '../api.js';
 import { isStale } from '../format.js';
 
@@ -42,6 +42,7 @@ export default function MyDeviceChannels() {
   const [web, setWeb] = useState(null); // getMyChannels() result for the browser session itself
   const [busyKey, setBusyKey] = useState(null);
   const [open, setOpen] = useState({}); // uid -> expanded
+  const [menu, setMenu] = useState(null); // { d, x, y } — right-click device menu
 
   const loadMatrix = async () => {
     const m = await getChannelSubscriptions();
@@ -67,6 +68,27 @@ export default function MyDeviceChannels() {
     if (Array.isArray(e)) setEuds(e);
     if (Array.isArray(o)) setOts(o);
   };
+
+  // Right-click a device → delete it (auto-revokes its cert + drops its session).
+  const removeDevice = async (d) => {
+    setMenu(null);
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Delete device "${d.callsign || d.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`)) return;
+    const res = await deleteEud(d.uid);
+    // eslint-disable-next-line no-alert
+    if (!res.ok) { window.alert(res.body?.error || 'Could not delete this device (not permitted).'); return; }
+    loadRoster();
+  };
+
+  // Close the right-click menu on any outside click / Escape.
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = () => setMenu(null);
+    const onKey = (e) => { if (e.key === 'Escape') setMenu(null); };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', onKey); };
+  }, [menu]);
 
   useEffect(() => {
     let alive = true;
@@ -213,7 +235,11 @@ export default function MyDeviceChannels() {
           return (g.canIn && !mute.mutedIn) || (g.canOut && !mute.mutedOut);
         }).length;
         return (
-          <div key={d.uid} className="mydev__dev">
+          <div
+            key={d.uid}
+            className="mydev__dev"
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setMenu({ d, x: e.clientX, y: e.clientY }); }}
+          >
             <button type="button" className="mydev__head" onClick={() => setOpen((x) => ({ ...x, [d.uid]: !x[d.uid] }))}>
               <span className={`mydev__dot ${online ? 'mydev__dot--on' : ''}`} />
               <span className="mydev__name" title={d.uid}>{d.callsign || d.uid}</span>
@@ -257,6 +283,22 @@ export default function MyDeviceChannels() {
           </div>
         );
       })}
+      {menu && (
+        <div
+          className="map-menu"
+          style={{ position: 'fixed', left: menu.x, top: menu.y, zIndex: 80 }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div className="map-menu__head">{menu.d.callsign || menu.d.uid}</div>
+          <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(menu.d.uid); setMenu(null); }}>
+            ⧉ Copy UID
+          </button>
+          <button type="button" className="map-menu__item map-menu__item--danger" onClick={() => removeDevice(menu.d)}>
+            🗑 Delete device
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using FrostTak.Api.Events;
+using FrostTak.Api.Security;
+using FrostTak.Api.Transports;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Admin;
 using FrostTak.Application.Ports;
 using FrostTak.Domain.Identity;
+using FrostTak.Domain.Pki;
 using FrostTak.Infrastructure.Persistence;
+using FrostTak.Infrastructure.Pki;
 
 namespace FrostTak.Api.Ots;
 
@@ -173,22 +178,57 @@ public static class OtsEudEndpoints
         // covers it). Native callers keep working: a valid token presented as
         // Authorization: Bearer passes with any role; OTS-style transports
         // (auth_token / Authentication-Token) require the administrator role.
-        api.MapDelete("/eud", async (HttpContext ctx, IPresenceStore presence, CancellationToken ct) =>
+        api.MapDelete("/eud", async (HttpContext ctx, IPresenceStore presence,
+            IDbContextFactory<TakDbContext> factory, IAdminStore<IssuedCertificate> certs,
+            ICertificateRevocationService revocation, IConnectionRegistry registry,
+            DevCertificateAuthority ca, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
         {
             var token = OtsAuth.Token(ctx);
-            var nativeBearer = token is not null && AuthMiddleware.ExtractBearer(ctx) == token.Id;
-            if (!nativeBearer && !OtsAuth.IsAdmin(token))
-            {
-                return Results.Json(new { error = "authentication required" }, statusCode: 401);
-            }
-
             var uid = ctx.Request.Query["uid"].ToString();
             if (string.IsNullOrWhiteSpace(uid))
             {
                 return Results.BadRequest(new { error = "uid is required" });
             }
 
-            return Results.Ok(new { deleted = await presence.DeleteAsync(uid, ct) });
+            // Resolve the device's owner so an operator can delete THEIR OWN
+            // device, not just admins (native-bearer = the device deleting itself).
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var owner = await db.Euds.AsNoTracking()
+                .Where(e => e.Uid == uid).Select(e => e.Username).FirstOrDefaultAsync(ct);
+
+            var nativeBearer = token is not null && AuthMiddleware.ExtractBearer(ctx) == token.Id;
+            var isOwner = token?.Username is { Length: > 0 } me && string.Equals(me, owner, StringComparison.OrdinalIgnoreCase);
+            if (!nativeBearer && !OtsAuth.IsAdmin(token) && !isOwner)
+            {
+                return Results.Json(new { error = "authentication required" }, statusCode: 401);
+            }
+
+            // Auto-revoke every cert issued for this device so a removed device
+            // can't reconnect: mark revoked, refresh the in-memory revoked set +
+            // CRL, and drop any live mTLS session presenting the cert.
+            var all = (await certs.ListAsync(ct)).ToList();
+            var deviceCerts = all
+                .Where(c => string.Equals(c.EudUid, uid, StringComparison.OrdinalIgnoreCase) && !c.Revoked)
+                .ToList();
+            var dropped = 0;
+            foreach (var cert in deviceCerts)
+            {
+                cert.Revoked = true;
+                cert.RevokedAt = clock.UtcNow;
+                await certs.UpdateAsync(cert, ct);
+                dropped += registry.DisconnectBySerial(cert.SerialNumber);
+            }
+            if (deviceCerts.Count > 0)
+            {
+                await revocation.RefreshAsync(ct);
+                ca.BuildCrl(all.Where(c => c.Revoked).Select(c => (c.SerialNumber, clock.UtcNow)), clock.UtcNow);
+            }
+
+            var deleted = await presence.DeleteAsync(uid, ct);
+            audit.Record(token?.Username ?? "system", "EUD_DELETE", uid,
+                $"device removed; revoked {deviceCerts.Count} cert(s), dropped {dropped} session(s)",
+                ClientIp.From(ctx), "web");
+            return Results.Ok(new { deleted, revoked = deviceCerts.Count, connectionsDropped = dropped });
         });
     }
 

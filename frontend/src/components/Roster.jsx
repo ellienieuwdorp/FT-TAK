@@ -20,6 +20,7 @@ import {
   removeMissionContent,
   sendCot,
   updateMarker,
+  deleteEud,
   updateMission,
   getGeofences,
   deleteGeofence,
@@ -2501,6 +2502,19 @@ export default function Roster({
                   </button>
                   <button type="button" className="member-menu__item" onClick={act(() => navigator.clipboard?.writeText(item.uid))}>
                     ⧉ Copy UID
+                  </button>
+                  <button
+                    type="button"
+                    className="member-menu__item member-menu__item--danger"
+                    onClick={act(async () => {
+                      // eslint-disable-next-line no-alert
+                      if (!window.confirm(`Delete device "${item.callsign || item.uid}"?\nThis revokes its certificate and drops its connection — it can't reconnect until re-enrolled.`)) return;
+                      const res = await deleteEud(item.uid);
+                      // eslint-disable-next-line no-alert
+                      if (!res.ok) window.alert(res.body?.error || 'Could not delete this device (not permitted).');
+                    })}
+                  >
+                    🗑 Delete device
                   </button>
                 </>
               )}
