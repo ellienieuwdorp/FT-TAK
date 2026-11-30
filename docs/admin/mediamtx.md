@@ -2,6 +2,8 @@
 
 > Admin console → **MediaMTX** — `/admin/mediamtx`
 
+![MediaMTX Manager](../screenshots/admin/mediamtx.png)
+
 The MediaMTX Manager runs FT-TAK's **video gateway**: an integrated media server
 that takes live video **in** (RTSP / RTMP, published by ATAK devices, IP cameras
 or any encoder) and serves it **out** to the browser (HLS) and to native clients

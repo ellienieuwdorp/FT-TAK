@@ -2,6 +2,8 @@
 
 > Admin console → **Map Studio** — `/admin/mapstudio`
 
+![Map Studio](../screenshots/admin/map-studio.png)
+
 FT-TAK's built-in tile studio: build a custom **vector map tile package** for an
 area, served straight from the server. Pick a **Geofabrik region** (a place name
 like `netherlands` or `europe/netherlands`) or a **bounds box**

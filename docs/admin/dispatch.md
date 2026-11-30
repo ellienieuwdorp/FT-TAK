@@ -2,6 +2,8 @@
 
 > Admin console → **Dispatch** — `/admin/dispatch`
 
+![Dispatch](../screenshots/admin/dispatch.png)
+
 Per-**device** channel control. [Access Control](./access-control.md) grants
 channels to **users**; Dispatch lets an operator exclude a single **EUD** (end-
 user device — an ATAK/iTAK/WinTAK client) from a channel its owner otherwise

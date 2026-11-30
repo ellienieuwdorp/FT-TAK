@@ -5,6 +5,8 @@ A universal framework for bridging external CoT sources into FT-TAK through
 design is extensible to other types (APRS, DMR, ADS-B receivers, …) without
 touching the core.
 
+![CoT Gateways admin page](./screenshots/admin/gateways.png)
+
 A gateway is a small daemon that runs next to a radio/sensor (e.g. a Raspberry
 Pi with a Meshtastic node on USB), **registers** with the FT-TAK server, pulls
 its **configuration from the server UI**, translates its source's data into
