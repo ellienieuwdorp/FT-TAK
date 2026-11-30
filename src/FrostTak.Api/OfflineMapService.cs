@@ -591,11 +591,16 @@ public sealed class OfflineMapService(
                     break;
 
                 case "buildings":
-                    var pkgFile = BuildingPackagePath(ing.Ref);
-                    if (pkgFile is not null && File.Exists(pkgFile))
+                    var pkgZip = BuildingPackagePath(ing.Ref);
+                    var kml = pkgZip is not null && File.Exists(pkgZip) ? ExtractBuildingsOverlayKml(pkgZip) : null;
+                    if (kml is not null)
                     {
-                        contents.Add(new($"mapstudio/{Path.GetFileName(pkgFile)}", ing.Ref ?? "3D buildings",
-                            "External Native Data", CompressionLevel.NoCompression, pkgFile, null));
+                        // No explicit contentType: the same treatment as an image-overlay
+                        // KMZ below, so ATAK's standard extension-based KML import applies
+                        // (a genuine overlay) instead of "External Native Data" (a
+                        // competing native Map Source — the bug this replaced).
+                        contents.Add(new($"overlays/{Safe(ing.Ref ?? "3d-buildings", "overlay")}.kml",
+                            ing.Ref ?? "3D buildings", null, CompressionLevel.NoCompression, null, kml));
                     }
 
                     break;
@@ -748,7 +753,9 @@ public sealed class OfflineMapService(
     private static string Inv(IFormattable value) =>
         value.ToString(null, System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>Path to a Map Studio vector package by name (traversal-guarded).</summary>
+    /// <summary>Path to a Map Studio 3D-buildings package's zip by name
+    /// (traversal-guarded) — the <c>format:3dbuildings</c> build, not the
+    /// plain vector-tiles package of the same name.</summary>
     private string? BuildingPackagePath(string? name)
     {
         var slug = Path.GetFileName(name ?? "");
@@ -757,7 +764,33 @@ public sealed class OfflineMapService(
             return null;
         }
 
-        return Path.Combine(options.DataDir, "mapbuilder", "packages", slug + ".mbtiles");
+        return Path.Combine(options.DataDir, "mapbuilder", "packages3d", slug + ".zip");
+    }
+
+    /// <summary>
+    /// The extruded-footprint KML overlay (buildings3d.py's <c>overlay/*.kml</c>)
+    /// inside a Map Studio 3D-buildings package zip. Bundling THIS — not the
+    /// package's raw vector/mbtiles data — is what makes ATAK import 3D
+    /// buildings as a genuine ground overlay that layers on top of whatever base
+    /// map is active, instead of landing as a second, competing native Map
+    /// Source (indistinguishable from the base imagery, so only one could ever
+    /// be shown at a time). Null when the zip or its KML entry is missing.
+    /// </summary>
+    public static byte[]? ExtractBuildingsOverlayKml(string zipPath)
+    {
+        using var zip = ZipFile.OpenRead(zipPath);
+        var entry = zip.Entries.FirstOrDefault(e =>
+            e.FullName.StartsWith("overlay/", StringComparison.OrdinalIgnoreCase)
+            && e.FullName.EndsWith(".kml", StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+        {
+            return null;
+        }
+
+        using var es = entry.Open();
+        using var ms = new MemoryStream();
+        es.CopyTo(ms);
+        return ms.ToArray();
     }
 
     /// <summary>
@@ -997,7 +1030,7 @@ public sealed class OfflineMapService(
                         if (pkgFile is null || !File.Exists(pkgFile))
                         {
                             ing.Status = "failed";
-                            ing.Error = $"Map Studio package '{ing.Ref}' not found";
+                            ing.Error = $"3D-buildings package '{ing.Ref}' not found";
                         }
                         else
                         {

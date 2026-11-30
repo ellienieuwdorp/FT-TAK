@@ -22,9 +22,10 @@ disconnected.
     `.mbtiles` file (single-file SQLite tile archive).
   - **DTED elevation** — Copernicus GLO-30 resampled to **DTED0/1/2** for
     terrain and line-of-sight in ATAK.
-  - **3D buildings** — bundle a Map Studio vector package (building footprints;
-    ATAK extrudes `render_height` in 3D). Disabled until you build one in
-    Map Studio.
+  - **3D buildings** — bundle a Map Studio **3D-buildings package**'s extruded
+    building-footprint KML as a ground overlay, layering on top of the base map
+    instead of replacing it. Disabled until you build one in Map Studio
+    (Output: "3D buildings package" — a plain vector package won't show up here).
   - **Image overlays** — imported KMZ GroundOverlays / GRGs, re-emitted as KMZ.
     Disabled until you import one.
 - **Estimate first** — tile count and approximate size (≈15 KB/tile) plus the
@@ -59,7 +60,10 @@ actually made it in.
   (the same file the operator-map layer and the `.mbtiles` download use).
 - **DTED** re-resolves the Copernicus DEM cache-first and converts it to DTED
   cells over the box.
-- **3D buildings** copies the chosen Map Studio vector package verbatim.
+- **3D buildings** extracts the extruded-footprint KML overlay from the chosen
+  Map Studio 3D-buildings package — not the package's raw data — so ATAK
+  imports it as a genuine ground overlay over the base map, rather than a
+  second, competing map source.
 - **Image overlays** rebuilds each imported overlay as a KMZ GroundOverlay
   (`gx:LatLonQuad` for GRGs with explicit corners, otherwise a rotated
   `LatLonBox`; opacity maps to the KML colour alpha).
@@ -93,8 +97,9 @@ Choose what happens when the build finishes:
   subscribed EUDs pull it over sync.
 
 The combined package is a **mission data package** (`MANIFEST/manifest.xml` with
-one `<Content>` per artifact — `imagery/*.mbtiles`, DTED cells,
-`mapstudio/*.mbtiles`, `overlays/*.kmz`), the same shape ATAK itself exports.
+one `<Content>` per artifact — `imagery/*.mbtiles`, DTED cells, a 3D-buildings
+`overlays/*.kml`, image-overlay `overlays/*.kmz`), the same shape ATAK itself
+exports.
 
 **Channel routing (RBAC).** Scope the package to one or more **groups**
 (channels/teams) in the build form — leave it empty for public (visible to every
@@ -136,7 +141,7 @@ authenticated user.
 
 - [Map Sources](./map-sources.md) — the tile sources offered for the base-tiles layer
 - [Elevation](./elevation.md) — the DTED terrain data bundled as a layer here
-- [Map Studio](./map-studio.md) — where the 3D-buildings vector packages are built
+- [Map Studio](./map-studio.md) — where 3D-buildings packages are built (Output: "3D buildings package")
 - [Data Packages](./data-packages.md) — where published offline packages land
 - [Missions](./missions.md) — attach a finished package to a mission
 - [Access Control](./access-control.md) — the groups/channels that scope a package on export

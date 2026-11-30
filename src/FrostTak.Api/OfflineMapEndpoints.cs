@@ -482,7 +482,7 @@ public static class OfflineMapEndpoints
         if (!string.IsNullOrWhiteSpace(req.BuildingsPackage))
         {
             var slug = Path.GetFileName(req.BuildingsPackage.Trim());
-            var pkg = Path.Combine(options.DataDir, "mapbuilder", "packages", slug + ".mbtiles");
+            var pkg = Path.Combine(options.DataDir, "mapbuilder", "packages3d", slug + ".zip");
             if (slug.Contains("..") || !File.Exists(pkg))
             {
                 error = $"3D-buildings package '{req.BuildingsPackage}' not found";

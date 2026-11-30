@@ -17,6 +17,7 @@ import { useLocation } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
+import { useConfirm } from '../../components/ConfirmDialog.jsx';
 import {
   getOfflineMaps,
   estimateOfflinePackage,
@@ -28,7 +29,7 @@ import {
   downloadOfflineMap,
   uploadOfflineMap,
   getMissions,
-  getMapPackages,
+  getMapPackages3d,
   getImageOverlays,
   getTeams,
 } from '../../api.js';
@@ -114,6 +115,7 @@ export default function OfflineMaps() {
   const [upBusy, setUpBusy] = useState(false);
   const [attachFor, setAttachFor] = useState(null);
   const [attachSel, setAttachSel] = useState('');
+  const confirm = useConfirm();
   const pollRef = useRef(null);
   const upRef = useRef(null);
   const prefilled = useRef(false);
@@ -130,7 +132,7 @@ export default function OfflineMaps() {
   useEffect(() => {
     load();
     getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
-    getMapPackages().then((p) => { if (Array.isArray(p)) setBuildingPkgs(p); });
+    getMapPackages3d().then((p) => { if (Array.isArray(p)) setBuildingPkgs(p); });
     getImageOverlays().then((o) => { if (Array.isArray(o)) setOverlays(o); });
     getTeams().then((t) => { if (Array.isArray(t)) setGroups(t); });
   }, []);
@@ -250,8 +252,7 @@ export default function OfflineMaps() {
   };
 
   const remove = async (j) => {
-    // eslint-disable-next-line no-alert
-    if (!window.confirm(`Delete offline package ${j.name}? The build artifacts are removed (any published data package stays).`)) return;
+    if (!(await confirm(`Delete offline package ${j.name}? The build artifacts are removed (any published data package stays).`))) return;
     await deleteOfflineMap(j.id);
     load();
   };
@@ -420,9 +421,9 @@ export default function OfflineMaps() {
             on={form.buildingsOn}
             onToggle={toggle('buildingsOn')}
             label="3D buildings"
-            hint="Bundle a Map Studio vector package (building footprints, ATAK extrudes render_height in 3D)."
+            hint="Bundle a Map Studio 3D-buildings package as a ground overlay — extruded building footprints that layer on top of the base map in ATAK, not a standalone map of their own."
             disabled={buildingPkgs.length === 0}
-            disabledNote="No Map Studio vector packages yet — build one in Map Studio first."
+            disabledNote="No 3D-buildings packages yet — build one in Map Studio (Output: “3D buildings package”) first."
           >
             <SelectField
               label="Buildings package"

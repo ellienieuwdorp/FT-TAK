@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using FrostTak.Api;
 using FrostTak.Api.Import;
 
@@ -120,5 +121,58 @@ public class OfflineComposerTests
         // gx:LatLonQuad wants BL BR TR TL, each "lon,lat".
         Assert.Contains("<coordinates>4,51 5,51 5,52 4,52</coordinates>", doc);
         Assert.Contains("<color>b2ffffff</color>", doc); // 70% → 178 → 0xB2
+    }
+
+    // The Offline Maps composer's "3D buildings" layer bundles buildings3d.py's
+    // extruded-footprint KML — not the package's raw vector data — so ATAK
+    // imports it as a genuine ground overlay (layers over the base map) instead
+    // of a second, competing native Map Source (indistinguishable from the base
+    // imagery, so ATAK could only ever show one). This pins that the KML is
+    // actually found inside the zip shape buildings3d.py writes.
+    [Fact]
+    public void ExtractBuildingsOverlayKml_finds_the_overlay_entry()
+    {
+        var zipPath = Path.Combine(Path.GetTempPath(), $"fttak-3dbuildings-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                zip.CreateEntry("3dtiles/tileset.json"); // present in a real build; must not be picked
+                zip.CreateEntry("3dtiles/buildings.glb");
+                var kml = zip.CreateEntry("overlay/germany.kml");
+                using var w = new StreamWriter(kml.Open());
+                w.Write("<kml><Document><Placemark/></Document></kml>");
+            }
+
+            var bytes = OfflineMapService.ExtractBuildingsOverlayKml(zipPath);
+
+            Assert.NotNull(bytes);
+            Assert.Contains("<Placemark/>", System.Text.Encoding.UTF8.GetString(bytes!));
+        }
+        finally
+        {
+            File.Delete(zipPath);
+        }
+    }
+
+    [Fact]
+    public void ExtractBuildingsOverlayKml_is_null_without_an_overlay_entry()
+    {
+        // The OLD (broken) shape this replaced: a package with no overlay/*.kml
+        // at all — e.g. a plain vector .mbtiles misrouted into this path.
+        var zipPath = Path.Combine(Path.GetTempPath(), $"fttak-3dbuildings-{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                zip.CreateEntry("germany.mbtiles");
+            }
+
+            Assert.Null(OfflineMapService.ExtractBuildingsOverlayKml(zipPath));
+        }
+        finally
+        {
+            File.Delete(zipPath);
+        }
     }
 }
