@@ -18,11 +18,27 @@ function inline(s) {
   let t = escapeHtml(s);
   t = t.replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`);
   t = t.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  // Images: ![alt](src). The server rewrites doc-local screenshot refs to the
+  // same-origin /api/manual/asset route; only http(s) and / srcs are allowed so
+  // a doc can never load a data:/javascript: or off-origin tracking URL. Must
+  // run before links so the ![..](..) isn't half-matched as a link.
+  t = t.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, src) => {
+    const s = src.trim();
+    if (!/^(https?:|\/)/i.test(s)) return '';
+    return `<img src="${s.replace(/"/g, '%22')}" alt="${alt}" loading="lazy" class="ftdoc-img" />`;
+  });
   t = t.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, href) => {
+    const h = href.trim();
+    // doc:<id> — an in-portal link to another shipped doc (the server rewrites
+    // relative .md links to this). The reader intercepts [data-doc] clicks.
+    if (/^doc:/i.test(h)) {
+      const id = h.slice(4).replace(/[^a-z0-9-]/gi, '');
+      return `<a href="#" data-doc="${id}">${text}</a>`;
+    }
     // Only allow http(s), mailto, and relative links — neutralise javascript:,
     // data:, vbscript: and the like so a link can never execute script even if
     // doc content ever becomes user-editable.
-    const safe = /^(https?:|mailto:|\/|#|\.{0,2}\/)/i.test(href.trim()) ? href.replace(/"/g, '%22') : '#';
+    const safe = /^(https?:|mailto:|\/|#|\.{0,2}\/)/i.test(h) ? h.replace(/"/g, '%22') : '#';
     return `<a href="${safe}" target="_blank" rel="noreferrer">${text}</a>`;
   });
   t = t.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');

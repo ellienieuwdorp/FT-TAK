@@ -51,6 +51,12 @@ public static class AuthMiddleware
         // descriptor (/api/mapstudio/atak/) are NOT here — they go through the
         // conditional tile-token gate (IsSecuredTileRoute) so an admin can lock
         // them to our devices. Open when no token is configured.
+        //
+        // Screenshots embedded in the shipped docs: the admin Docs reader loads
+        // them as plain <img> requests with no bearer token. The handler only
+        // ever returns an image file resolving within the docs root (the doc
+        // list + content themselves stay behind the admin bearer gate).
+        "/api/manual/asset",
     ];
 
     // The otherwise-public Map Studio routes that the tile-access token guards.
@@ -134,14 +140,15 @@ public static class AuthMiddleware
             return false;
         }
 
-        // Gateway-facing telemetry (register/heartbeat/config) is authenticated
+        // Gateway-facing telemetry (register/heartbeat/config/logs) is authenticated
         // by the gateway's own operator-role API key — authenticated is the bar,
         // not administrator, so these are exempt from the /api/gateways admin
         // write prefix. The handler resolves WHICH gateway from the key; a key
         // can only ever touch its own gateway row.
         if (path.Equals("/api/gateways/register", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/gateways/heartbeat", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/gateways/config", StringComparison.OrdinalIgnoreCase))
+            || path.Equals("/api/gateways/config", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/logs", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

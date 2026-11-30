@@ -23,6 +23,8 @@ const DOC_CSS = `
 .ftdoc table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; }
 .ftdoc th, .ftdoc td { border: 1px solid var(--line, #26303a); padding: 7px 10px; text-align: left; vertical-align: top; }
 .ftdoc th { background: var(--panel-2, #0e151b); font-weight: 600; }
+.ftdoc .ftdoc-img { display: block; max-width: 100%; height: auto; margin: 14px 0; border: 1px solid var(--line, #26303a); border-radius: 8px; }
+.ftdoc a[data-doc] { cursor: pointer; }
 `;
 
 export default function Docs() {
@@ -62,6 +64,20 @@ export default function Docs() {
     () => (content && content.markdown ? renderMarkdown(content.markdown) : ''),
     [content],
   );
+
+  // In-portal doc-to-doc navigation: the server rewrites relative .md links to
+  // doc:<id>, which the renderer emits as <a data-doc="id">. Intercept the click
+  // and switch the active doc instead of letting the browser follow href="#".
+  const onDocClick = (e) => {
+    const a = e.target.closest('a[data-doc]');
+    if (!a) return;
+    const id = a.getAttribute('data-doc');
+    if (id && docs?.some((d) => d.id === id)) {
+      e.preventDefault();
+      setActiveId(id);
+      window.scrollTo({ top: 0 });
+    }
+  };
 
   return (
     <>
@@ -103,7 +119,7 @@ export default function Docs() {
             <span className="form-feedback form-feedback--error">{content.error}</span>
           )}
           {content && content.markdown && (
-            <div className="ftdoc" dangerouslySetInnerHTML={{ __html: html }} />
+            <div className="ftdoc" onClick={onDocClick} dangerouslySetInnerHTML={{ __html: html }} />
           )}
           {content === null && docs !== null && docs.length === 0 && (
             <span className="panel__note">Nothing to show.</span>
