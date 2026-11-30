@@ -69,6 +69,7 @@ export default function Gateways() {
   const [created, setCreated] = useState(null); // { apiKey, installCommand } shown once
   const [editingId, setEditingId] = useState(null);
   const [cfg, setCfg] = useState(MESH_DEFAULT);
+  const [editName, setEditName] = useState('');
   const [copied, setCopied] = useState(false);
 
   const load = async () => {
@@ -104,6 +105,7 @@ export default function Gateways() {
 
   const startConfig = (g) => {
     setEditingId(g.id);
+    setEditName(g.name || '');
     setCfg({ ...MESH_DEFAULT, ...(g.config || {}) });
     setFeedback(null);
   };
@@ -116,6 +118,7 @@ export default function Gateways() {
     e.preventDefault();
     setBusy(true);
     const body = {
+      name: editName.trim() || undefined,
       config: {
         ...cfg,
         tcpPort: Number(cfg.tcpPort) || 4403,
@@ -240,6 +243,7 @@ export default function Gateways() {
         <Panel title={`Configure · ${(gateways ?? []).find((g) => g.id === editingId)?.name || editingId}`}>
           <p className="panel__note">These settings are pushed to the daemon — it reconnects on its next config poll.</p>
           <form className="form" onSubmit={saveConfig}>
+            <Field label="Name" value={editName} onChange={setEditName} placeholder="Field mesh gateway" />
             <SelectField label="Connection" value={cfg.connection} onChange={setC('connection')}
               options={[{ value: 'usb', label: 'USB / serial' }, { value: 'tcp', label: 'TCP / network' }]} />
             {cfg.connection === 'usb' ? (
