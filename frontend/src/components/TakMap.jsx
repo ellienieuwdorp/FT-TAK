@@ -209,9 +209,13 @@ function applyBuildings(map, names) {
     const firstNonBase = map.getStyle()?.layers?.find((l) => !l.id.startsWith('base-'))?.id;
     for (const pkg of want) {
       const sid = `${BUILDINGS_PREFIX}-${pkg}`;
-      map.addSource(sid, { type: 'vector', tiles: [buildingsTileUrl(pkg)], minzoom: 0, maxzoom: 14 });
-      // minzoom 14 matches Planetiler/OpenMapTiles' own merge strategy (buildings
-      // are generalised below it) — extruding earlier just draws city-block blobs.
+      // Source minzoom 13: building-only packages carry tiles ONLY at z13-14
+      // (OpenMapTiles' building layer floor), so requesting z0-12 just 404-storms
+      // the server and makes the overlay look like it's "struggling in" — nothing
+      // below z13 is drawn anyway (the extrusion layer gates at 13). maxzoom 14 =
+      // the top tile; MapLibre overzooms it when you zoom past 14 so buildings
+      // stay visible.
+      map.addSource(sid, { type: 'vector', tiles: [buildingsTileUrl(pkg)], minzoom: 13, maxzoom: 14 });
       map.addLayer({
         id: `${BUILDINGS_PREFIX}-3d-${pkg}`,
         type: 'fill-extrusion',
@@ -1480,6 +1484,11 @@ export default function TakMap({
   const [moveFor, setMoveFor] = useState(null); // { uid, label } | null
   const moveForRef = useRef(null);
   moveForRef.current = moveFor;
+  // Click-to-place a CoT gateway (armed from the roster's 📍): the next map
+  // click sets its location. Gives the crosshair + hint so it's obvious.
+  const [placeGateway, setPlaceGateway] = useState(null); // { id, name } | null
+  const placeGatewayRef = useRef(null);
+  placeGatewayRef.current = placeGateway;
   // Flips true once the map instance is live, so rail children that need it
   // (the geofence/casevac draw tools) mount with a real map.
   const [mapReady, setMapReady] = useState(false);
@@ -1980,6 +1989,14 @@ export default function TakMap({
     };
 
     map.on('click', (e) => {
+      // Gateway placement wins: one click drops the gateway at the clicked point.
+      if (placeGatewayRef.current) {
+        const pg = placeGatewayRef.current;
+        setPlaceGateway(null);
+        window.dispatchEvent(new CustomEvent('fttak:gateway-place-at',
+          { detail: { id: pg.id, lat: e.lngLat.lat, lon: e.lngLat.lng } }));
+        return;
+      }
       // Relocate mode wins over placement: one click moves the marker.
       if (moveForRef.current) {
         const mv = moveForRef.current;
@@ -2308,17 +2325,24 @@ export default function TakMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.getCanvas().style.cursor = addMode || moveFor ? 'crosshair' : '';
-  }, [addMode, moveFor]);
+    map.getCanvas().style.cursor = addMode || moveFor || placeGateway ? 'crosshair' : '';
+  }, [addMode, moveFor, placeGateway]);
 
   useEffect(() => {
-    if (!moveFor) return undefined;
+    if (!moveFor && !placeGateway) return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape') setMoveFor(null);
+      if (e.key === 'Escape') { setMoveFor(null); setPlaceGateway(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [moveFor]);
+  }, [moveFor, placeGateway]);
+
+  // Arm gateway click-to-place from the roster's 📍 button.
+  useEffect(() => {
+    const onArm = (e) => { if (e.detail?.id) setPlaceGateway({ id: e.detail.id, name: e.detail.name || 'gateway' }); };
+    window.addEventListener('fttak:place-gateway', onArm);
+    return () => window.removeEventListener('fttak:place-gateway', onArm);
+  }, []);
 
   // ---- multi-select (box / lasso) ----
   // While a mode is armed the map pan is suspended so the drag draws the
@@ -3841,6 +3865,9 @@ export default function TakMap({
       )}
 
       {addMode && !draft && <div className="map-rail__hint">Click the map to place a marker</div>}
+      {placeGateway && (
+        <div className="map-rail__hint">Click the map to place {placeGateway.name} — Esc cancels</div>
+      )}
       {moveFor && (
         <div className="map-rail__hint">
           Click the map to move {moveFor.label} — Esc cancels

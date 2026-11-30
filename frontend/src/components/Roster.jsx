@@ -1006,12 +1006,28 @@ export default function Roster({
   // push on fttak:gateways-changed; also poll every 15s so health flips to
   // offline without a push. Same self-fetch pattern as the video tab above.
   const [gateways, setGateways] = useState(null);
+  const gatewaysRef = useRef([]);
   useEffect(() => {
-    const load = () => getGateways().then((l) => Array.isArray(l) && setGateways(l));
+    const load = () => getGateways().then((l) => { if (Array.isArray(l)) { setGateways(l); gatewaysRef.current = l; } });
     load();
+    // Click-to-place: TakMap fires this with the clicked lat/lon after the 📍
+    // button armed placement. Merge into the gateway's existing config (a PUT
+    // replaces ConfigJson, so we must keep the other fields).
+    const onPlaceAt = async (e) => {
+      const { id, lat, lon } = e.detail || {};
+      const gw = gatewaysRef.current.find((x) => x.id === id);
+      if (!gw) return;
+      await updateGateway(id, { config: { ...(gw.config || {}), lat, lon } });
+      load();
+    };
     window.addEventListener('fttak:gateways-changed', load);
+    window.addEventListener('fttak:gateway-place-at', onPlaceAt);
     const t = setInterval(load, 15000);
-    return () => { window.removeEventListener('fttak:gateways-changed', load); clearInterval(t); };
+    return () => {
+      window.removeEventListener('fttak:gateways-changed', load);
+      window.removeEventListener('fttak:gateway-place-at', onPlaceAt);
+      clearInterval(t);
+    };
   }, []);
 
   const broadcastVideoRow = async (v) => {
@@ -2101,13 +2117,10 @@ export default function Roster({
                 : g.health === 'degraded' ? 'var(--status-warning, #e0a030)'
                   : 'var(--status-fault, #ef4444)';
               const located = Number.isFinite(g.config?.lat) && Number.isFinite(g.config?.lon);
-              const setHere = async () => {
-                const c = map?.getCenter?.();
-                if (!c) return;
-                // Admin-only server-side; preserve the rest of the config.
-                await updateGateway(g.id, { config: { ...(g.config || {}), lat: c.lat, lon: c.lng } });
-                window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
-              };
+              // Arm click-to-place: TakMap shows a crosshair + hint, and the next
+              // map click drops the gateway there (handled by onPlaceAt above).
+              const armPlace = () => window.dispatchEvent(
+                new CustomEvent('fttak:place-gateway', { detail: { id: g.id, name: g.name } }));
               return (
                 <div key={g.id} className="member obj-row"
                   onContextMenu={(e) => { e.preventDefault(); openCtxMenu('gateway', g, e); }}>
@@ -2132,8 +2145,8 @@ export default function Roster({
                         onClick={() => onGoTo?.({ lat: g.config.lat, lon: g.config.lon })}>⌖</button>
                     )}
                     <button type="button" className="obj-btn"
-                      title={located ? 'Move this gateway marker to the current map centre' : 'Place this gateway on the map at the current map centre (admin)'}
-                      onClick={setHere}>📍</button>
+                      title={located ? 'Move this gateway — click, then click the map' : 'Place this gateway on the map — click, then click the map (admin)'}
+                      onClick={armPlace}>📍</button>
                   </div>
                 </div>
               );
@@ -2467,13 +2480,11 @@ export default function Roster({
                       ◎ Go to on map
                     </button>
                   )}
-                  <button type="button" className="member-menu__item" onClick={act(async () => {
-                    const c = map?.getCenter?.();
-                    if (!c) return;
-                    await updateGateway(item.id, { config: { ...(item.config || {}), lat: c.lat, lon: c.lng } });
-                    window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+                  <button type="button" className="member-menu__item" onClick={act(() => {
+                    window.dispatchEvent(new CustomEvent('fttak:place-gateway',
+                      { detail: { id: item.id, name: item.name } }));
                   })}>
-                    📍 Set location to map centre
+                    📍 Place on map — click the map
                   </button>
                   {Number.isFinite(item.config?.lat) && Number.isFinite(item.config?.lon) && (
                     <button type="button" className="member-menu__item" onClick={act(async () => {
