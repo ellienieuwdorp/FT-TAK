@@ -99,10 +99,21 @@ public static class TileProxyEndpoints
                 return Tile(ctx, bytes, contentType);
             }
 
-            // Upstream failed — a stale copy beats a hole in the map.
+            // Upstream failed — a stale copy beats a hole in the map. Guard the
+            // read: the background prune (MaybePrune) can delete the file between
+            // the check and the read, which would otherwise 500 the request and
+            // skip the local-terrain fallback below (TryServeFresh guards the same
+            // race on the hot path).
             if (File.Exists(cacheFile))
             {
-                return Tile(ctx, await File.ReadAllBytesAsync(cacheFile, ct), contentType);
+                try
+                {
+                    return Tile(ctx, await File.ReadAllBytesAsync(cacheFile, ct), contentType);
+                }
+                catch (IOException)
+                {
+                    // racing prune deleted it — fall through to the fallback / 502
+                }
             }
 
             // Last resort for the 3D-terrain DEM: terrarium (AWS) is preferred —
@@ -115,7 +126,11 @@ public static class TileProxyEndpoints
                 var local = await Task.Run(() => LocalTerrainTiles.TryGetTile(options, z, x, y), ct);
                 if (local is not null)
                 {
-                    return Tile(ctx, local, "image/png");
+                    // no-store so the browser re-requests and upgrades to the
+                    // preferred AWS terrarium tile the moment it's reachable again —
+                    // this coarser local tile shares the AWS tile's URL, so a long
+                    // max-age would otherwise pin it in the browser for a day.
+                    return Tile(ctx, local, "image/png", "no-store");
                 }
             }
 
@@ -359,11 +374,13 @@ public static class TileProxyEndpoints
         });
     }
 
-    private static IResult Tile(HttpContext ctx, byte[] bytes, string contentType)
+    private static IResult Tile(HttpContext ctx, byte[] bytes, string contentType,
+        string cacheControl = "public, max-age=86400")
     {
-        // Let browsers keep their own copy for a day — repeat pans/zooms then
-        // cost the server nothing either.
-        ctx.Response.Headers.CacheControl = "public, max-age=86400";
+        // Real provider tiles: let browsers keep their own copy for a day — repeat
+        // pans/zooms then cost the server nothing either. The local-DTED fallback
+        // passes "no-store" so the client doesn't pin it over the preferred AWS tile.
+        ctx.Response.Headers.CacheControl = cacheControl;
         return Results.File(bytes, contentType);
     }
 }

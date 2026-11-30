@@ -24,15 +24,28 @@ public static class LocalTerrainTiles
     private const int DtedHeaderBytes = 80 + 648 + 2700; // UHL + DSI + ACC
     private const short DtedVoid = -32767;                // MIL-PRF-89020B null elevation
 
-    // A tile whose lon/lat box spans more than this many 1° cells is almost
-    // certainly a low-zoom tile we'd never have full DTED coverage for; skip the
-    // work rather than probe dozens of cells per request.
-    private const int MaxCellsPerTile = 16;
+    // The web map operates at z≳12. A tile at z≥9 spans at most a 2×2 block of
+    // 1° cells, which bounds a single render to 4 in-memory DTED grids (a dt2
+    // grid is ~13–26 MB). Below that, relief is barely visible and full local
+    // coverage is unlikely — AWS terrarium serves the overview — so we don't
+    // synthesise, which also caps cells-per-render (and thus peak memory).
+    private const int MinZoom = 9;
+    private const int MaxCellsPerTile = 4;
 
     // Parsed DTED grids keyed by file path — a dt2 grid is ~26 MB, so keep only a
     // handful (a view spans at most a few cells). Output tiles keyed by "z/x/y".
     private static readonly LruCache<string, DtedGrid> Grids = new(4);
     private static readonly LruCache<string, byte[]?> Tiles = new(512);
+
+    // A single z≥9 render holds up to 4 grids; this bounds how many renders run
+    // at once so a low-connectivity map pan can't spike to gigabytes. Terrain
+    // tiles aren't latency-critical, so a little serialisation is fine.
+    private static readonly SemaphoreSlim RenderGate = new(3, 3);
+
+    // Bumped by Invalidate(); a render only commits its result to the Tiles cache
+    // when the generation is unchanged across the render, so a tile that gained or
+    // upgraded DTED coverage mid-render is never pinned to a stale/blank value.
+    private static long _generation;
 
     /// <summary>
     /// A terrarium-encoded PNG for this XYZ tile built from local DTED, or null
@@ -42,13 +55,20 @@ public static class LocalTerrainTiles
     /// </summary>
     public static byte[]? TryGetTile(FtTakOptions options, int z, int x, int y)
     {
+        if (z < MinZoom)
+        {
+            return null; // overview terrain stays with AWS; also bounds cells/render
+        }
+
         var key = $"{z}/{x}/{y}";
         if (Tiles.TryGet(key, out var cached))
         {
             return cached;
         }
 
+        var gen = Interlocked.Read(ref _generation);
         byte[]? png;
+        RenderGate.Wait();
         try
         {
             png = Render(options, z, x, y);
@@ -57,8 +77,20 @@ public static class LocalTerrainTiles
         {
             png = null; // bad tile/file → fall through to "no local terrain"
         }
+        finally
+        {
+            RenderGate.Release();
+        }
 
-        Tiles.Set(key, png);
+        // Only commit when the DTED didn't change under us (an elevation build
+        // called Invalidate() during the render). Otherwise a pre-build null — or
+        // a now-superseded lower-resolution tile — could be pinned in the cache
+        // until the next invalidation, leaving the just-built area blank/coarse.
+        if (Interlocked.Read(ref _generation) == gen)
+        {
+            Tiles.Set(key, png);
+        }
+
         return png;
     }
 
@@ -67,6 +99,7 @@ public static class LocalTerrainTiles
     /// built / higher-resolution elevation is picked up without a restart.</summary>
     public static void Invalidate()
     {
+        Interlocked.Increment(ref _generation);
         Grids.Clear();
         Tiles.Clear();
     }

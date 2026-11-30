@@ -378,10 +378,8 @@ public sealed class ElevationService(
             j.CompletedAt = clock.UtcNow;
             return j;
         });
-        // The web map's 3D terrain falls back to this DTED where AWS terrarium is
-        // unavailable — drop any cached local-terrain tiles so the new (or
-        // higher-resolution) coverage is served without a restart.
-        LocalTerrainTiles.Invalidate();
+        // (The web-map terrain fallback is refreshed per-tile in EnsureDtedAsync,
+        // so every producer path — including the composer and publish — is covered.)
         logger.LogInformation("Elevation '{Name}' done: {Count} DTED{Level} tile(s) ({Missing} ocean) — publish to a data package on demand",
             job.Name, produced.Count, job.Level, cells.Count - produced.Count);
     }
@@ -684,6 +682,12 @@ public sealed class ElevationService(
             ], ct);
             await RunGdalAsync("gdal_translate", ["-q", "-of", "DTED", warpTmp, dtedTmp], ct);
             File.Move(dtedTmp, dtedPath, overwrite: true);
+            // A new DTED tile landed on disk — this is the single choke point for
+            // every producer (standalone jobs, the offline-map composer, publish /
+            // add-to-package), so refreshing the web-map terrain fallback here
+            // covers them all. Where AWS terrarium is unreachable, 3D terrain now
+            // picks up the new (or higher-resolution) coverage without a restart.
+            LocalTerrainTiles.Invalidate();
         }
         finally
         {

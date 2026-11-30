@@ -80,6 +80,53 @@ public class LocalTerrainTilesTests
     }
 
     [Fact]
+    public void TryGetTile_skips_low_zoom_overview_tiles()
+    {
+        var dir = NewDataDir();
+        try
+        {
+            WriteSyntheticDted(Path.Combine(dir, "elevation", "dted0", "e004", "n52.dt0"), 52, 4, level: 0, Ramp);
+            var options = new FtTakOptions { DataDir = dir };
+            // Fully covered, but z8 is below MinZoom — overview relief stays with
+            // AWS, and the low-zoom span (which could pull in many big grids) is
+            // never rendered.
+            Assert.Null(LocalTerrainTiles.TryGetTile(options, 8, 131, 84));
+        }
+        finally
+        {
+            LocalTerrainTiles.Invalidate();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Invalidate_picks_up_newly_built_dted()
+    {
+        var dir = NewDataDir();
+        try
+        {
+            LocalTerrainTiles.Invalidate(); // clean slate (static caches are process-wide)
+            var options = new FtTakOptions { DataDir = dir };
+
+            // No DTED yet → no local tile (and the negative result is cached).
+            Assert.Null(LocalTerrainTiles.TryGetTile(options, 10, 524, 335));
+
+            // A producer writes DTED covering the tile and invalidates, as
+            // EnsureDtedAsync now does for every build path.
+            WriteSyntheticDted(Path.Combine(dir, "elevation", "dted0", "e004", "n52.dt0"), 52, 4, level: 0, Ramp);
+            LocalTerrainTiles.Invalidate();
+
+            // The cached "no coverage" must be dropped so the new DTED is served.
+            Assert.NotNull(LocalTerrainTiles.TryGetTile(options, 10, 524, 335));
+        }
+        finally
+        {
+            LocalTerrainTiles.Invalidate();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void TryGetTile_returns_null_when_the_tile_is_not_fully_covered()
     {
         var dir = NewDataDir();
