@@ -79,6 +79,8 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
 
     public DbSet<MeshtasticChannel> MeshtasticChannels => Set<MeshtasticChannel>();
 
+    public DbSet<FrostTak.Domain.Settings.ServerSetting> ServerSettings => Set<FrostTak.Domain.Settings.ServerSetting>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
     {
         configuration.Properties<DateTimeOffset>().HaveConversion<DateTimeOffsetToTicksConverter>();

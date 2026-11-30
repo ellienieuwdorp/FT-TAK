@@ -282,6 +282,7 @@ builder.Services.AddSingleton<OfflineMapService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<OfflineMapService>());
 builder.Services.AddSingleton<ElevationService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ElevationService>());
+builder.Services.AddSingleton<FrostTak.Api.Security.TileTokenService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionService>());
 
 // --- events + audit + geofencing ---
@@ -415,6 +416,19 @@ try
 catch (Exception ex)
 {
     app.Logger.LogWarning(ex, "Default seeding skipped (schema may be stale — recreate the database)");
+}
+
+// Load the tile-access token into memory so the per-request tile gate never hits
+// the database. Kept OUT of the seeding try above: a seeding hiccup must not skip
+// this and silently leave locked tiles open (fail-open). Its own guard logs but
+// still never crashes boot.
+try
+{
+    await app.Services.GetRequiredService<FrostTak.Api.Security.TileTokenService>().InitAsync();
+}
+catch (Exception ex)
+{
+    app.Logger.LogWarning(ex, "Could not load the tile-access token at startup");
 }
 
 // Prime the revoked-certificate set so the TLS handshake rejects revoked clients
@@ -597,6 +611,7 @@ FrostTak.Api.Geofencing.GeofenceEndpoints.MapGeofenceEndpoints(app);
 app.MapVideoEndpoints(options);
 app.MapMediaMtxEndpoints(options);
 app.MapMapStudioEndpoints(options);
+app.MapTileSecurityEndpoints();
 app.MapMapSourceEndpoints(options);
 app.MapTileProxyEndpoints(options);
 app.MapAdminEndpoints();

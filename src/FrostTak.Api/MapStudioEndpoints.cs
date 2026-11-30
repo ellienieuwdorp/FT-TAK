@@ -223,7 +223,8 @@ public static class MapStudioEndpoints
         // the ATAK StreamingTiles descriptor (the streaming source) in one DE26
         // zip, registered in the data-package store.
         api.MapPost("/packages/{name}/package", async (HttpContext ctx, string name,
-            IAdminStore<DataPackage> packages, ISystemClock clock, AuditLog audit, CancellationToken ct) =>
+            IAdminStore<DataPackage> packages, ISystemClock clock, AuditLog audit,
+            Security.TileTokenService tokens, CancellationToken ct) =>
         {
             if (!IsAdmin(ctx))
             {
@@ -236,7 +237,7 @@ public static class MapStudioEndpoints
                 return Results.NotFound();
             }
 
-            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options)));
+            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options), tokens.Current));
             var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
             audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.package", name,
                 pkg.Name, Security.ClientIp.From(ctx), "web");
@@ -249,7 +250,8 @@ public static class MapStudioEndpoints
         api.MapPost("/packages/{name}/mission", async (HttpContext ctx, string name,
             AttachMapPackageRequest req, IAdminStore<DataPackage> packages,
             IAdminStore<Mission> missions, MissionDataService missionData, ISystemClock clock,
-            ICotBroker broker, ICotStore cotStore, AuditLog audit, CancellationToken ct) =>
+            ICotBroker broker, ICotStore cotStore, AuditLog audit,
+            Security.TileTokenService tokens, CancellationToken ct) =>
         {
             if (!IsAdmin(ctx))
             {
@@ -275,7 +277,7 @@ public static class MapStudioEndpoints
                 return Results.NotFound(new { error = $"mission '{wanted}' not found" });
             }
 
-            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options)));
+            var descriptor = JsonSerializer.Serialize(DescriptorObject(name, f, BaseUrl(ctx, options), tokens.Current));
             var pkg = await PublishVectorPackageAsync(name, f, descriptor, options, packages, clock, ct);
             if (pkg.Hash is not { Length: > 0 } hash)
             {
@@ -348,7 +350,7 @@ public static class MapStudioEndpoints
         // render_height — with its built-in OMT styling. Public so the device can
         // fetch it on import (allowlisted like the tiles). Mirrors map-room's
         // buildAtakVectorDescriptor.
-        api.MapGet("/atak/{name}/descriptor.json", (HttpContext ctx, string name) =>
+        api.MapGet("/atak/{name}/descriptor.json", (HttpContext ctx, string name, Security.TileTokenService tokens) =>
         {
             var f = SafePackage(pkgDir, name);
             if (f is null || !File.Exists(f))
@@ -356,7 +358,7 @@ public static class MapStudioEndpoints
                 return Results.NotFound();
             }
 
-            return Results.Ok(DescriptorObject(name, f, BaseUrl(ctx, options)));
+            return Results.Ok(DescriptorObject(name, f, BaseUrl(ctx, options), tokens.Current));
         });
     }
 
@@ -388,16 +390,19 @@ public static class MapStudioEndpoints
     // the OpenMapTiles vector tiles, rendering 3D building extrusion from
     // render_height. Bounds fall back to the tile coverage when the MBTiles has
     // no bounds metadata.
-    private static object DescriptorObject(string name, string file, string baseUrl)
+    private static object DescriptorObject(string name, string file, string baseUrl, string tileKey)
     {
         var wgs = ReadBounds(file) ?? DeriveBounds(file) ?? [-180.0, -85.0511, 180.0, 85.0511];
         var maxZoom = ReadMaxZoom(file) ?? 14;
         var b = ProjectBounds(wgs); // [minX, minY, maxX, maxY] in EPSG:3857 metres
+        // When a tile-access token is set, the device streams tiles with ?key=… —
+        // the gate (AuthMiddleware.IsSecuredTileRoute) checks it on every request.
+        var key = tileKey.Length > 0 ? $"?key={tileKey}" : "";
         return new
         {
             schema = "4.0.0",
             title = $"FT-TAK — {name}",
-            url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf",
+            url = $"{baseUrl}/api/mapstudio/tiles/{Uri.EscapeDataString(name)}/{{$z}}/{{$x}}/{{$y}}.pbf{key}",
             attribution = "© OpenStreetMap contributors",
             downloadable = true,
             // A building-only package has no base layers, so it must be an OVERLAY

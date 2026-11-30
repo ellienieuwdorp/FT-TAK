@@ -45,15 +45,18 @@ public static class AuthMiddleware
         "/api/openapi",
         // Basemap tile proxy: MapLibre fetches tiles as plain <img> requests
         // that carry no bearer token, so the map would go black behind a 401.
-        // Tiles are non-sensitive raster imagery.
+        // Tiles are non-sensitive upstream raster imagery (OSM/Esri).
         "/api/tiles/",
-        // Generated vector tiles (Map Studio packages) — same rationale as the
-        // raster proxy: MapLibre fetches them without a bearer. Management of
-        // Map Studio (jobs/packages/sources) stays admin-gated, not here.
-        "/api/mapstudio/tiles/",
-        // ATAK fetches the vector-streaming descriptor on import without a bearer.
-        "/api/mapstudio/atak/",
+        // NOTE: the Map Studio vector tiles (/api/mapstudio/tiles/) and the ATAK
+        // descriptor (/api/mapstudio/atak/) are NOT here — they go through the
+        // conditional tile-token gate (IsSecuredTileRoute) so an admin can lock
+        // them to our devices. Open when no token is configured.
     ];
+
+    // The otherwise-public Map Studio routes that the tile-access token guards.
+    private static bool IsSecuredTileRoute(string path) =>
+        path.StartsWith("/api/mapstudio/tiles/", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/mapstudio/atak/", StringComparison.OrdinalIgnoreCase);
 
     // OTS-compat surface: auth is resolved but never enforced here.
     private static readonly string[] OtsExactPaths =
@@ -238,7 +241,29 @@ public static class AuthMiddleware
         app.Use(async (ctx, next) =>
         {
             var path = ctx.Request.Path.Value ?? "";
-            if (!path.StartsWith("/api/", StringComparison.Ordinal)
+
+            // Tile-token gate: the Map Studio tile + descriptor routes are public
+            // unless an admin set a tile-access token, in which case a device must
+            // present it as ?key=… (embedded in the ATAK import link). A request
+            // with the right key — or none required — passes straight through;
+            // otherwise we fall through to the normal bearer check so a logged-in
+            // web session still renders the operator map.
+            if (IsSecuredTileRoute(path))
+            {
+                var tileToken = ctx.RequestServices.GetRequiredService<Security.TileTokenService>().Current;
+                if (tileToken.Length == 0
+                    || string.Equals(ctx.Request.Query["key"].ToString(), tileToken, StringComparison.Ordinal))
+                {
+                    await next();
+                    return;
+                }
+            }
+
+            // Case-INSENSITIVE: ASP.NET endpoint routing matches /api/… regardless
+            // of case, so an Ordinal (case-sensitive) check here let "/API/…" skip
+            // the gate entirely and still hit the endpoint — an auth bypass. Match
+            // routing's casing so every /api route is gated the same way.
+            if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
                 || PublicPaths.Any(p => path.Equals(p, StringComparison.OrdinalIgnoreCase))
                 || PublicPrefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase))
                 || IsDeviceFacingPackagePath(path)

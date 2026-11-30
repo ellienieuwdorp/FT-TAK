@@ -12,6 +12,7 @@ import { Field, SelectField } from '../../components/Field.jsx';
 import {
   getMapStudioSources, getMapBuilds, createMapBuild, cancelMapBuild, getMapBuildLog,
   getMapPackages, deleteMapPackage, publishMapPackage, attachMapPackageToMission, getMissions,
+  getTileToken, regenerateTileToken, clearTileToken,
 } from '../../api.js';
 
 // A handful of common Geofabrik regions as presets; any valid Geofabrik path
@@ -40,6 +41,7 @@ export default function MapStudio() {
   const [form, setForm] = useState({ name: '', mode: 'region', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
+  const [tileToken, setTileToken] = useState(''); // tile-access token ('' = tiles open)
   const [busy, setBusy] = useState(false);
   const [logFor, setLogFor] = useState(null); // build id whose log panel is open
   const [logText, setLogText] = useState('');
@@ -58,9 +60,21 @@ export default function MapStudio() {
   useEffect(() => {
     load();
     getMissions().then((m) => { if (Array.isArray(m)) setMissions(m); });
+    getTileToken().then((r) => { if (r) setTileToken(r.token || ''); });
     const t = setInterval(load, 4000); // builds take a while — poll status live
     return () => clearInterval(t);
   }, []);
+
+  const regenToken = async () => {
+    const res = await regenerateTileToken();
+    if (res.ok) { setTileToken(res.body.token); setFeedback({ ok: true, msg: 'Tile access token set — tiles now stream only to devices that scanned a fresh QR.' }); }
+    else setFeedback({ ok: false, msg: res.body?.error || 'Could not set token.' });
+  };
+  const disableToken = async () => {
+    const res = await clearTileToken();
+    if (res.ok) { setTileToken(''); setFeedback({ ok: true, msg: 'Tile access token cleared — tiles are open again.' }); }
+    else setFeedback({ ok: false, msg: res.body?.error || 'Could not clear token.' });
+  };
 
   // Live-tail the open build's log: pull once on open, then keep polling while
   // the build is still running (done/failed logs are static — one pull is enough).
@@ -152,7 +166,10 @@ export default function MapStudio() {
   // the descriptor URL directly (Import Manager -> URL).
   const atakVectorImport = async (p) => {
     setFeedback(null);
-    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(p.name)}/descriptor.json`;
+    // Embed the tile-access token so the device's descriptor + tile fetches carry
+    // ?key=… past the gate (no token set → plain URL, tiles open).
+    const key = tileToken ? `?key=${encodeURIComponent(tileToken)}` : '';
+    const descriptor = `${window.location.origin}/api/mapstudio/atak/${encodeURIComponent(p.name)}/descriptor.json${key}`;
     const link = `tak://com.atakmap.app/import?url=${encodeURIComponent(descriptor)}`;
     setAtakImport({ name: p.name, link, descriptor }); // show the scannable QR
     try {
@@ -298,6 +315,33 @@ export default function MapStudio() {
                 </div>
               ))}
               <p className="note">All map sources are cached and served through the built-in tile server.</p>
+            </div>
+          </Panel>
+
+          <Panel title="Tile security">
+            <div className="form">
+              <div className="studio__row" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className={`chip ${tileToken ? 'chip--ok' : 'chip--off'}`}>
+                  {tileToken ? 'Locked' : 'Open'}
+                </span>
+                <span className="data-table__mono" style={{ fontSize: 11, wordBreak: 'break-all', flex: 1, minWidth: 140 }}>
+                  {tileToken || '— no token — tiles are public —'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn--sm" onClick={regenToken}>
+                  {tileToken ? 'Regenerate token' : 'Generate token'}
+                </button>
+                {tileToken && (
+                  <button type="button" className="toggle-btn toggle-btn--off" onClick={disableToken}>Disable (open tiles)</button>
+                )}
+              </div>
+              <p className="note">
+                Set an access token to lock the Map Studio vector tiles &amp; ATAK descriptor to your
+                devices — the token is embedded in each <b>to ATAK (3D)</b> import link (<code>?key=</code>),
+                so only a device that scanned a current QR can stream. The web console streams via its own
+                login. <b>Regenerating</b> invalidates old QR links — re-share them. Empty = open to anyone.
+              </p>
             </div>
           </Panel>
         </div>

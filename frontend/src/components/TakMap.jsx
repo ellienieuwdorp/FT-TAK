@@ -1846,7 +1846,12 @@ export default function TakMap({
         // The server's tile proxy sits behind the API auth gate — attach the
         // bearer token to its requests (and only its requests).
         transformRequest: (url) => {
-          if (url.includes('/api/tiles/') || url.includes('/api/offlinemaps/') || url.includes('/api/overlays/')) {
+          // '/api/mapstudio/' (vector building tiles) is behind the tile-token
+          // gate — the web console authenticates with its bearer instead of the
+          // ?key device token, so the operator map keeps rendering when tiles are
+          // locked.
+          if (url.includes('/api/tiles/') || url.includes('/api/offlinemaps/')
+              || url.includes('/api/overlays/') || url.includes('/api/mapstudio/')) {
             const token = getToken();
             if (token) return { url, headers: { Authorization: `Bearer ${token}` } };
           }
