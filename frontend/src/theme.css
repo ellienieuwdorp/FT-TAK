@@ -1788,6 +1788,15 @@ body {
   gap: 8px;
 }
 
+/* Wider variant for forms with more than a couple of fields (the offline-
+   package composer) — a centred rectangle that scrolls internally instead of
+   running off the bottom of the viewport. */
+.marker-form--lg {
+  width: 460px;
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+}
+
 /* ---------- Map context menu (right-click) ---------- */
 
 .map-menu {

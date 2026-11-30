@@ -1348,7 +1348,7 @@ function AreaDownloadForm({ area, defaultSource, onClose }) {
   const [queued, setQueued] = useState(null);
 
   return (
-    <div className="marker-form" style={{ left: '50%', top: 96, transform: 'translateX(-50%)' }}>
+    <div className="marker-form marker-form--lg" style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)' }}>
       <div className="marker-form__title">Download Offline Map</div>
       <div className="marker-form__coord">
         {area.minLat.toFixed(3)}, {area.minLon.toFixed(3)} → {area.maxLat.toFixed(3)}, {area.maxLon.toFixed(3)}
