@@ -43,7 +43,7 @@ export default function MapStudio() {
   const [pkgAttachFor, setPkgAttachFor] = useState(null); // package name whose mission picker is open
   const [pkgAttachSel, setPkgAttachSel] = useState('');
   const [packages3d, setPackages3d] = useState([]);
-  const [form, setForm] = useState({ name: '', mode: 'region', format: 'vector', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false });
+  const [form, setForm] = useState({ name: '', mode: 'region', format: 'vector', area: '', bounds: '', minZoom: 0, maxZoom: 14, full: false, overlayMode: 'auto' });
   const [feedback, setFeedback] = useState(null);
   const [atakImport, setAtakImport] = useState(null); // { name, link, descriptor } — QR target
   const [pkgMission, setPkgMission] = useState(''); // searchable mission picker in the import panel
@@ -131,6 +131,8 @@ export default function MapStudio() {
       body.bounds = form.bounds.trim();
     }
     body.format = form.format;
+    // Base-layer mode only applies to vector packages (stamped into the mbtiles).
+    if (form.format !== '3dbuildings') body.overlayMode = form.overlayMode || 'auto';
     setBusy(true);
     const res = await createMapBuild(body);
     setBusy(false);
@@ -272,10 +274,15 @@ export default function MapStudio() {
               />
               <SelectField
                 label="Output"
-                value={form.format}
-                onChange={set('format')}
+                value={form.format === '3dbuildings' ? '3dbuildings' : (form.full ? 'vector-full' : 'vector-buildings')}
+                onChange={(v) => setForm((f) => ({
+                  ...f,
+                  format: v === '3dbuildings' ? '3dbuildings' : 'vector',
+                  full: v === 'vector-full',
+                }))}
                 options={[
-                  { value: 'vector', label: 'Vector tiles (MBTiles)' },
+                  { value: 'vector-buildings', label: 'Vector tiles — 3D buildings overlay only (small)' },
+                  { value: 'vector-full', label: 'Vector tiles — full base map (standalone in ATAK/web)' },
                   { value: '3dbuildings', label: '3D buildings package (3D Tiles + ATAK overlay)' },
                 ]}
               />
@@ -283,18 +290,21 @@ export default function MapStudio() {
                 <Field label="Min zoom" type="number" value={form.minZoom} onChange={set('minZoom')} />
                 <Field label="Max zoom" type="number" value={form.maxZoom} onChange={set('maxZoom')} />
               </div>
-              <SelectField
-                label="Map contents"
-                value={form.full ? 'all' : 'building'}
-                onChange={(v) => setForm((f) => ({ ...f, full: v === 'all' }))}
-                options={[
-                  { value: 'building', label: '3D buildings only — overlay on imagery (small)' },
-                  { value: 'all', label: 'Full map — paints the globe standalone in ATAK (bigger/slower)' },
-                ]}
-              />
+              {form.format !== '3dbuildings' && (
+                <SelectField
+                  label="ATAK base layer"
+                  value={form.overlayMode || 'auto'}
+                  onChange={set('overlayMode')}
+                  options={[
+                    { value: 'auto', label: 'Auto — overlay if buildings-only, base if a full map' },
+                    { value: 'overlay', label: 'Overlay — transparent over the device imagery (no grey)' },
+                    { value: 'base', label: 'Base map — standalone (grey outside its coverage)' },
+                  ]}
+                />
+              )}
               <div className="form-actions">
                 <button className="btn" type="button" disabled={busy} onClick={build}>
-                  {busy ? 'Queuing…' : 'Build Vector Map (tiles)'}
+                  {busy ? 'Queuing…' : 'Build map'}
                 </button>
                 <button
                   className="btn btn--ghost"

@@ -94,6 +94,8 @@ while true; do
     # format (main): "vector" (default) builds OpenMapTiles MBTiles; "3dbuildings"
     # also extrudes an OSM→3D-Tiles data package.
     format=$(jq -r '.format // "vector"' "$job")
+    # ATAK base-layer mode to stamp into the finished vector mbtiles (auto|overlay|base).
+    overlay_mode=$(jq -r '.overlayMode // "auto"' "$job")
     # layers (vector builds): "building" (default) = 3D-buildings overlay only
     # (small, for the web 3D Buildings layer); "all" = full OpenMapTiles map that
     # paints the globe standalone in ATAK (bigger/slower, like a Map Room map).
@@ -185,6 +187,28 @@ while true; do
 
     if [ "$rc" = 0 ] && [ -f "$tmpout" ]; then
       mv "$tmpout" "$OUT/$name.mbtiles"
+      # ATAK decides overlay-vs-base for a bundled/offline mbtiles from the STANDARD
+      # metadata `type` (overlay|baselayer). A building-only tileset has NO base, so it
+      # must be `overlay` or ATAK paints the globe grey (and it never draws over
+      # imagery). Resolve from the chosen base-layer mode, else the layer content; also
+      # record the explicit per-set override for the online StreamingTiles descriptor.
+      case "$overlay_mode" in
+        overlay) mb_type=overlay ;;
+        base) mb_type=baselayer ;;
+        *) if [ "$layers" = "building" ]; then mb_type=overlay; else mb_type=baselayer; fi ;;
+      esac
+      python3 - "$OUT/$name.mbtiles" "$mb_type" "$overlay_mode" >> "$log" 2>&1 <<'PY' || true
+import sqlite3, sys
+db, mb_type, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+con = sqlite3.connect(db)
+def put(k, v):
+    con.execute("DELETE FROM metadata WHERE name=?", (k,))
+    con.execute("INSERT INTO metadata(name, value) VALUES(?, ?)", (k, v))
+put("type", mb_type)                 # standard key ATAK's offline mbtiles reader uses
+if mode in ("overlay", "base"):
+    put("fttak_overlay", mode)       # explicit per-set override for the stream descriptor
+con.commit(); con.close()
+PY
       sz=$(du -sh "$OUT/$name.mbtiles" 2>/dev/null | cut -f1)
       status done "$id" "$name.mbtiles · ${sz:-?}"
     else

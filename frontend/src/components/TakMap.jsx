@@ -23,6 +23,7 @@ import maplibregl from 'maplibre-gl';
 import {
   addMissionItems, createMarker, updateMarker, sendCot, getMapSources, getToken,
   getOfflineMapLayers, getOfflineMaps, estimateOfflineMap, createOfflineMap, getMe,
+  estimateOfflinePackage, composeOfflinePackage, getMapPackages3d, getMissions, getTeams,
   getGeofences, updateGeofence, deleteGeofence,
   getImageOverlays, updateImageOverlay, deleteImageOverlay, imageOverlayTilesUrl,
   getVideos, deleteVideo, getMapPackages,
@@ -1338,9 +1339,18 @@ function MarkerForm({ draft, onClose, onDone }) {
   );
 }
 
+const DTED_LEVELS = [
+  { value: '', label: 'None' },
+  { value: '0', label: 'DTED0 — ~1 km posts' },
+  { value: '1', label: 'DTED1 — ~100 m posts' },
+  { value: '2', label: 'DTED2 — ~30 m posts' },
+];
+
 // The Layers-panel "Download new area" flow: after the admin drags a box, this
 // dialog picks source/zooms, shows the server's tile estimate, and queues the
 // download (it lands in Admin → Offline Maps, and in the Layers panel when done).
+// Adding DTED and/or a 3D-buildings package turns it into a multi-layer composite
+// build (same as Admin → Offline Maps) instead of a plain raster tile download.
 function AreaDownloadForm({ area, defaultSource, onClose }) {
   const [name, setName] = useState('');
   const [sources, setSources] = useState([]);
@@ -1351,11 +1361,30 @@ function AreaDownloadForm({ area, defaultSource, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [queued, setQueued] = useState(null);
+  const [dtedLevel, setDtedLevel] = useState('');
+  const [buildingsPkg, setBuildingsPkg] = useState('');
+  const [pkgs3d, setPkgs3d] = useState([]);
+  const [overlays, setOverlays] = useState([]);
+  const [overlayIds, setOverlayIds] = useState([]);
+  const [teams, setTeams] = useState([]);
+  const [groupSel, setGroupSel] = useState([]);
+  const [missions, setMissions] = useState([]);
+  const [delivery, setDelivery] = useState('none');
+  const [mission, setMission] = useState('');
+  // Any layer beyond base tiles, an RBAC scope, or an ATAK delivery makes this a
+  // multi-layer composite build (same as Admin → Offline Maps).
+  const useCompose = dtedLevel !== '' || buildingsPkg !== '' || overlayIds.length > 0
+    || delivery !== 'none' || groupSel.length > 0;
+  const toggleId = (setter, id) => setter((xs) => (xs.includes(id) ? xs.filter((x) => x !== id) : [...xs, id]));
 
   useEffect(() => {
     getOfflineMaps().then((r) => {
       if (r?.sources) setSources(r.sources);
     });
+    getMapPackages3d().then((r) => { if (Array.isArray(r)) setPkgs3d(r); });
+    getImageOverlays().then((r) => { if (Array.isArray(r)) setOverlays(r); });
+    getTeams().then((r) => { if (Array.isArray(r)) setTeams(r); });
+    getMissions().then((r) => { if (Array.isArray(r)) setMissions(r); });
   }, []);
 
   const body = () => ({
@@ -1369,24 +1398,41 @@ function AreaDownloadForm({ area, defaultSource, onClose }) {
     maxLon: area.maxLon,
   });
 
+  // Composite request (tiles + DTED + 3D buildings) for the compose endpoints.
+  const composeBody = () => ({
+    name: name.trim() || 'Offline area',
+    minLat: area.minLat,
+    minLon: area.minLon,
+    maxLat: area.maxLat,
+    maxLon: area.maxLon,
+    tiles: { source, minZoom: Number(minZoom), maxZoom: Number(maxZoom) },
+    dtedLevel: dtedLevel === '' ? undefined : Number(dtedLevel),
+    buildingsPackage: buildingsPkg || undefined,
+    overlayIds: overlayIds.length ? overlayIds : undefined,
+    groups: groupSel.length ? groupSel : undefined,
+    delivery,
+    mission: delivery === 'mission' ? (mission || undefined) : undefined,
+  });
+
   useEffect(() => {
     let gone = false;
     if (!Number.isFinite(Number(minZoom)) || !Number.isFinite(Number(maxZoom))) return undefined;
-    estimateOfflineMap(body()).then((r) => {
+    const p = useCompose ? estimateOfflinePackage(composeBody()) : estimateOfflineMap(body());
+    p.then((r) => {
       if (!gone) setEstimate(r.ok ? r.body : null);
     });
     return () => {
       gone = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, minZoom, maxZoom]);
+  }, [source, minZoom, maxZoom, dtedLevel, buildingsPkg, overlayIds, groupSel, delivery, mission]);
 
   const submit = async (e) => {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
     setError(null);
-    const res = await createOfflineMap(body());
+    const res = useCompose ? await composeOfflinePackage(composeBody()) : await createOfflineMap(body());
     setBusy(false);
     if (res.ok) setQueued(res.body);
     else setError(res.body?.error || 'Could not queue the download.');
@@ -1405,8 +1451,10 @@ function AreaDownloadForm({ area, defaultSource, onClose }) {
       {queued ? (
         <>
           <div className="form-feedback form-feedback--ok">
-            Queued “{queued.name}” ({queued.tilesTotal.toLocaleString()} tiles). Track it in
-            Admin → Offline Maps; once done it appears here under Layers → Offline maps.
+            Queued “{queued.name}”{queued.tilesTotal ? ` (${queued.tilesTotal.toLocaleString()} tiles)` : ''}. Track it in Admin → Offline Maps
+            {delivery === 'mission' ? ` → mission ${mission} when done.`
+              : delivery === 'package' ? ' → data package when done.'
+                : '; once done it appears here under Layers → Offline maps.'}
           </div>
           <div className="marker-form__actions">
             <button type="button" className="btn btn--sm" onClick={onClose}>
@@ -1427,10 +1475,66 @@ function AreaDownloadForm({ area, defaultSource, onClose }) {
           />
           <Field label="Min zoom" value={minZoom} onChange={setMinZoom} />
           <Field label="Max zoom" value={maxZoom} onChange={setMaxZoom} />
+          <SelectField label="DTED elevation" value={dtedLevel} onChange={setDtedLevel} options={DTED_LEVELS} />
+          <SelectField
+            label="3D buildings"
+            value={buildingsPkg}
+            onChange={setBuildingsPkg}
+            options={[{ value: '', label: pkgs3d.length ? 'None' : 'None (build one in Map Studio)' },
+              ...pkgs3d.map((p) => ({ value: p.name, label: p.name }))]}
+          />
+          {overlays.length > 0 && (
+            <div className="field">
+              <span className="field__label">Image overlays</span>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 2 }}>
+                {overlays.map((o) => (
+                  <label key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={overlayIds.includes(o.id)} onChange={() => toggleId(setOverlayIds, o.id)} />
+                    {o.name}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {teams.length > 0 && (
+            <div className="field">
+              <span className="field__label">Groups (RBAC scope)</span>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 2 }}>
+                {teams.map((g) => (
+                  <label key={g.name} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={groupSel.includes(g.name)} onChange={() => toggleId(setGroupSel, g.name)} />
+                    {g.name}
+                  </label>
+                ))}
+              </div>
+              <span className="marker-form__coord">{groupSel.length ? `Visible to: ${groupSel.join(', ')}` : 'Public — every device.'}</span>
+            </div>
+          )}
+          <SelectField
+            label="When finished (ATAK delivery)"
+            value={delivery}
+            onChange={setDelivery}
+            options={[
+              { value: 'none', label: '— build only (shows on Data Packages) —' },
+              { value: 'package', label: 'Publish as a data package' },
+              { value: 'mission', label: 'Add to a mission' },
+            ]}
+          />
+          {delivery === 'mission' && (
+            <SelectField
+              label="Mission"
+              value={mission}
+              onChange={setMission}
+              options={[{ value: '', label: '— select a mission —' },
+                ...missions.map((m) => ({ value: m.name, label: m.name }))]}
+            />
+          )}
           {estimate && (
             <div className="marker-form__coord">
               ≈ {estimate.tiles.toLocaleString()} tiles · ~{Math.max(1, Math.round(estimate.approxMb))} MB
+              {estimate.dtedTiles > 0 ? ` · ${estimate.dtedTiles} DTED` : ''}
               {estimate.tiles > estimate.maxTiles ? ' — over the cap, lower the zoom' : ''}
+              {estimate.dtedTiles > estimate.maxDted ? ` — over the ${estimate.maxDted}-DTED cap, shrink the area` : ''}
             </div>
           )}
           {error && <div className="form-feedback form-feedback--error">{error}</div>}

@@ -127,6 +127,8 @@ public static class MapStudioEndpoints
                 layers = req.Full == true ? "all" : "building",
                 // "vector" = OpenMapTiles pipeline; "3dbuildings" = glTF extrusion.
                 format = string.IsNullOrWhiteSpace(req.Format) ? "vector" : req.Format.Trim().ToLowerInvariant(),
+                // ATAK base-layer mode stamped into the finished mbtiles (auto|overlay|base).
+                overlayMode = req.OverlayMode is "overlay" or "base" ? req.OverlayMode : "auto",
             };
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.json"), JsonSerializer.Serialize(job), ct);
             await File.WriteAllTextAsync(Path.Combine(jobsDir, $"{id}.status"), "{\"state\":\"queued\"}", ct);
@@ -285,9 +287,17 @@ public static class MapStudioEndpoints
             }
 
             var mode = (req.Mode ?? "").Trim().ToLowerInvariant();
-            if (!WriteOverlayMode(f, mode))
+            if (mode is not ("auto" or "overlay" or "base"))
             {
                 return Results.BadRequest(new { error = "mode must be auto, overlay, or base" });
+            }
+
+            // Distinguish a genuine write failure (locked/read-only package file) from a
+            // bad mode — the old code reported both as "invalid mode", which was wrong.
+            var writeError = WriteOverlayMode(f, mode);
+            if (writeError is not null)
+            {
+                return Results.Problem($"Could not update \"{name}\": {writeError}");
             }
 
             audit.Record(ctx.Items["username"] as string ?? "admin", "mapstudio.overlay", name,
@@ -781,29 +791,62 @@ public static class MapStudioEndpoints
     // Persist the per-package override into the MBTiles metadata table. Returns false
     // on an invalid mode or a write failure (e.g. a read-only file). DELETE+INSERT so
     // it works whether or not metadata.name has a UNIQUE constraint.
-    private static bool WriteOverlayMode(string file, string mode)
+    // Writes the per-set base-layer mode into the MBTiles metadata. Returns null on
+    // success, else the failure reason (surfaced to the admin). The caller validates mode.
+    private static string? WriteOverlayMode(string file, string mode)
     {
-        if (mode is not ("auto" or "overlay" or "base"))
+        // ATAK reads the STANDARD mbtiles `type` (overlay|baselayer) to decide whether a
+        // bundled/offline map draws over imagery or replaces it; a building-only set has
+        // no base, so it must be `overlay` or ATAK paints it grey. Resolve the mode to it.
+        var mbType = mode switch
         {
-            return false;
-        }
+            "overlay" => "overlay",
+            "base" => "baselayer",
+            _ => IsBuildingOnly(file) ? "overlay" : "baselayer",
+        };
 
         try
         {
-            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadWrite;Cache=Shared");
+            // No shared cache (tile-serving reads use Cache=Shared) + a busy timeout so a
+            // concurrent tile read can't fail this metadata write with SQLITE_BUSY.
+            using var conn = new SqliteConnection($"Data Source={file};Mode=ReadWrite");
             conn.Open();
-            using var del = conn.CreateCommand();
-            del.CommandText = "DELETE FROM metadata WHERE name='fttak_overlay'";
-            del.ExecuteNonQuery();
-            using var ins = conn.CreateCommand();
-            ins.CommandText = "INSERT INTO metadata(name, value) VALUES('fttak_overlay', $mode)";
-            ins.Parameters.AddWithValue("$mode", mode);
-            ins.ExecuteNonQuery();
-            return true;
+            using (var busy = conn.CreateCommand())
+            {
+                busy.CommandText = "PRAGMA busy_timeout=5000";
+                busy.ExecuteNonQuery();
+            }
+
+            void Put(string key, string value)
+            {
+                using var del = conn.CreateCommand();
+                del.CommandText = "DELETE FROM metadata WHERE name=$k";
+                del.Parameters.AddWithValue("$k", key);
+                del.ExecuteNonQuery();
+                using var ins = conn.CreateCommand();
+                ins.CommandText = "INSERT INTO metadata(name, value) VALUES($k, $v)";
+                ins.Parameters.AddWithValue("$k", key);
+                ins.Parameters.AddWithValue("$v", value);
+                ins.ExecuteNonQuery();
+            }
+
+            Put("type", mbType);
+            if (mode is "overlay" or "base")
+            {
+                Put("fttak_overlay", mode); // explicit override for the stream descriptor
+            }
+            else
+            {
+                using var delMode = conn.CreateCommand(); // auto = derive from content
+                delMode.CommandText = "DELETE FROM metadata WHERE name='fttak_overlay'";
+                delMode.ExecuteNonQuery();
+            }
+
+            return null;
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            return ex.Message;
         }
     }
 
@@ -1000,7 +1043,8 @@ public static class MapStudioEndpoints
 /// <paramref name="Format"/> = "vector" (OpenMapTiles .mbtiles) or "3dbuildings"
 /// (glTF/3D-Tiles extrusion); defaults to "vector".</summary>
 public sealed record MapBuildRequest(
-    string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom, bool? Full = null, string? Format = null);
+    string Name, string? Area, string? Bounds, int? MinZoom, int? MaxZoom, bool? Full = null, string? Format = null,
+    string? OverlayMode = null);
 
 /// <summary>Attach a published vector/buildings package to a mission by name or id.</summary>
 public sealed record AttachMapPackageRequest(string? Mission);
