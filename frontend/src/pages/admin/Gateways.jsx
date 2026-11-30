@@ -14,11 +14,17 @@ import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
 import {
   getGateways, createGateway, updateGateway, deleteGateway,
-  getGatewayReleases, setGatewaySettings, upgradeGateways, reinstallGateway,
+  getGatewayReleases, setGatewaySettings, upgradeGateways, reinstallGateway, getGatewayLog,
 } from '../../api.js';
 import { relativeTime } from '../../format.js';
 
 const TYPES = [{ value: 'meshtastic', label: 'Meshtastic' }];
+
+// Standard ATAK team colors + roles for the gateway's CoT __group.
+const TEAM_OPTIONS = ['Cyan', 'Green', 'Red', 'Blue', 'Dark Blue', 'Magenta', 'White', 'Maroon',
+  'Purple', 'Dark Green', 'Orange', 'Brown', 'Yellow', 'Teal'].map((t) => ({ value: t, label: t }));
+const ROLE_OPTIONS = ['Team Member', 'Team Lead', 'HQ', 'Sniper', 'Medic', 'Forward Observer', 'RTO', 'K9']
+  .map((r) => ({ value: r, label: r }));
 
 const HEALTH_COLOR = {
   online: 'var(--status-ok, #35c3b0)',
@@ -76,6 +82,9 @@ export default function Gateways() {
   const [copied, setCopied] = useState(false);
   const [meta, setMeta] = useState(null); // { latest, autoUpdate, releases }
   const [editTarget, setEditTarget] = useState(''); // per-gateway version pin (Configure panel)
+  const [logsFor, setLogsFor] = useState(null); // gateway { id, name } whose log panel is open
+  const [gwLogText, setGwLogText] = useState('');
+  const [gwLogMeta, setGwLogMeta] = useState(null); // { exists, bytes, truncated }
 
   const load = async () => {
     const g = await getGateways();
@@ -92,6 +101,21 @@ export default function Gateways() {
     const t = setInterval(load, 10000);
     return () => { window.removeEventListener('fttak:gateways-changed', onChange); clearInterval(t); };
   }, []);
+
+  // Live-tail the open gateway's pushed daemon log (polls while the panel is open).
+  useEffect(() => {
+    if (!logsFor) { setGwLogText(''); setGwLogMeta(null); return undefined; }
+    let cancelled = false;
+    const pull = async () => {
+      const r = await getGatewayLog(logsFor.id);
+      if (cancelled || !r) return;
+      setGwLogText(r.log || '');
+      setGwLogMeta({ exists: r.exists, bytes: r.bytes, truncated: r.truncated });
+    };
+    pull();
+    const timer = setInterval(pull, 3000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [logsFor]);
 
   const toggleAutoUpdate = async (next) => {
     const res = await setGatewaySettings({ autoUpdate: next });
@@ -227,6 +251,7 @@ export default function Gateways() {
       key: 'actions', header: '',
       render: (g) => (
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLogsFor({ id: g.id, name: g.name })}>Logs</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => upgradeOne(g)}>Upgrade</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => reinstall(g)}>Reinstall</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => startConfig(g)}>Configure</button>
@@ -310,8 +335,8 @@ export default function Gateways() {
             )}
             <Field label="Channel (blank = broadcast)" value={cfg.channel} onChange={setC('channel')} placeholder="_MESH_" />
             <Field label="Callsign prefix" value={cfg.callsignPrefix} onChange={setC('callsignPrefix')} placeholder="MESH-" />
-            <Field label="Team / group name" value={cfg.groupName} onChange={setC('groupName')} placeholder="Cyan" />
-            <Field label="Group role" value={cfg.groupRole} onChange={setC('groupRole')} placeholder="Team Member" />
+            <SelectField label="Team / group name" value={cfg.groupName} onChange={setC('groupName')} options={TEAM_OPTIONS} />
+            <SelectField label="Group role" value={cfg.groupRole} onChange={setC('groupRole')} options={ROLE_OPTIONS} />
             <Field label="CoT stale (seconds)" value={cfg.staleSeconds} onChange={setC('staleSeconds')} placeholder="300" />
             <Field label="Heartbeat (seconds)" value={cfg.heartbeatSeconds} onChange={setC('heartbeatSeconds')} placeholder="30" />
             <Field label="Config poll (seconds)" value={cfg.configPollSeconds} onChange={setC('configPollSeconds')} placeholder="60" />
@@ -334,6 +359,30 @@ export default function Gateways() {
               )}
             </div>
           </form>
+        </Panel>
+      )}
+
+      {logsFor && (
+        <Panel title={`Logs · ${logsFor.name}`}>
+          <div className="form" style={{ gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="panel__note" style={{ margin: 0 }}>Live daemon log the gateway streams up (newest first).</span>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLogsFor(null)}>Close</button>
+            </div>
+            <pre style={{
+              maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+              background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
+              whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            }}>
+              {gwLogText
+                ? gwLogText.split('\n').reverse().join('\n')
+                : (gwLogMeta && !gwLogMeta.exists
+                  ? 'No logs yet — this gateway hasn’t pushed any. It needs a log-streaming daemon (v0.3.0+); hit Upgrade and wait for its next push.'
+                  : 'Loading…')}
+              {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
+            </pre>
+          </div>
         </Panel>
       )}
 
