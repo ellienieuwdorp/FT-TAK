@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using FrostTak.Api.Security;
 using FrostTak.Application.Admin;
+using FrostTak.Domain.Access;
 using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Meshtastic;
 using FrostTak.Infrastructure.Persistence;
@@ -534,6 +536,123 @@ public class GatewayChatRelayTests(OtsParityFixture fx)
         {
             await DeleteGatewayAsync(g);
             await store.DeleteAsync(row.Id, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Inbound_message_audit_shows_cross_gateway_relay_outcome()
+    {
+        var a = await CreateGatewayAsync("ProofA", 0, "Cyan");
+        var b = await CreateGatewayAsync("ProofB", 2, "Cyan");
+        try
+        {
+            var sent = await SendInboundAsync(a, 0, "did this reach gateway B", "proof-packet-1", "!a4c138b4");
+            Assert.True(sent.GetProperty("bridged").GetBoolean(), sent.ToString());
+
+            // Wait for the relay fan-out to queue (and log) B's outbound copy —
+            // asynchronous, same as the rest of the relay pipeline.
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            JsonElement inboundRow = default;
+            while (DateTime.UtcNow < deadline)
+            {
+                using var r = await AdminRequestAsync(HttpMethod.Get, $"/api/gateways/{a.Id}/messages?direction=inbound", null);
+                using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+                var row = doc.RootElement.EnumerateArray()
+                    .FirstOrDefault(m => m.GetProperty("text").GetString() == "did this reach gateway B");
+                if (row.ValueKind != JsonValueKind.Undefined
+                    && row.TryGetProperty("relayedTo", out var relayed)
+                    && relayed.ValueKind == JsonValueKind.Array
+                    && relayed.EnumerateArray().Any(x => x.GetProperty("gatewayId").GetString() == b.Id))
+                {
+                    inboundRow = row.Clone();
+                    break;
+                }
+
+                await Task.Delay(50);
+            }
+
+            Assert.True(inboundRow.ValueKind != JsonValueKind.Undefined,
+                $"relayedTo for gateway {b.Id} did not appear within 5s");
+            var relayedTo = inboundRow.GetProperty("relayedTo").EnumerateArray().ToList();
+            Assert.Single(relayedTo);
+            Assert.Equal(b.Id, relayedTo[0].GetProperty("gatewayId").GetString());
+            Assert.Equal("ProofB", relayedTo[0].GetProperty("gatewayName").GetString());
+            // Not yet delivered/acked in this test (the daemon side isn't
+            // simulated) — proves the correlation exists, not the full chain.
+            Assert.Equal(GatewayChatQueueStatus.Pending, relayedTo[0].GetProperty("outcome").GetString());
+
+            // The outbound row itself carries no relayedTo (it IS one).
+            using var outboundResponse = await AdminRequestAsync(
+                HttpMethod.Get, $"/api/gateways/{b.Id}/messages?direction=outbound", null);
+            using var outboundDoc = JsonDocument.Parse(await outboundResponse.Content.ReadAsStringAsync());
+            var outboundRow = outboundDoc.RootElement.EnumerateArray()
+                .First(m => m.GetProperty("text").GetString() == "did this reach gateway B");
+            Assert.Equal(JsonValueKind.Null, outboundRow.GetProperty("relayedTo").ValueKind);
+        }
+        finally
+        {
+            await DeleteGatewayAsync(a);
+            await DeleteGatewayAsync(b);
+        }
+    }
+
+    [Fact]
+    public async Task Mesh_keys_scoped_to_channels_the_gateway_is_granted()
+    {
+        var channelStore = fx.Factory.Services.GetRequiredService<IAdminStore<MeshtasticChannel>>();
+        var granted = new MeshtasticChannel
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = "GrantedChannel",
+            Url = $"gateway-learned://test/{Guid.NewGuid():N}",
+            Psk = "To7wq8Clo3mLL8iLSam9JagAoc0iihk4-pYSvvs5ffI=",
+        };
+        var ungranted = new MeshtasticChannel
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Name = "UngrantedChannel",
+            Url = $"gateway-learned://test/{Guid.NewGuid():N}",
+            Psk = "zdomLL8iLSam9JagAoc0iihk4-pYSvvs5ffITo7wq8C=",
+        };
+        await channelStore.AddAsync(granted, CancellationToken.None);
+        await channelStore.AddAsync(ungranted, CancellationToken.None);
+
+        var g = await CreateGatewayAsync("ScopedMeshKeys", 0, "GrantedChannel");
+
+        // An explicit grant drops this gateway's __ANON__ default-all fallback
+        // (see GatewayAccess) — without it every unconfigured gateway already
+        // reaches every channel, which would pass this test for the wrong reason.
+        var userChannels = fx.Factory.Services.GetRequiredService<IAdminStore<UserChannel>>();
+        var grant = new UserChannel
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Username = $"gateway:{g.Id}",
+            Channel = "GrantedChannel",
+            CanIn = true,
+            CanOut = true,
+        };
+        await userChannels.AddAsync(grant, CancellationToken.None);
+        // ChannelRoutingService caches resolved sets; a direct store write
+        // (bypassing the real admin grant endpoint) needs an explicit refresh.
+        await fx.Factory.Services.GetRequiredService<IChannelRouting>().RefreshAsync();
+
+        try
+        {
+            using var response = await GatewayRequestAsync(g, HttpMethod.Get, "/api/gateways/mesh-keys", null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var names = doc.RootElement.GetProperty("channels").EnumerateArray()
+                .Select(c => c.GetProperty("name").GetString())
+                .ToList();
+            Assert.Contains("GrantedChannel", names);
+            Assert.DoesNotContain("UngrantedChannel", names);
+        }
+        finally
+        {
+            await DeleteGatewayAsync(g);
+            await userChannels.DeleteAsync(grant.Id, CancellationToken.None);
+            await channelStore.DeleteAsync(granted.Id, CancellationToken.None);
+            await channelStore.DeleteAsync(ungranted.Id, CancellationToken.None);
         }
     }
 

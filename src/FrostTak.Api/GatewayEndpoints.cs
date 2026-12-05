@@ -1081,6 +1081,7 @@ public static class GatewayEndpoints
         // gateways see key material; names let the daemon attribute the channel.
         api.MapGet("/gateways/mesh-keys", async (
             HttpContext ctx, IAdminStore<Gateway> store, IAdminStore<MeshtasticChannel> channels,
+            JsonFileRepository<GatewaySettings> settings, GatewayAccess access,
             CancellationToken ct) =>
         {
             var gateway = await ResolveGateway(ctx, store, ct);
@@ -1089,10 +1090,19 @@ public static class GatewayEndpoints
                 return Results.NotFound();
             }
 
+            var gs = settings.List().FirstOrDefault() ?? new GatewaySettings();
+            var bindings = ResolveMeshChannels(gateway, gs);
+
             var keys = (await channels.ListAsync(ct))
                 .Where(c => !string.IsNullOrWhiteSpace(c.Psk))
                 .GroupBy(c => (Name: c.Name.Trim().ToLowerInvariant(), c.Psk))
                 .Select(g => new { name = g.First().Name.Trim(), psk = g.First().Psk })
+                // Scope key distribution to channels this gateway is actually
+                // granted (publish or receive) — without this, any authenticated
+                // gateway could decrypt traffic on a channel it was never given
+                // access to, bypassing the same GatewayAccess model that governs
+                // every other bridging decision.
+                .Where(k => access.CanPublish(gateway, bindings, k.name) || access.CanReceive(gateway, bindings, k.name))
                 .OrderBy(k => k.name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             return Results.Ok(new { channels = keys });
@@ -1286,7 +1296,13 @@ public static class GatewayEndpoints
             }
 
             var dir = direction?.Trim().ToLowerInvariant();
-            var rows = (await log.ListAsync(ct))
+            // Loaded once (not just this gateway's rows) so an inbound row can
+            // be correlated to every OTHER gateway's outbound copy of the same
+            // message below — the whole point of this endpoint being able to
+            // answer "did this actually reach the other gateway's mesh?".
+            var all = await log.ListAsync(ct);
+            var gatewayNames = (await store.ListAsync(ct)).ToDictionary(g => g.Id, g => g.Name);
+            var rows = all
                 .Where(m => m.GatewayId == id)
                 .Where(m => dir is null or "" || string.Equals(m.Direction, dir, StringComparison.Ordinal))
                 .OrderByDescending(m => m.CreatedAt)
@@ -1308,6 +1324,25 @@ public static class GatewayEndpoints
                     detail = m.Detail,
                     createdAt = m.CreatedAt,
                     updatedAt = m.UpdatedAt,
+                    // Cross-gateway delivery proof: for an inbound (mesh->FrostTak)
+                    // message, every OTHER gateway's outbound copy of the SAME
+                    // message (same CotUid) and what happened to it on THEIR
+                    // mesh — so this gateway's own audit shows whether a message
+                    // it originated actually reached the rest of the fleet,
+                    // not just that FrostTak accepted it. Null for outbound rows
+                    // (they already ARE one of these copies).
+                    relayedTo = m.Direction == GatewayMessageDirection.Inbound && !string.IsNullOrEmpty(m.CotUid)
+                        ? all.Where(o => o.Direction == GatewayMessageDirection.Outbound
+                                && o.CotUid == m.CotUid && o.GatewayId != id)
+                            .Select(o => new
+                            {
+                                gatewayId = o.GatewayId,
+                                gatewayName = gatewayNames.GetValueOrDefault(o.GatewayId, o.GatewayId),
+                                outcome = o.Outcome,
+                                updatedAt = o.UpdatedAt,
+                            })
+                            .ToList()
+                        : null,
                 });
             return Results.Ok(rows);
         });
@@ -1486,12 +1521,15 @@ public static class GatewayEndpoints
     }
 
     /// <summary>
-    /// The daemon's own hardcoded fallback bindings (<c>config.Defaults</c> in
-    /// ft-cot-gateway): a gateway with no explicit and no fleet-default channel
-    /// list relays index 0 to/from the FrostTak "Cyan" channel. The server must
-    /// mirror it — otherwise the daemon keeps decoding index-0 chat while the
-    /// server resolves no binding and records <c>dropped:no-binding</c>.
-    /// Keep this in sync with <c>internal/config/config.go</c>.
+    /// THIS is the authoritative fallback — <c>ResolveMeshConfig</c> below
+    /// always resolves a concrete <c>meshChannels</c> list before it ever
+    /// reaches a gateway, so in normal operation the daemon's own copy
+    /// (<c>config.Defaults()</c> in ft-cot-gateway's internal/config/config.go)
+    /// is never consulted; it only matters before a gateway has ever
+    /// successfully reached FrostTak. The literal below MUST still match that
+    /// Go copy exactly (no shared source of truth across the two repos) —
+    /// otherwise a brand-new gateway's pre-first-contact behavior silently
+    /// differs from its post-contact one.
     /// </summary>
     private static List<MeshChannelBinding> DaemonDefaultMeshChannels() =>
     [

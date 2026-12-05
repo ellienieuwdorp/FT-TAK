@@ -501,6 +501,13 @@ export default function App() {
   // visible as screen flicker — so state commits at most ~2.5×/sec, with the
   // same newest-wins semantics applied across each batch.
   const cotBatchRef = useRef({ frames: [], timer: null });
+  // Gateway pushes (register/heartbeat/update) fire per-gateway with no
+  // batching — a fleet of N gateways heartbeating independently every
+  // ~30s each still means a push every few seconds, and each one drove a
+  // full reload + re-render of the whole Gateways admin page (the reported
+  // "whole UI flickers while the gateway pane is open"). Same fix as the CoT
+  // batching above: coalesce into at most one dispatch per second.
+  const gatewayBatchRef = useRef({ timer: null });
   useEffect(() => {
     const flush = () => {
       const batch = cotBatchRef.current.frames;
@@ -567,10 +574,16 @@ export default function App() {
       onAudit: (a) => a?.id && setAudit((prev) => [a, ...prev].slice(0, 200)),
       // Gateway status pushes: re-announce on window so the roster GATEWAYS tab
       // refetches live (same zero-prop-drilling pattern as cot-event above).
-      onGateway: (g) => window.dispatchEvent(new CustomEvent('fttak:gateways-changed', { detail: g })),
+      onGateway: () => {
+        gatewayBatchRef.current.timer ??= setTimeout(() => {
+          gatewayBatchRef.current.timer = null;
+          window.dispatchEvent(new CustomEvent('fttak:gateways-changed'));
+        }, 1000);
+      },
     });
     return () => {
       clearTimeout(cotBatchRef.current.timer);
+      clearTimeout(gatewayBatchRef.current.timer);
       session.stop();
     };
     // Reconnect when the signed-in user changes: the hub fixes the session's
