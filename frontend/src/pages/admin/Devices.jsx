@@ -5,21 +5,42 @@
 // certificate binding from /api/certs (eudUid), both merged by uid and
 // fetched once on mount + via the Refresh button.
 
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import CertChip, { bestCert } from '../../components/CertChip.jsx';
 import { useConfirm } from '../../components/ConfirmDialog.jsx';
-import { getEuds, getOtsEuds, getCerts, deleteEud } from '../../api.js';
-import { coord, isStale, relativeTime } from '../../format.js';
+import { getEuds, getOtsEuds, getCerts, deleteEud, getDevicePolicy } from '../../api.js';
+import { coord, isStale, relativeTime, dateTime } from '../../format.js';
+
+const STATUS_LABEL = {
+  'up-to-date': 'Up to date',
+  stale: 'Stale',
+  pending: 'Pending',
+  'not-tracked': 'Not tracked',
+};
+
+function StatusChip({ status }) {
+  const tone = status === 'up-to-date' ? 'chip--ok' : status === 'stale' ? 'chip--warn' : 'chip--off';
+  return <span className={`chip ${tone}`}>{STATUS_LABEL[status] || status}</span>;
+}
 
 export default function Devices() {
   const [euds, setEuds] = useState(null);
   const [otsEuds, setOtsEuds] = useState(null); // ownership roster (by uid)
   const [certs, setCerts] = useState(null); // issued-cert ledger
   const [q, setQ] = useState(''); // free-text search over callsign/uid/owner/team/platform
+  const [policy, setPolicy] = useState(null); // { uid, callsign, data, error } | null
   const confirm = useConfirm();
+  const [searchParams] = useSearchParams();
+  const deepLinkUid = useRef(searchParams.get('uid')); // ?uid= from the Users page "Devices" link
+
+  const openPolicy = async (eud) => {
+    setPolicy({ uid: eud.uid, callsign: eud.callsign || eud.uid, data: null, error: null });
+    const data = await getDevicePolicy(eud.uid);
+    setPolicy((p) => (p?.uid === eud.uid ? { ...p, data, error: data ? null : 'Failed to load policy overview.' } : p));
+  };
 
   // Ownership + certificate bindings change rarely: mount + Refresh only.
   const loadBindings = async () => {
@@ -48,6 +69,18 @@ export default function Devices() {
       clearInterval(timer);
     };
   }, []);
+
+  // Deep link from the Users page ("Devices" chip) — open that device's
+  // policy once its row shows up, then forget the link so a later close
+  // doesn't keep reopening it on every 5s poll.
+  useEffect(() => {
+    if (!deepLinkUid.current || !euds) return;
+    const match = euds.find((e) => e.uid === deepLinkUid.current);
+    if (match) {
+      deepLinkUid.current = null;
+      openPolicy(match);
+    }
+  }, [euds]);
 
   /** OTS row by uid — owner username + phone for the presence rows. */
   const otsByUid = useMemo(() => {
@@ -184,9 +217,14 @@ export default function Devices() {
       key: 'actions',
       header: '',
       render: (e) => (
-        <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(e)}>
-          Delete
-        </button>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openPolicy(e)}>
+            Policy
+          </button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => remove(e)}>
+            Delete
+          </button>
+        </div>
       ),
     },
   ];
@@ -220,6 +258,106 @@ export default function Devices() {
           empty={q ? 'No devices match your search.' : 'No devices have reported presence yet.'}
         />
       </Panel>
+
+      {policy && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPolicy(null)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+          }}
+        >
+          <div
+            className="panel"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 720, width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: 20 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Policy · <span className="data-table__mono">{policy.callsign}</span></h2>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPolicy(null)}>Close</button>
+            </div>
+
+            {policy.error && <div className="form-feedback form-feedback--error">{policy.error}</div>}
+            {!policy.data && !policy.error && <div className="page-head__sub">Loading…</div>}
+
+            {policy.data && (
+              <PolicyDetail data={policy.data} />
+            )}
+          </div>
+        </div>
+      )}
     </>
+  );
+}
+
+/** Policy/receipt detail for one device: cert, pushed items, channel grants. */
+function PolicyDetail({ data }) {
+  const items = [
+    ...(data.dataPackages ?? []).map((r) => ({ ...r, kind: 'Data package' })),
+    ...(data.apks ?? []).map((r) => ({ ...r, kind: 'APK' })),
+    ...(data.profiles ?? []).map((r) => ({ ...r, kind: 'Profile pref' })),
+    ...(data.mapSources ?? []).map((r) => ({ ...r, kind: 'Map source' })),
+  ];
+
+  const itemColumns = [
+    { key: 'name', header: 'Item', render: (r) => <span className="data-table__mono">{r.name}</span> },
+    { key: 'kind', header: 'Kind', render: (r) => r.kind },
+    { key: 'assignedVia', header: 'Assigned', render: (r) => r.assignedVia },
+    { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
+    { key: 'lastDelivered', header: 'Last Delivered', render: (r) => (r.lastDelivered ? relativeTime(r.lastDelivered) : '—') },
+  ];
+
+  const channelColumns = [
+    { key: 'channel', header: 'Channel', render: (r) => <span className="data-table__mono">{r.channel}</span> },
+    {
+      key: 'out',
+      header: 'Out (publish)',
+      render: (r) => <span className={`chip ${r.canOut && !r.mutedOut ? 'chip--ok' : 'chip--off'}`}>{r.canOut ? (r.mutedOut ? 'muted' : 'on') : 'off'}</span>,
+    },
+    {
+      key: 'in',
+      header: 'In (receive)',
+      render: (r) => <span className={`chip ${r.canIn && !r.mutedIn ? 'chip--ok' : 'chip--off'}`}>{r.canIn ? (r.mutedIn ? 'muted' : 'on') : 'off'}</span>,
+    },
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="page-head__sub">
+        {data.username ? <>Owner <b>{data.username}</b> · </> : null}
+        {data.device || '—'}{data.os ? ` · ${data.os}` : ''} · {data.platform || '—'}
+        {data.lastSeen ? <> · last seen {relativeTime(data.lastSeen)}</> : null}
+      </div>
+
+      <div>
+        <h3 style={{ margin: '0 0 8px' }}>Certificate</h3>
+        {data.cert ? (
+          <div className="page-head__sub">
+            <span className="data-table__mono">{data.cert.commonName}</span> · serial{' '}
+            <span className="data-table__mono">{data.cert.serialNumber}</span>
+            {' · '}
+            {data.cert.revoked ? (
+              <span className="chip chip--off">revoked {dateTime(data.cert.revokedAt)}</span>
+            ) : (
+              <span className="chip chip--ok">valid until {dateTime(data.cert.notAfter)}</span>
+            )}
+          </div>
+        ) : (
+          <div className="page-head__sub">No certificate on file for this device.</div>
+        )}
+      </div>
+
+      <div>
+        <h3 style={{ margin: '0 0 8px' }}>Packages, profiles &amp; maps</h3>
+        <DataTable columns={itemColumns} rows={items} rowKey={(r) => `${r.kind}:${r.id}`} empty="Nothing assigned." />
+      </div>
+
+      <div>
+        <h3 style={{ margin: '0 0 8px' }}>Channels</h3>
+        <DataTable columns={channelColumns} rows={data.channels ?? []} rowKey={(r) => r.channel} empty="No channel grants." />
+      </div>
+    </div>
   );
 }

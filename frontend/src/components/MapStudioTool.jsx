@@ -87,6 +87,16 @@ export default function MapStudioContent({ map }) {
     if (a) setAgent(a);
   };
 
+  // Cancel/remove a build job. The endpoint used to always report success even
+  // when it silently failed to remove the status file (e.g. a permission
+  // mismatch) — the row would just reappear with no indication why ("stuck").
+  // Surface a real failure now instead of pretending it worked.
+  const cancelJob = async (id) => {
+    const res = await cancelMapBuild(id);
+    if (!res.ok) setFeedback({ ok: false, msg: res.body?.error || `Cancel failed (HTTP ${res.status || '—'}).` });
+    load();
+  };
+
   // Live-tail the open build's log: pull on open, then poll while it runs.
   useEffect(() => {
     if (!logFor) { setLogText(''); return undefined; }
@@ -329,7 +339,7 @@ export default function MapStudioContent({ map }) {
               {j.detail || j.area || j.bounds || ''}{when ? ` · ${when}` : ''}
             </span>
             <span style={{ flex: 1 }} />
-            <button type="button" className="btn btn--ghost btn--sm" title="Cancel / remove" onClick={() => { cancelMapBuild(j.id).then(load); }}>✕</button>
+            <button type="button" className="btn btn--ghost btn--sm" title="Cancel / remove" onClick={() => cancelJob(j.id)}>✕</button>
           </div>
         );
       })}
@@ -393,7 +403,7 @@ export default function MapStudioContent({ map }) {
             <>
               <button type="button" className="map-menu__item" onClick={() => { setLogFor(menu.item.id); setMenu(null); }}>View logs</button>
               {menu.item.detail && <button type="button" className="map-menu__item" onClick={() => { navigator.clipboard?.writeText(String(menu.item.detail)); setMenu(null); }}>Copy status detail</button>}
-              <button type="button" className="map-menu__item" onClick={() => { cancelMapBuild(menu.item.id).then(load); setMenu(null); }}>
+              <button type="button" className="map-menu__item" onClick={() => { cancelJob(menu.item.id); setMenu(null); }}>
                 {menu.item.state === 'running' || menu.item.state === 'queued' ? 'Cancel build' : 'Remove'}
               </button>
             </>

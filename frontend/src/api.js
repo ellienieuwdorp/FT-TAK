@@ -863,7 +863,15 @@ export function getGatewayReleases() {
   return getJson('/gateways/releases');
 }
 
-/** Toggle the fleet-wide "track latest release" setting: { autoUpdate: bool }. */
+/** Bypass the 10-minute release cache and refetch from GitHub right now; same
+ * response shape as getGatewayReleases(). */
+export function scanGatewayReleases() {
+  return sendJson('POST', '/gateways/releases/scan');
+}
+
+/** Set fleet-wide settings: { autoUpdate: bool, defaults?: {chatEnabled, meshTxChannel,
+ * cotRoom, callsignPrefix, groupName, groupRole, staleSeconds, heartbeatSeconds,
+ * configPollSeconds} } — defaults are inherited by any gateway leaving that field null. */
 export function setGatewaySettings(body) {
   return sendJson('PUT', '/gateways/settings', body);
 }
@@ -878,6 +886,51 @@ export function upgradeGateways(body) {
  * (same id/key/config): { name, apiKey, installCommand }. */
 export function reinstallGateway(id) {
   return sendJson('POST', `/gateways/${encodeURIComponent(id)}/reinstall`);
+}
+
+/** One-shot: ask the gateway to reconnect and re-run its handshake on its
+ * next config poll, re-capturing channels/PSKs and the raw radio config. */
+export function refreshGateway(id) {
+  return sendJson('POST', `/gateways/${encodeURIComponent(id)}/refresh`);
+}
+
+/** Debug: this gateway's outbound chat queue (pending + recently delivered),
+ * newest first — did a given GeoChat message actually reach the daemon? */
+export function getGatewayChatQueue(id, limit) {
+  const q = limit ? `?limit=${encodeURIComponent(limit)}` : '';
+  return getJson(`/gateways/${encodeURIComponent(id)}/chat-queue${q}`);
+}
+
+/** Kill one stuck/unwanted queued chat message. */
+export function killGatewayChatQueueItem(id, itemId) {
+  return sendJson('DELETE', `/gateways/${encodeURIComponent(id)}/chat-queue/${encodeURIComponent(itemId)}`);
+}
+
+/** Clear this gateway's entire pending chat backlog (delivered history untouched). */
+export function clearGatewayChatQueueBacklog(id) {
+  return sendJson('DELETE', `/gateways/${encodeURIComponent(id)}/chat-queue`);
+}
+
+/** The universal message audit for a gateway: every mesh chat in/out, bridged
+ * or dropped, with outcome + delivery proof. direction = 'inbound'|'outbound'|undefined. */
+export function getGatewayMessages(id, { direction, limit } = {}) {
+  const q = new URLSearchParams();
+  if (direction) q.set('direction', direction);
+  if (limit) q.set('limit', limit);
+  const s = q.toString();
+  return getJson(`/gateways/${encodeURIComponent(id)}/messages${s ? `?${s}` : ''}`);
+}
+
+/** One-shot: restart just the daemon process on its next config poll (systemd
+ * relaunches it immediately — no elevated privilege needed). */
+export function restartGatewayService(id) {
+  return sendJson('POST', `/gateways/${encodeURIComponent(id)}/restart-service`);
+}
+
+/** One-shot: reboot the whole host on its next config poll. Only takes effect
+ * on gateways reinstalled after the privileged reboot-watcher unit shipped. */
+export function restartGatewayHost(id) {
+  return sendJson('POST', `/gateways/${encodeURIComponent(id)}/restart-host`);
 }
 
 // ---- device profiles (preferences pushed to TAK devices) ------------------
@@ -1483,6 +1536,15 @@ export function getCerts() {
   return getJson('/certs');
 }
 
+/**
+ * MDM-style policy/receipt overview for one device: cert, and what it's
+ * assigned vs. what it's actually been sent (dataPackages, apks, profiles,
+ * mapSources, channels), each row carrying { lastDelivered, status }.
+ */
+export function getDevicePolicy(uid) {
+  return getJson(`/devices/${encodeURIComponent(uid)}/policy`);
+}
+
 /** Issue a client certificate from the CA; returns { ..., pem, pfxBase64 }. */
 export function issueCert(commonName) {
   return sendJson('POST', '/certs', { commonName });
@@ -1762,4 +1824,29 @@ export function clearElevationCache() {
  *  subscribed devices get the ADD_CONTENT change and pull it over sync. */
 export function addElevationJobToMission(id, mission) {
   return sendJson('POST', `/elevation/jobs/${encodeURIComponent(id)}/mission`, { mission });
+}
+
+/** Fleet-wide: ALL gateways' streamed daemon logs at once → { gateways: [...], combined }. */
+export function getAllGatewayLogs() {
+  return getJson(`/gateways/logs`);
+}
+
+/** Fleet-wide universal message audit across EVERY gateway, newest first.
+ * direction=inbound|outbound, messageType=chat|position|nodeinfo|telemetry, gatewayId, limit. */
+export function getAllGatewayMessages({ direction, messageType, gatewayId, limit } = {}) {
+  const q = new URLSearchParams();
+  if (direction) q.set('direction', direction);
+  if (messageType) q.set('messageType', messageType);
+  if (gatewayId) q.set('gatewayId', gatewayId);
+  if (limit) q.set('limit', limit);
+  const s = q.toString();
+  return getJson(`/gateways/messages${s ? `?${s}` : ''}`);
+}
+
+/** Fleet-wide durable outbound mesh-chat queue across EVERY gateway, newest first. */
+export function getAllGatewayChatQueue({ limit } = {}) {
+  const q = new URLSearchParams();
+  if (limit) q.set('limit', limit);
+  const s = q.toString();
+  return getJson(`/gateways/chat-queue${s ? `?${s}` : ''}`);
 }

@@ -10,6 +10,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { GatewayAllLogsModal, GatewayAllQueuesModal } from './GatewayFleetViews.jsx';
 import {
   addMissionItems,
   createMission,
@@ -1118,6 +1119,10 @@ export default function Roster({
   // Right-click gateway → Logs: live-tail the daemon log the gateway streams up,
   // newest line first (like the Map Studio build log).
   const [gatewayLogs, setGatewayLogs] = useState(null); // { id, name } whose log panel is open
+  const [gatewayMessages, setGatewayMessages] = useState(null); // { id, name } whose message-queue panel is open
+  const [gatewayMsgs, setGatewayMsgs] = useState(null); // in/out message rows for the open gateway
+  const [allGwLogsOpen, setAllGwLogsOpen] = useState(false); // fleet-wide all-logs panel
+  const [allGwQueuesOpen, setAllGwQueuesOpen] = useState(false); // fleet-wide all-queues panel
   const [gwLogText, setGwLogText] = useState('');
   const [gwLogMeta, setGwLogMeta] = useState(null);
   const gwLogBoxRef = useRef(null);
@@ -1136,6 +1141,21 @@ export default function Roster({
     gwLogPollRef.current = setInterval(pull, 3000);
     return () => { cancelled = true; clearInterval(gwLogPollRef.current); };
   }, [gatewayLogs]);
+
+  // Right-click gateway → View queue: every in/out meshtastic message + its
+  // delivery state (bridged / delivered / acked / failed / dropped / not-bridged).
+  useEffect(() => {
+    if (!gatewayMessages) { setGatewayMsgs(null); return undefined; }
+    let cancelled = false;
+    const load = async () => {
+      const { getGatewayMessages } = await import('../api.js');
+      const r = await getGatewayMessages(gatewayMessages.id, { limit: 500 });
+      if (!cancelled) setGatewayMsgs(Array.isArray(r) ? r : []);
+    };
+    load();
+    const t = setInterval(load, 4000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [gatewayMessages]);
   useEffect(() => {
     if (gwLogBoxRef.current) gwLogBoxRef.current.scrollTop = 0; // newest at top, pin there
   }, [gwLogText]);
@@ -2244,6 +2264,22 @@ export default function Roster({
         ) : tab === 'gateways' ? (
           <>
             <div className="roster__section-head">CoT Gateways</div>
+            <div className="roster-tools">
+              <button type="button" className="roster-tools__btn"
+                title="View ALL logs from every gateway at once"
+                aria-label="View all gateway logs"
+                onClick={() => setAllGwLogsOpen(true)}>
+                <span className="roster-tools__icon" aria-hidden="true">📜</span>
+                <span>All logs</span>
+              </button>
+              <button type="button" className="roster-tools__btn"
+                title="View ALL message queues from every gateway & node at once"
+                aria-label="View all gateway message queues"
+                onClick={() => setAllGwQueuesOpen(true)}>
+                <span className="roster-tools__icon" aria-hidden="true">📨</span>
+                <span>All queues</span>
+              </button>
+            </div>
             {(gateways ?? []).length === 0 ? (
               <div className="roster__empty">No gateways configured.</div>
             ) : gateways.map((g) => {
@@ -2272,6 +2308,7 @@ export default function Roster({
                     </div>
                     <div className="member__meta">
                       <span>{g.lastHeartbeat ? `seen ${relativeTime(g.lastHeartbeat)}` : 'never seen'}</span>
+                      {g.version && (<><span className="member__sep">•</span><span>{g.version}</span></>)}
                     </div>
                   </div>
                   <div className="obj-actions">
@@ -2647,6 +2684,9 @@ export default function Roster({
                   <button type="button" className="member-menu__item" onClick={act(() => setGatewayLogs({ id: item.id, name: item.name }))}>
                     📜 Logs
                   </button>
+                  <button type="button" className="member-menu__item" onClick={act(() => setGatewayMessages({ id: item.id, name: item.name }))}>
+                    📨 View queue · every in/out message
+                  </button>
                   <a className="member-menu__item" href="/admin/gateways" onClick={close}>
                     ⚙ Configure in admin
                   </a>
@@ -2831,6 +2871,64 @@ export default function Roster({
         </div>,
         document.body,
       )}
+
+      {gatewayMessages && createPortal(
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={() => setGatewayMessages(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 'min(1000px, 95vw)', maxHeight: '85vh', display: 'flex', flexDirection: 'column', background: 'var(--panel, #12151c)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 10, overflow: 'hidden' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+              <b style={{ flex: 1 }}>Message queue · {gatewayMessages.name}</b>
+              <span className="page-head__sub" style={{ fontSize: 11 }}>every in/out meshtastic message + delivery state · live</span>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setGatewayMessages(null)}>Close</button>
+            </div>
+            <div style={{ overflow: 'auto', flex: 1 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
+                    <th style={{ padding: 6 }}>Dir</th>
+                    <th style={{ padding: 6 }}>Type</th>
+                    <th style={{ padding: 6 }}>Idx</th>
+                    <th style={{ padding: 6 }}>Channel</th>
+                    <th style={{ padding: 6 }}>Sender</th>
+                    <th style={{ padding: 6 }}>Text</th>
+                    <th style={{ padding: 6 }}>Bridged</th>
+                    <th style={{ padding: 6 }}>State</th>
+                    <th style={{ padding: 6 }}>Detail</th>
+                    <th style={{ padding: 6 }}>Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(gatewayMsgs ?? []).map((m, i) => (
+                    <tr key={m.id ?? i} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                      <td style={{ padding: 6 }}>{m.direction === 'outbound' ? '→' : '←'}</td>
+                      <td style={{ padding: 6 }}>{m.messageType || 'chat'}</td>
+                      <td style={{ padding: 6 }}>{m.index}</td>
+                      <td style={{ padding: 6 }}>{m.channel}</td>
+                      <td style={{ padding: 6 }}>{m.sender}</td>
+                      <td style={{ padding: 6, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.text}</td>
+                      <td style={{ padding: 6 }}>{m.bridged ? '✓' : '✕'}</td>
+                      <td style={{ padding: 6 }}><b>{m.outcome}</b></td>
+                      <td style={{ padding: 6, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.detail || ''}</td>
+                      <td style={{ padding: 6 }}>{m.updatedAt || m.createdAt}</td>
+                    </tr>
+                  ))}
+                  {(gatewayMsgs ?? []).length === 0 && (
+                    <tr><td colSpan={10} style={{ padding: 12, opacity: 0.6 }}>{gatewayMsgs === null ? 'Loading…' : 'No messages logged for this gateway yet.'}</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+      {allGwLogsOpen && <GatewayAllLogsModal onClose={() => setAllGwLogsOpen(false)} />}
+      {allGwQueuesOpen && <GatewayAllQueuesModal onClose={() => setAllGwQueuesOpen(false)} />}
     </aside>
   );
 }

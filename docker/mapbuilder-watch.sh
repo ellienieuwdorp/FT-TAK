@@ -59,11 +59,20 @@ for p in "$JOBS"/*.json.processing; do
 done
 
 # Run the build in the background and heartbeat the status until it exits.
+# Polls <id>.cancel each tick — the api drops that marker on DELETE /jobs/{id}
+# so a build removed from the admin UI while it's running actually stops,
+# instead of finishing anyway and recreating its status/package.
 run_with_heartbeat() {  # id log  -- cmd...
   _id="$1"; _log="$2"; shift 2
   "$@" > "$_log" 2>&1 &
   _pid=$!
   while kill -0 "$_pid" 2>/dev/null; do
+    if [ -e "$JOBS/$_id.cancel" ]; then
+      kill "$_pid" 2>/dev/null || true
+      sleep 1
+      kill -9 "$_pid" 2>/dev/null || true
+      break
+    fi
     heartbeat "$_id"
     _sz=$(du -sh "$WORK/$_id" 2>/dev/null | cut -f1)
     _last=$(grep -aEv '^[[:space:]]*$' "$_log" 2>/dev/null | tail -n1 | tr -d '\r' | cut -c1-140)
@@ -78,11 +87,21 @@ run_with_heartbeat() {  # id log  -- cmd...
     fi
     sleep 5
   done
-  wait "$_pid"
+  wait "$_pid" 2>/dev/null || true
 }
 
 while true; do
   heartbeat ""   # liveness while idle (during a build, run_with_heartbeat refreshes it)
+
+  # Drop stray cancel markers: the api writes <id>.cancel on every delete, even
+  # for a build that already finished (nothing running to stop), so sweep the
+  # ones with no matching job/processing file left to apply to.
+  for c in "$JOBS"/*.cancel; do
+    [ -e "$c" ] || continue
+    base="${c%.cancel}"
+    [ -e "$base.json" ] || [ -e "$base.json.processing" ] || rm -f "$c"
+  done
+
   for job in "$JOBS"/*.json; do
     [ -e "$job" ] || continue
     id=$(jq -r '.id' "$job")
@@ -128,6 +147,7 @@ while true; do
           ${bounds:+--bounds="$bounds"} \
           --output="$tmpout" --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
         rc=$?
+        if [ -e "$JOBS/$id.cancel" ]; then rc=99; fi
         if [ "$rc" = 0 ]; then
           extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | grep -i "$area" | head -n1)
           [ -z "$extract" ] && extract=$(find "$SRC" -iname '*.osm.pbf' 2>/dev/null | head -n1)
@@ -160,7 +180,10 @@ while true; do
         fi
       fi
       set -e
-      if [ "$rc" = 0 ] && [ -f "$OUT3D/$name.zip" ]; then
+      if [ -e "$JOBS/$id.cancel" ]; then
+        rm -f "$OUT3D/$name.zip" "$JOBS/$id.cancel" "$job.processing" "$log"
+        echo "map-builder: cancelled job $id"
+      elif [ "$rc" = 0 ] && [ -f "$OUT3D/$name.zip" ]; then
         sz=$(du -sh "$OUT3D/$name.zip" 2>/dev/null | cut -f1)
         status done "$id" "$name.zip · ${sz:-?}"
       else
@@ -184,6 +207,7 @@ while true; do
         --output="$tmpout" \
         --download_dir="$SRC" --tmpdir="$WORK/$id/pt" --force
       rc=$?
+      if [ -e "$JOBS/$id.cancel" ]; then rc=99; fi
     elif [ -n "$bounds" ]; then
       # A bounds box with NO source region used to default to --area=planet,
       # which downloads the ENTIRE ~90GB planet just to clip out a few km² — a
@@ -225,6 +249,9 @@ con.commit(); con.close()
 PY
       sz=$(du -sh "$OUT/$name.mbtiles" 2>/dev/null | cut -f1)
       status done "$id" "$name.mbtiles · ${sz:-?}"
+    elif [ -e "$JOBS/$id.cancel" ]; then
+      rm -f "$OUT/$name.mbtiles.tmp" "$JOBS/$id.cancel" "$log"
+      echo "map-builder: cancelled job $id"
     else
       rm -f "$OUT/$name.mbtiles.tmp"
       status failed "$id" "see $id.log"

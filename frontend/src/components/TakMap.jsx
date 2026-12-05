@@ -18,7 +18,7 @@
 // The basemap choice and camera (center+zoom) persist to localStorage and are
 // restored before first render, so a refresh returns to the same view.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import {
   addMissionItems, createMarker, updateMarker, sendCot, getMapSources, getToken,
@@ -1478,6 +1478,10 @@ export default function TakMap({
   const [imageOverlays, setImageOverlays] = useState([]); // imported KMZ GroundOverlays
   const [terrainOn, setTerrainOn] = useState(() => savedView()?.terrain === true); // 3D terrain mode
   const [studioPackages, setStudioPackages] = useState([]); // Map Studio generated vector packages
+  // Only building-footprint packages (Map Studio flags these via buildingsOnly)
+  // are offered as "3D Buildings" — other vector packages (roads, water, …)
+  // aren't buildings and shouldn't show up in this picker.
+  const buildingPkgs = useMemo(() => studioPackages.filter((p) => p.buildingsOnly), [studioPackages]);
   const [buildingsOn, setBuildingsOn] = useState(() => savedView()?.buildings === true);
   const [buildingsPkgs, setBuildingsPkgs] = useState(() => {
     const v = savedView();
@@ -1506,16 +1510,16 @@ export default function TakMap({
   // view. Re-runs on mode change and every moveend (viewEpoch). MANUAL opts out.
   useEffect(() => {
     if (!buildingsAuto) return;
-    const on = viewMode !== '2d' && studioPackages.length > 0;
+    const on = viewMode !== '2d' && buildingPkgs.length > 0;
     let names = [];
     if (on) {
-      let covering = studioPackages;
+      let covering = buildingPkgs;
       try {
         const b = mapRef.current?.getBounds?.();
         if (b) {
           const vp = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-          const hit = studioPackages.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp));
-          covering = hit.length ? hit : studioPackages;
+          const hit = buildingPkgs.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp));
+          covering = hit.length ? hit : buildingPkgs;
         }
       } catch { /* map not ready */ }
       names = covering.map((p) => p.name);
@@ -1525,7 +1529,7 @@ export default function TakMap({
     setBuildingsOn(on);
     setBuildingsPkgs(names);
     applyBuildings(mapRef.current, names);
-  }, [buildingsAuto, viewMode, viewEpoch, studioPackages]);
+  }, [buildingsAuto, viewMode, viewEpoch, buildingPkgs]);
 
   // Persist the 3D-buildings choice (mode, on/off, package set).
   useEffect(() => {
@@ -1560,6 +1564,13 @@ export default function TakMap({
   // 400 ms CoT batch / timeline scrub). Keyed by rounded lat/lon + tileZoom;
   // cleared when DEM tiles finish loading (elevations may have changed).
   const elevCacheRef = useRef(new Map());
+  // Set by the DEM-staleness effect when fresh terrain tiles land; consumed
+  // once by the reconcile below to re-query DOM pins' terrain-draped height
+  // too (maplibregl.Marker only re-samples elevation on map move/terrain
+  // events, not merely because props changed — without this a pin placed
+  // while its tile was still loading stays sunk/floating at the stale
+  // elevation forever, looking like it "lost its placement" in 3D).
+  const demReloadRef = useRef(false);
   const [modelsReady, setModelsReady] = useState(false); // model layer attached
   // The one mode setter: terrain + pitch + persistence + announcement. Kept in
   // a ref (reassigned every render) so the once-created TerrainControl and the
@@ -2116,7 +2127,7 @@ export default function TakMap({
         if (!Array.isArray(pkgs)) return;
         setStudioPackages(pkgs);
         if (!buildingsAuto && buildingsOn) {
-          const names = buildingsPkgs.filter((n) => pkgs.some((p) => p.name === n));
+          const names = buildingsPkgs.filter((n) => pkgs.some((p) => p.name === n && p.buildingsOnly));
           appliedBuildingsRef.current = names;
           setBuildingsPkgs(names);
           setBuildingsOn(names.length > 0);
@@ -2674,6 +2685,7 @@ export default function TakMap({
       timer = setTimeout(() => {
         timer = null;
         elevCacheRef.current.clear(); // re-sample against the fresh DEM
+        demReloadRef.current = true; // also re-drape DOM pins this pass
         setViewEpoch((v) => v + 1);
       }, 250);
     };
@@ -3079,13 +3091,20 @@ export default function TakMap({
       ? pins.filter((p) => inRenderDistance(p.lat, p.lon, viewBounds))
       : pins;
 
+    // Consumed once per pass: freshly-loaded DEM tiles mean any pin already
+    // placed over this terrain may be sitting at a stale sampled elevation
+    // (see demReloadRef above) — re-issue setLngLat so MapLibre re-drapes it,
+    // even though its lon/lat value itself never changed.
+    const demReload = demReloadRef.current;
+    demReloadRef.current = false;
+
     for (const pin of culled) {
       seen.add(pin.id);
       const sig = pinSignature(pin);
       const existing = live.get(pin.id);
       if (existing) {
         existing.pin = pin; // keep context-menu data current
-        if (existing.lon !== pin.lon || existing.lat !== pin.lat) {
+        if (existing.lon !== pin.lon || existing.lat !== pin.lat || demReload) {
           existing.marker.setLngLat([pin.lon, pin.lat]);
           existing.lon = pin.lon;
           existing.lat = pin.lat;
@@ -3500,12 +3519,12 @@ export default function TakMap({
   // actions — each flips out of AUTO into a sticky set (persistence + the live
   // layers are handled by the persist effect + applyBuildings).
   const packagesForView = () => {
-    const names = studioPackages.map((p) => p.name);
+    const names = buildingPkgs.map((p) => p.name);
     try {
       const b = mapRef.current?.getBounds?.();
       if (!b) return names;
       const vp = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-      const hit = studioPackages.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp)).map((p) => p.name);
+      const hit = buildingPkgs.filter((p) => !p.bounds || bboxIntersects(p.bounds, vp)).map((p) => p.name);
       return hit.length ? hit : names;
     } catch { return names; }
   };
@@ -3553,7 +3572,7 @@ export default function TakMap({
   // Select all / clear all packages (MANUAL). "All" shows every package's
   // buildings at once regardless of the view.
   const setAllBuildingPkgs = () => {
-    const all = studioPackages.map((p) => p.name);
+    const all = buildingPkgs.map((p) => p.name);
     const names = buildingsPkgs.length === all.length ? [] : all;
     appliedBuildingsRef.current = names;
     setBuildingsAuto(false);
@@ -3922,9 +3941,10 @@ export default function TakMap({
 
           <div className="layers-grp">
             <div className="layers-grp__label">3D Buildings</div>
-            {studioPackages.length === 0 ? (
+            {buildingPkgs.length === 0 ? (
               <div className="layers-panel__hint">
-                No vector packages yet — build one in Map Studio (the 🗺 map-rail tool) first.
+                No 3D-buildings overlay packages yet — in Map Studio (the 🗺 map-rail tool), build one with
+                format "Vector tiles — 3D buildings overlay only".
               </div>
             ) : (
               <>
@@ -3952,15 +3972,17 @@ export default function TakMap({
                   </button>
                   <span className="layer-opt__tag">vector</span>
                 </div>
-                {studioPackages.length > 1 && (
+                {buildingPkgs.length > 0 && (
                   <div className="bldg-pkgs">
                     <div className="bldg-pkgs__head">
-                      <span>Packages · {buildingsPkgs.length}/{studioPackages.length}</span>
-                      <button type="button" className="bldg-all" onClick={setAllBuildingPkgs}>
-                        {buildingsPkgs.length === studioPackages.length ? 'Clear all' : 'Select all'}
-                      </button>
+                      <span>Packages · {buildingsPkgs.length}/{buildingPkgs.length}</span>
+                      {buildingPkgs.length > 1 && (
+                        <button type="button" className="bldg-all" onClick={setAllBuildingPkgs}>
+                          {buildingsPkgs.length === buildingPkgs.length ? 'Clear all' : 'Select all'}
+                        </button>
+                      )}
                     </div>
-                    {studioPackages.map((p) => (
+                    {buildingPkgs.map((p) => (
                       <label key={p.name} className={`bldg-pkg ${buildingsPkgs.includes(p.name) ? 'bldg-pkg--on' : ''}`}>
                         <input
                           type="checkbox"

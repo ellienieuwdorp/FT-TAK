@@ -41,6 +41,20 @@ public sealed class GatewayReleaseService
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
+    /// <summary>
+    /// Clears the latest-tag and release-list caches so the next call refetches
+    /// from GitHub immediately, e.g. right after a new tag is published. Does not
+    /// touch the per-tag SHA256 cache (release assets are immutable).
+    /// </summary>
+    public void Invalidate()
+    {
+        lock (_gate)
+        {
+            _latestTag = null;
+            _list = [];
+        }
+    }
+
     /// <summary>The newest release tag (e.g. <c>v0.2.0</c>), or null if unknown.</summary>
     public async Task<string?> ResolveLatestAsync(CancellationToken ct)
     {

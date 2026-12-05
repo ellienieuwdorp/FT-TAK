@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using FrostTak.Domain.Access;
 using FrostTak.Domain.DataPackages;
+using FrostTak.Domain.Delivery;
 using FrostTak.Domain.Federation;
 using FrostTak.Domain.Gateways;
 using FrostTak.Domain.Identity;
@@ -47,6 +48,8 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
 
     public DbSet<DataPackage> DataPackages => Set<DataPackage>();
 
+    public DbSet<DeviceDelivery> DeviceDeliveries => Set<DeviceDelivery>();
+
     public DbSet<Group> Groups => Set<Group>();
 
     public DbSet<Role> Roles => Set<Role>();
@@ -71,6 +74,10 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
 
     public DbSet<Gateway> Gateways => Set<Gateway>();
 
+    public DbSet<GatewayChatQueueItem> GatewayChatQueue => Set<GatewayChatQueueItem>();
+
+    public DbSet<GatewayMessageLog> GatewayMessageLog => Set<GatewayMessageLog>();
+
     public DbSet<IssuedCertificate> IssuedCertificates => Set<IssuedCertificate>();
 
     public DbSet<OtsGroupMember> OtsGroupMembers => Set<OtsGroupMember>();
@@ -78,6 +85,8 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
     public DbSet<OtsQrToken> OtsQrTokens => Set<OtsQrToken>();
 
     public DbSet<MeshtasticChannel> MeshtasticChannels => Set<MeshtasticChannel>();
+
+    public DbSet<MeshtasticNode> MeshtasticNodes => Set<MeshtasticNode>();
 
     public DbSet<FrostTak.Domain.Settings.ServerSetting> ServerSettings => Set<FrostTak.Domain.Settings.ServerSetting>();
 
@@ -124,6 +133,13 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
                 v => v.ToList());
             e.Property(x => x.Groups).HasConversion(groupsConverter, groupsComparer);
         });
+        b.Entity<DeviceDelivery>(e =>
+        {
+            e.ToTable("device_deliveries");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.EudUid);
+            e.HasIndex(x => new { x.EudUid, x.ItemType, x.ItemKey }).IsUnique();
+        });
         b.Entity<Group>(e => { e.ToTable("groups"); e.HasKey(x => x.Id); });
         b.Entity<Role>(e => { e.ToTable("roles"); e.HasKey(x => x.Id); });
         b.Entity<UserChannel>(e => { e.ToTable("user_channels"); e.HasKey(x => x.Id); e.HasIndex(x => x.Username); });
@@ -142,10 +158,25 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
         b.Entity<AuthToken>(e => { e.ToTable("auth_tokens"); e.HasKey(x => x.Id); });
         b.Entity<ApiKey>(e => { e.ToTable("api_keys"); e.HasKey(x => x.Id); e.HasIndex(x => x.KeyHash).IsUnique(); });
         b.Entity<Gateway>(e => { e.ToTable("gateways"); e.HasKey(x => x.Id); e.HasIndex(x => x.ApiKeyId); e.HasIndex(x => x.LastHeartbeat); });
+        b.Entity<GatewayChatQueueItem>(e =>
+        {
+            e.ToTable("gateway_chat_queue");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.GatewayId, x.Status });
+            e.HasIndex(x => x.EnqueuedAt);
+        });
+        b.Entity<GatewayMessageLog>(e =>
+        {
+            e.ToTable("gateway_message_log");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.GatewayId, x.CreatedAt });
+            e.HasIndex(x => x.CotUid);
+        });
         b.Entity<IssuedCertificate>(e => { e.ToTable("issued_certificates"); e.HasKey(x => x.Id); });
         b.Entity<OtsGroupMember>(e => { e.ToTable("ots_group_members"); e.HasKey(x => x.Id); e.HasIndex(x => x.Username); });
         b.Entity<OtsQrToken>(e => { e.ToTable("ots_qr_tokens"); e.HasKey(x => x.Id); });
         b.Entity<MeshtasticChannel>(e => { e.ToTable("meshtastic_channels"); e.HasKey(x => x.Id); });
+        b.Entity<MeshtasticNode>(e => { e.ToTable("meshtastic_nodes"); e.HasKey(x => x.Id); e.HasIndex(x => x.LastSeen); e.HasIndex(x => x.SourceGatewayId); });
     }
 
     public static async Task EnsureCreatedAsync(IDbContextFactory<TakDbContext> factory)
@@ -232,7 +263,7 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
             }
         }
 
-        // One-time legacy sweep: device mutes moved off user_channels onto the
+    // One-time legacy sweep: device mutes moved off user_channels onto the
         // device_channel_mutes overlay. The old MutedIn/MutedOut columns are no
         // longer mapped (the additive bootstrap cannot drop them), so raw SQL
         // zeroes them — mutes are convenience state, "audible" is the safe
@@ -261,6 +292,95 @@ public sealed class TakDbContext(DbContextOptions<TakDbContext> options) : DbCon
         {
             // best-effort, same as the rest of the bootstrap
         }
+    }
+
+    /// <summary>
+    /// Post-bootstrap schema audit. The additive DDL above deliberately swallows
+    /// "already exists" errors, which also hides a genuinely failed CREATE or
+    /// ALTER; the symptom is then a 500 on every request that touches the
+    /// missing object. Returns the mapped tables/columns that still do not
+    /// exist so startup can log them loudly instead of failing later,
+    /// per-request, with an empty 500 body.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> FindMissingSchemaAsync(
+        IDbContextFactory<TakDbContext> factory)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != System.Data.ConnectionState.Open)
+        {
+            await conn.OpenAsync();
+        }
+
+        var isSqlite = db.Database.IsSqlite();
+        var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var columns = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = isSqlite
+                ? "SELECT name FROM sqlite_master WHERE type = 'table'"
+                : "SELECT table_name FROM information_schema.tables " +
+                  "WHERE table_schema NOT IN ('pg_catalog', 'information_schema')";
+            using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                tables.Add(reader.GetString(0));
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = isSqlite
+                ? "SELECT m.name, p.name FROM sqlite_master m " +
+                  "JOIN pragma_table_info(m.name) p WHERE m.type = 'table'"
+                : "SELECT table_name, column_name FROM information_schema.columns " +
+                  "WHERE table_schema NOT IN ('pg_catalog', 'information_schema')";
+            using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var table = reader.GetString(0);
+                if (!columns.TryGetValue(table, out var set))
+                {
+                    columns[table] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                }
+
+                set.Add(reader.GetString(1));
+            }
+        }
+
+        var missing = new List<string>();
+        foreach (var entity in db.Model.GetEntityTypes())
+        {
+            var table = entity.GetTableName();
+            if (table is null)
+            {
+                continue;
+            }
+
+            if (!tables.Contains(table))
+            {
+                missing.Add($"table {table}");
+                continue;
+            }
+
+            var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
+            foreach (var prop in entity.GetProperties())
+            {
+                var column = prop.GetColumnName(store);
+                if (column is null)
+                {
+                    continue;
+                }
+
+                if (!columns.TryGetValue(table, out var set) || !set.Contains(column))
+                {
+                    missing.Add($"column {table}.{column}");
+                }
+            }
+        }
+
+        return missing;
     }
 }
 

@@ -157,13 +157,49 @@ public static class MapStudioEndpoints
             }
 
             var safe = Path.GetFileName(id);
+
+            // A build still in flight runs as a background process in the
+            // mapbuilder sidecar; deleting the bookkeeping files alone doesn't
+            // stop it — the sidecar's heartbeat rewrites <id>.status every few
+            // seconds while it runs, and writes a finished package on
+            // completion, so the "removed" job just comes back. Drop a cancel
+            // marker the sidecar polls for so it actually kills the build.
+            try { File.WriteAllText(Path.Combine(jobsDir, safe + ".cancel"), ""); } catch { /* best effort */ }
+
+            // .status is what ReadJobs keys off (see below) — if it won't
+            // delete (e.g. a permission/ownership mismatch between whatever
+            // wrote it and this process), the row just reappears on the next
+            // poll with no indication why. Report that instead of a false OK,
+            // so "stuck, can't cancel" shows an actual error rather than
+            // silently doing nothing.
+            string? deleteError = null;
             foreach (var ext in new[] { ".json", ".json.processing", ".status", ".log" })
             {
                 var f = Path.Combine(jobsDir, safe + ext);
                 if (File.Exists(f))
                 {
-                    try { File.Delete(f); } catch { /* best effort */ }
+                    try
+                    {
+                        File.Delete(f);
+                    }
+                    catch (Exception ex) when (ext == ".status")
+                    {
+                        deleteError = ex.Message;
+                    }
+                    catch
+                    {
+                        // .json/.json.processing/.log are cosmetic — missing them
+                        // doesn't bring the row back, so a failure there is still
+                        // best-effort.
+                    }
                 }
+            }
+
+            if (deleteError is not null)
+            {
+                return Results.Json(
+                    new { error = $"cancel marker dropped (the build will stop), but couldn't remove its status file: {deleteError}" },
+                    statusCode: StatusCodes.Status500InternalServerError);
             }
 
             return Results.Ok(new { removed = safe });

@@ -6,6 +6,7 @@ using FrostTak.Api.Security;
 using FrostTak.Application.Abstractions;
 using FrostTak.Application.Options;
 using FrostTak.Domain.DataPackages;
+using FrostTak.Domain.Delivery;
 using FrostTak.Domain.Packages;
 using FrostTak.Domain.Profiles;
 using FrostTak.Infrastructure.Persistence;
@@ -99,6 +100,27 @@ public static class DeviceProfileEndpoints
             // than re-importing on every reconnect. RBAC-scoped to the caller.
             var dps = SelectDataPackages(
                 await dataPackages.ListAsync(ct), d => d.InstallOnConnection, cutoff, groups);
+
+            // Per-device receipts, on top of the syncSecago window above: skip
+            // anything already sent to THIS device at its current version, so
+            // re-sends stop even if the client's own sync state resets
+            // (reinstall, cache clear) — the server, not the device, remembers
+            // what went out. Prefs are excluded (see comment above: they're
+            // deliberately re-applied every connect); only the large,
+            // one-shot-by-design items (APKs/data packages) get deduped. Also
+            // doubles as the receipt ledger the admin "Devices" page reads.
+            await using var deliveryDb = await dbf.CreateDbContextAsync(ct);
+            var delivered = !string.IsNullOrEmpty(clientUid)
+                ? await deliveryDb.DeviceDeliveries
+                    .Where(d => d.EudUid == clientUid)
+                    .ToDictionaryAsync(d => (d.ItemType, d.ItemKey), ct)
+                : new Dictionary<(string ItemType, string ItemKey), DeviceDelivery>();
+            if (!string.IsNullOrEmpty(clientUid))
+            {
+                apks = apks.Where(a => !IsCurrent(delivered, "apk", a.Id, ApkVersion(a))).ToList();
+                dps = dps.Where(d => !IsCurrent(delivered, "datapackage", d.Id, d.Hash!)).ToList();
+            }
+
             app.Logger.LogInformation(
                 "Connection profile for {ClientUid} (secago {Secago}, groups [{Groups}]): {Entries} prefs, {Apks} APKs, {Dps} data packages",
                 clientUid ?? "?", syncSecago ?? -1, string.Join(",", groups), entries.Count, apks.Count, dps.Count);
@@ -106,6 +128,17 @@ public static class DeviceProfileEndpoints
             {
                 audit.Record(ProfileActor(ctx, clientUid), "device.profile.connection", "device profile",
                     $"{entries.Count} prefs, {apks.Count} APKs, {dps.Count} data packages");
+
+                if (!string.IsNullOrEmpty(clientUid))
+                {
+                    RecordDelivered(deliveryDb, delivered, clientUid, clock.UtcNow, "profile",
+                        entries.Select(e => (e.Id, e.PublishTime.ToString("O"))));
+                    RecordDelivered(deliveryDb, delivered, clientUid, clock.UtcNow, "apk",
+                        apks.Select(a => (a.Id, ApkVersion(a))));
+                    RecordDelivered(deliveryDb, delivered, clientUid, clock.UtcNow, "datapackage",
+                        dps.Select(d => (d.Id, d.Hash!)));
+                    await deliveryDb.SaveChangesAsync(ct);
+                }
             }
 
             return ProfileZip(request, options, ca, entries, apks, dps, packagesDir, maps: []);
@@ -404,7 +437,7 @@ public static class DeviceProfileEndpoints
     /// emits each preference key once, first occurrence wins, so the winning
     /// value is deterministic server-side.
     /// </summary>
-    private static List<DeviceProfile> SelectProfiles(
+    internal static List<DeviceProfile> SelectProfiles(
         IEnumerable<DeviceProfile> candidates, HashSet<string> callerGroups, string? clientUid)
     {
         return candidates
@@ -421,7 +454,7 @@ public static class DeviceProfileEndpoints
     /// <c>syncSecago</c> window (<paramref name="cutoff"/>; null = no window),
     /// that the caller's groups may see. Packages with no stored blob are skipped.
     /// </summary>
-    private static List<DataPackage> SelectDataPackages(
+    internal static List<DataPackage> SelectDataPackages(
         IEnumerable<DataPackage> all, Func<DataPackage, bool> flagged,
         DateTimeOffset? cutoff, IReadOnlySet<string> callerGroups) =>
         all.Where(flagged)
@@ -429,6 +462,47 @@ public static class DeviceProfileEndpoints
             .Where(d => cutoff is null || d.PublishTime >= cutoff)
             .Where(d => CallerGroups.CanSee(d.AssignedGroups, callerGroups))
             .ToList();
+
+    /// <summary>An APK's version stamp for delivery comparison: its content hash if known, else its publish time.</summary>
+    internal static string ApkVersion(ProductPackage a) => a.ApkHash ?? a.PublishTime.ToString("O");
+
+    /// <summary>True if <paramref name="delivered"/> already has this item at this exact version.</summary>
+    private static bool IsCurrent(
+        Dictionary<(string Type, string Key), DeviceDelivery> delivered, string type, string key, string version) =>
+        delivered.TryGetValue((type, key), out var d) && d.Version == version;
+
+    /// <summary>
+    /// Upsert a receipt per item in <paramref name="items"/> for <paramref name="eudUid"/>,
+    /// tracked in <paramref name="delivered"/> so a later lookup in the same request sees it.
+    /// Caller SaveChanges once after all item types are recorded.
+    /// </summary>
+    private static void RecordDelivered(
+        TakDbContext db, Dictionary<(string Type, string Key), DeviceDelivery> delivered,
+        string eudUid, DateTimeOffset now, string type, IEnumerable<(string Key, string Version)> items)
+    {
+        foreach (var (key, version) in items)
+        {
+            if (delivered.TryGetValue((type, key), out var row))
+            {
+                row.Version = version;
+                row.DeliveredAt = now;
+            }
+            else
+            {
+                row = new DeviceDelivery
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    EudUid = eudUid,
+                    ItemType = type,
+                    ItemKey = key,
+                    Version = version,
+                    DeliveredAt = now,
+                };
+                db.DeviceDeliveries.Add(row);
+                delivered[(type, key)] = row;
+            }
+        }
+    }
 
     /// <summary>
     /// A unique, ATAK-importable file name for a data package inside the profile

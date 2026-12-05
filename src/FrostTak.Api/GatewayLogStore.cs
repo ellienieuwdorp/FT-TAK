@@ -1,3 +1,4 @@
+using System.Text;
 using FrostTak.Application.Options;
 
 namespace FrostTak.Api;
@@ -83,5 +84,34 @@ public static class GatewayLogStore
         {
             return ("", true, 0, false);
         }
+    }
+
+    /// <summary>
+    /// One gateway's tail formatted for the fleet-wide combined view: every
+    /// non-empty line is prefixed with <c>[name]</c>, so a merged stream stays
+    /// attributable after its section header scrolls away (and after copy/paste).
+    /// Internal blank lines are preserved without a dangling prefix.
+    /// </summary>
+    public static string FormatCombined(string name, string log)
+    {
+        if (string.IsNullOrEmpty(log))
+        {
+            return "";
+        }
+
+        var lines = log.Replace("\r\n", "\n").TrimEnd('\n').Split('\n');
+        var text = new StringBuilder(log.Length + lines.Length * (name.Length + 4));
+        foreach (var line in lines)
+        {
+            if (line.Length == 0)
+            {
+                text.Append('\n');
+                continue;
+            }
+
+            text.Append('[').Append(name).Append("] ").Append(line).Append('\n');
+        }
+
+        return text.ToString();
     }
 }

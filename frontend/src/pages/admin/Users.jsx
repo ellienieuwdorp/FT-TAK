@@ -5,7 +5,8 @@
 //   POST /api/user/password/reset { username, new_password }
 //   POST /api/user/delete { username }
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
@@ -20,6 +21,7 @@ import {
   downloadEnrollmentPackage,
   generateAtakQr,
   deleteAtakQr,
+  getOtsEuds,
 } from '../../api.js';
 import { dateTime } from '../../format.js';
 
@@ -39,6 +41,7 @@ function roleOf(u) {
 
 export default function Users() {
   const [users, setUsers] = useState(null);
+  const [devices, setDevices] = useState(null); // OTS /eud roster, for the per-user "Devices" column
   const [form, setForm] = useState({ username: '', displayName: '', role: 'operator', password: '' });
   const [feedback, setFeedback] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -46,9 +49,22 @@ export default function Users() {
   const [qrBusy, setQrBusy] = useState('');
 
   const load = async () => {
-    const u = await getUsers();
+    const [u, d] = await Promise.all([getUsers(), getOtsEuds()]);
     if (u) setUsers(u);
+    if (d) setDevices(d);
   };
+
+  /** This user's bound devices (StoredEud.Username == username), by username. */
+  const devicesByUsername = useMemo(() => {
+    const m = new Map();
+    for (const d of devices ?? []) {
+      if (!d.username) continue;
+      const list = m.get(d.username);
+      if (list) list.push(d);
+      else m.set(d.username, [d]);
+    }
+    return m;
+  }, [devices]);
 
   // Mint an enrollment QR. One-time by default (max:1) with a 7-day expiry —
   // the device scans tak://…/enroll?…&token=<JWT> and auto-enrolls a client
@@ -102,6 +118,30 @@ export default function Users() {
       ),
     },
     { key: 'last_login_at', header: 'Last login', render: (u) => dateTime(u.last_login_at) },
+    {
+      key: 'devices',
+      header: 'Devices',
+      render: (u) => {
+        const owned = devicesByUsername.get(u.username) ?? [];
+        if (owned.length === 0) return '—';
+        return (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {owned.map((d) => (
+              <Link
+                key={d.uid}
+                className="xlink xlink--chip"
+                title={`${d.device || d.uid} — open in Devices`}
+                to={`/admin/devices?uid=${encodeURIComponent(d.uid)}`}
+              >
+                <span className={`chip ${d.last_status === 'Connected' ? 'chip--ok' : 'chip--off'}`}>
+                  {d.callsign || d.uid}
+                </span>
+              </Link>
+            ))}
+          </div>
+        );
+      },
+    },
     {
       key: 'actions',
       header: '',

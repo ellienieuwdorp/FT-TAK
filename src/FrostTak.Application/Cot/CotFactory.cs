@@ -58,6 +58,40 @@ public static class CotFactory
                $"{marti}</detail></event>";
     }
 
+    /// <summary>
+    /// A GeoChat relayed FROM a mesh gateway (<c>b-t-f</c>), tagged with the
+    /// origin gateway and the FrostTak channel its mesh index is bound to. The
+    /// <c>fttak_gateway</c> marker lets the outbound relay avoid echoing the
+    /// message back onto the SAME mesh it came from; <c>fttak_channel</c> lets
+    /// it route to the SAME channel identity on OTHER gateways (index-to-index
+    /// translation) and scope RBAC visibility. Built server-side (not on the
+    /// daemon) so bridging policy, channel scoping and auditing live in one
+    /// place. Position is optional (mesh nodes without a GPS fix send chat too).
+    /// </summary>
+    public static string BuildGatewayGeoChat(
+        string senderUid, string senderCallsign, string text, DateTimeOffset now,
+        string room, string gatewayId, string ftChannel, double lat, double lon, bool hasPos)
+    {
+        var messageId = Guid.NewGuid().ToString();
+        var t = Iso(now);
+        var s = Iso(now + TimeSpan.FromDays(1));
+        var source = $"BAO.F.ATAK.{senderUid}";
+        var uid = $"GeoChat.{senderUid}.{room}.{messageId}";
+        var (plat, plon) = hasPos ? (lat, lon) : (0d, 0d);
+
+        return $"<event version=\"2.0\" uid=\"{X(uid)}\" type=\"b-t-f\" how=\"h-g-i-g-o\" " +
+               $"time=\"{t}\" start=\"{t}\" stale=\"{s}\">" +
+               $"<point lat=\"{N(plat)}\" lon=\"{N(plon)}\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/>" +
+               "<detail>" +
+               $"<__chat parent=\"RootContactGroup\" groupOwner=\"false\" messageId=\"{X(messageId)}\" " +
+               $"chatroom=\"{X(room)}\" id=\"{X(room)}\" senderCallsign=\"{X(senderCallsign)}\">" +
+               $"<chatgrp uid0=\"{X(senderUid)}\" uid1=\"{X(room)}\" id=\"{X(room)}\"/></__chat>" +
+               $"<link uid=\"{X(senderUid)}\" type=\"a-f-G-U-C\" relation=\"p-p\"/>" +
+               $"<remarks source=\"{X(source)}\" to=\"{X(room)}\" time=\"{t}\">{X(text)}</remarks>" +
+               $"<fttak_gateway id=\"{X(gatewayId)}\"/><fttak_channel name=\"{X(ftChannel)}\"/>" +
+               "</detail></event>";
+    }
+
     /// <summary>A map marker placed from the web client (default unknown ground atom).</summary>
     public static string BuildMarker(
         string uid, string type, string name, double lat, double lon, DateTimeOffset now, TimeSpan? staleAfter = null)

@@ -30,6 +30,41 @@ public sealed class EfAdminStore<T>(IDbContextFactory<TakDbContext> factory) : I
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task<bool> TryAddAsync(T entity, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var id = db.Entry(entity).Property("Id").CurrentValue as string;
+
+        // Fast path: a retransmitted packet almost always finds its claim
+        // already committed, so skip the insert entirely. This matters for
+        // log hygiene — the exception path below makes EF log the failed
+        // INSERT at error level, and mesh retransmits are routine.
+        if (id is not null && await db.Set<T>().AnyAsync(e => EF.Property<string>(e, "Id") == id, ct))
+        {
+            return false;
+        }
+
+        db.Add(entity);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // The deterministic Id is the idempotency key. Confirm the row
+            // really exists before treating this as a duplicate claim; any
+            // other database failure must remain visible to the caller.
+            await using var check = await factory.CreateDbContextAsync(ct);
+            if (id is not null && await check.Set<T>().AnyAsync(e => EF.Property<string>(e, "Id") == id, ct))
+            {
+                return false;
+            }
+
+            throw;
+        }
+    }
+
     public async Task UpdateAsync(T entity, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

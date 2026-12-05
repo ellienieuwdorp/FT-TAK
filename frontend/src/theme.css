@@ -2458,6 +2458,53 @@ body {
   gap: 5px;
 }
 
+/* Fleet-wide gateway tools in the roster sidebar. These are labelled actions,
+   not icon-only .obj-btn squares, so they get their own roomy pill treatment. */
+.roster-tools {
+  display: flex;
+  gap: 7px;
+  padding: 0 12px 10px;
+}
+
+.roster-tools__btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 9px;
+  background: rgba(38, 157, 157, 0.08);
+  border: 1px solid rgba(38, 157, 157, 0.32);
+  border-radius: 5px;
+  color: var(--ink-secondary);
+  font-family: var(--font-label);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.roster-tools__btn:hover {
+  background: rgba(38, 157, 157, 0.18);
+  border-color: var(--brand);
+  color: var(--ink-primary);
+}
+
+.roster-tools__btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.roster-tools__icon {
+  font-size: 12px;
+  line-height: 1;
+  text-transform: none;
+}
+
 .obj-btn {
   display: inline-flex;
   align-items: center;

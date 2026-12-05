@@ -148,7 +148,10 @@ public static class AuthMiddleware
         if (path.Equals("/api/gateways/register", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/gateways/heartbeat", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/gateways/config", StringComparison.OrdinalIgnoreCase)
-            || path.Equals("/api/gateways/logs", StringComparison.OrdinalIgnoreCase))
+            || path.Equals("/api/gateways/logs", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/inbound", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/chat/ack", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/gateways/chat/delivery", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

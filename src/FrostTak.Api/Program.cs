@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Diagnostics;
 using FrostTak.Api;
 using FrostTak.Api.Import;
 using FrostTak.Api.Ots;
@@ -237,6 +238,9 @@ builder.Services.AddSingleton<MissionDataService>();
 builder.Services.AddSingleton<MissionFeedService>();
 builder.Services.AddSingleton<FrostTak.Api.Security.IMissionRouting, FrostTak.Api.Security.MissionRoutingService>();
 builder.Services.AddSingleton<FrostTak.Api.Security.IChannelRouting, FrostTak.Api.Security.ChannelRoutingService>();
+builder.Services.AddSingleton<FrostTak.Api.Security.GatewayAccess>();
+builder.Services.AddSingleton<FrostTak.Api.Security.MeshtasticNodeLearner>();
+builder.Services.AddSingleton<FrostTak.Api.GatewayRelayEchoCache>();
 builder.Services.AddSingleton<FrostTak.Api.Security.ICertificateRevocationService, FrostTak.Api.Security.CertificateRevocationService>();
 builder.Services.AddSingleton<FrostTak.Api.Security.IEudOwnership, FrostTak.Api.Security.EudOwnershipService>();
 
@@ -273,6 +277,7 @@ builder.Services.AddHostedService<TakTlsListenerService>();
 builder.Services.AddHostedService<CotSignalRBroadcaster>();
 builder.Services.AddHostedService<MissionTrackerService>();
 builder.Services.AddHostedService<FrostTak.Api.HostedServices.GatewayPresenceService>();
+builder.Services.AddHostedService<FrostTak.Api.HostedServices.GatewayChatRelayService>();
 builder.Services.AddSingleton<FrostTak.Api.MediaMtxClient>();
 builder.Services.AddHostedService<FrostTak.Api.MediaMtxSyncService>();
 builder.Services.AddSingleton<FrostTak.Api.TypedCot.TypedCotProjectionService>();
@@ -405,6 +410,26 @@ var app = builder.Build();
 
 await TakDbContext.EnsureCreatedAsync(app.Services.GetRequiredService<IDbContextFactory<TakDbContext>>());
 
+// EnsureCreatedAsync's additive replay swallows DDL errors best-effort, so a
+// genuinely missing table/column would otherwise stay invisible until the first
+// request touching it fails with an empty 500. Audit once at boot and log the
+// exact mapped objects that are still absent.
+try
+{
+    var missing = await TakDbContext.FindMissingSchemaAsync(
+        app.Services.GetRequiredService<IDbContextFactory<TakDbContext>>());
+    if (missing.Count > 0)
+    {
+        app.Logger.LogError(
+            "Database schema is missing {Count} mapped object(s): {Objects}. Requests touching them will fail; recreate the database or repair the bootstrap.",
+            missing.Count, string.Join(", ", missing));
+    }
+}
+catch (Exception ex)
+{
+    app.Logger.LogWarning(ex, "Post-bootstrap schema audit failed");
+}
+
 // Seeding must never take the server down. EnsureCreated does not add tables to
 // an already-created database, so a persisted dev volume from before a new
 // context was added can be missing tables — log and continue rather than crash
@@ -461,6 +486,22 @@ catch (Exception ex)
 {
     app.Logger.LogWarning(ex, "Could not load channel subscriptions at startup");
 }
+
+// Never answer with an empty 500: machine clients (the gateway daemon,
+// integrations) need a body, and the server log needs the stack. Development
+// still shows the detailed developer exception page WebApplication installs
+// automatically ahead of this boundary.
+app.UseExceptionHandler(error => error.Run(async ctx =>
+{
+    var feature = ctx.Features.Get<IExceptionHandlerFeature>();
+    var traceId = System.Diagnostics.Activity.Current?.Id ?? ctx.TraceIdentifier;
+    app.Logger.LogError(feature?.Error,
+        "Unhandled {Method} {Path} failed (trace {TraceId})",
+        ctx.Request.Method, ctx.Request.Path, traceId);
+    ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    ctx.Response.ContentType = "application/json";
+    await ctx.Response.WriteAsJsonAsync(new { error = "internal server error", traceId });
+}));
 
 app.UseCors("dev");
 app.UseRateLimiter();
@@ -630,6 +671,7 @@ app.MapEnrollmentPackageEndpoints();
 app.MapMartiEndpoints();
 app.MapUpdateServerEndpoints(options);
 app.MapDeviceProfileEndpoints(options);
+app.MapDevicePolicyEndpoints(options);
 app.MapSyncContentEndpoints(options);
 app.MapOtsAuthEndpoints();
 app.MapOtsUserEndpoints();

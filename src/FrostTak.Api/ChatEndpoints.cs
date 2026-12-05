@@ -25,7 +25,15 @@ public static class ChatEndpoints
         {
             var events = await store.GetRecentByTypePrefixAsync("b-t-f", Math.Clamp(limit ?? 200, 1, 1000), ct);
             // Journal returns newest-first; the chat panel wants newest last.
-            return Results.Ok(events.Reverse().Select(ToDto).Where(m => m is not null));
+            return Results.Ok(events.Reverse().Select(ToChatDto).Where(m => m is not null).Select(m => new
+            {
+                uid = m!.Uid,
+                senderUid = m.SenderUid,
+                senderCallsign = m.SenderCallsign,
+                room = m.Room,
+                text = m.Text,
+                sentAt = m.SentAt,
+            }));
         });
 
         api.MapPost("/chat", async (
@@ -63,9 +71,13 @@ public static class ChatEndpoints
 
     // Project a stored b-t-f event into the chat DTO; detail shapes vary between
     // ATAK versions, so parse defensively and fall back to event-level fields.
-    private static object? ToDto(CotEvent e)
+    // Internal (not private): GatewayEndpoints' outbound chat-relay poll reuses
+    // this to find GeoChat pending relay onto a gateway's mesh.
+    internal static ChatMessageDto? ToChatDto(CotEvent e)
     {
-        string? text = null, room = null, senderUid = null, senderCallsign = e.Callsign;
+        string? text = null, room = null, senderUid = null, senderCallsign = e.Callsign,
+            originGatewayId = null, ftChannel = null;
+        var isDirect = false;
         try
         {
             if (!string.IsNullOrEmpty(e.DetailXml))
@@ -77,6 +89,20 @@ public static class ChatEndpoints
                 senderCallsign = (string?)chat?.Attribute("senderCallsign") ?? senderCallsign;
                 senderUid = (string?)detail.Element("link")?.Attribute("uid")
                             ?? (string?)chat?.Element("chatgrp")?.Attribute("uid0");
+                // Which ft-cot-gateway relayed this FROM its mesh, if any — lets
+                // the outbound relay skip echoing a message back onto the SAME
+                // mesh it came from while still forwarding it to every other
+                // gateway. See GatewayEndpoints' /gateways/chat.
+                originGatewayId = (string?)detail.Element("fttak_gateway")?.Attribute("id");
+                // The FrostTak channel the ORIGIN gateway's local index was
+                // bound to (config.MeshChannelBinding.Channel) — lets the
+                // relay translate index-to-index across gateways by shared
+                // channel identity instead of raw index number.
+                ftChannel = (string?)detail.Element("fttak_channel")?.Attribute("name");
+                // A GeoChat DM carries explicit <marti><dest> addressing. It
+                // has no mesh channel binding, so treating it as an unscoped
+                // broadcast would leak private chat onto every radio.
+                isDirect = detail.Element("marti")?.Elements("dest").Any() == true;
             }
         }
         catch (System.Xml.XmlException)
@@ -89,16 +115,21 @@ public static class ChatEndpoints
             return null; // not renderable as chat (e.g. file-transfer b-t-f variants)
         }
 
-        return new
-        {
-            uid = e.Uid,
-            senderUid = senderUid ?? e.Uid,
-            senderCallsign = senderCallsign ?? "unknown",
-            room = room ?? CotFactory.AllChatRooms,
-            text,
-            sentAt = e.Time,
-        };
+        return new ChatMessageDto(
+            Uid: e.Uid,
+            SenderUid: senderUid ?? e.Uid,
+            SenderCallsign: senderCallsign ?? "unknown",
+            Room: room ?? CotFactory.AllChatRooms,
+            Text: text,
+            SentAt: e.Time,
+            OriginGatewayId: originGatewayId,
+            FtChannel: ftChannel,
+            IsDirect: isDirect);
     }
 }
 
 internal sealed record ChatSendRequest(string? Text, string? To, string? ToUid);
+
+internal sealed record ChatMessageDto(
+    string Uid, string SenderUid, string SenderCallsign, string Room, string Text, DateTimeOffset SentAt,
+    string? OriginGatewayId = null, string? FtChannel = null, bool IsDirect = false);

@@ -17,6 +17,14 @@ public interface IAdminStore<T>
 
     Task AddAsync(T entity, CancellationToken ct);
 
+    /// <summary>
+    /// Atomically insert an entity, returning <c>false</c> when its string
+    /// <c>Id</c> already exists instead of throwing. Used as a durable claim
+    /// for idempotent inbound reports (duplicate mesh packets must not bridge
+    /// twice). Other database failures still propagate.
+    /// </summary>
+    Task<bool> TryAddAsync(T entity, CancellationToken ct);
+
     Task UpdateAsync(T entity, CancellationToken ct);
 
     Task<bool> DeleteAsync(string id, CancellationToken ct);
