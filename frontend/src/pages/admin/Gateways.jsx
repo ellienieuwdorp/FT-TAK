@@ -18,6 +18,7 @@ import {
   getGatewayReleases, scanGatewayReleases, setGatewaySettings, upgradeGateways, reinstallGateway, refreshGateway,
   restartGatewayService, restartGatewayHost, getGatewayLog, getGatewayChatQueue,
   killGatewayChatQueueItem, clearGatewayChatQueueBacklog, getAllChannels, getGatewayMessages,
+  getGatewayFleetHealth,
 } from '../../api.js';
 import { relativeTime } from '../../format.js';
 import { GatewayAllLogsModal, GatewayAllQueuesModal } from '../../components/GatewayFleetViews.jsx';
@@ -29,6 +30,15 @@ const TEAM_OPTIONS = ['Cyan', 'Green', 'Red', 'Blue', 'Dark Blue', 'Magenta', 'W
   'Purple', 'Dark Green', 'Orange', 'Brown', 'Yellow', 'Teal'].map((t) => ({ value: t, label: t }));
 const ROLE_OPTIONS = ['Team Member', 'Team Lead', 'HQ', 'Sniper', 'Medic', 'Forward Observer', 'RTO', 'K9']
   .map((r) => ({ value: r, label: r }));
+// Deployment role in the mesh-extension topology (informational — relay
+// policy always comes from channel bindings, a role never opens/closes one).
+// Distinct from ROLE_OPTIONS above, which is the ATAK __group role.
+const GATEWAY_ROLE_OPTIONS = [
+  { value: 'node', label: 'Node (generic leaf bridge)' },
+  { value: 'tower', label: 'Tower (fixed high-site relay)' },
+  { value: 'relay', label: 'Relay (fixed, not primary)' },
+  { value: 'mobile', label: 'Mobile (vehicle/portable)' },
+];
 
 // A color swatch per FrostTak channel name — most of this app's channels are
 // literally named after team colors (Cyan, Red, …), so those get their real
@@ -214,6 +224,21 @@ function copy(text) {
   try { navigator.clipboard?.writeText(text); } catch { /* insecure context */ }
 }
 
+// A single "helicopter view" stat tile: big number + label, optionally tinted
+// (fault/warn) when the value itself signals something needs attention.
+function FleetStat({ label, value, tone, title }) {
+  const color = tone === 'fault' ? 'var(--status-fault, #ef4444)'
+    : tone === 'warn' ? 'var(--status-warning, #e0a030)'
+    : tone === 'ok' ? 'var(--status-ok, #35c3b0)'
+    : undefined;
+  return (
+    <div title={title} style={{ minWidth: 92 }}>
+      <div style={{ fontSize: 22, fontWeight: 600, color, lineHeight: 1.1 }}>{value}</div>
+      <div className="panel__note" style={{ margin: '2px 0 0' }}>{label}</div>
+    </div>
+  );
+}
+
 function HealthDot({ health }) {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
@@ -322,16 +347,18 @@ export default function Gateways() {
   const [copied, setCopied] = useState(false);
   const [meta, setMeta] = useState(null); // { latest, autoUpdate, defaults, releases }
   const [editTarget, setEditTarget] = useState(''); // per-gateway version pin (Configure panel)
+  const [editRole, setEditRole] = useState('node'); // deployment role (tower/relay/mobile/node)
+  const [fleetHealth, setFleetHealth] = useState(null); // GET /gateways/fleet-health
   const [editChannels, setEditChannels] = useState([]); // the edited gateway's own pulled Meshtastic channels
   const [fleetDefaults, setFleetDefaults] = useState({ ...MESH_DEFAULT });
   const [savingDefaults, setSavingDefaults] = useState(false);
-  const [logsFor, setLogsFor] = useState(null); // gateway { id, name } whose log panel is open
-  const [radioConfigFor, setRadioConfigFor] = useState(null); // gateway { id, name } whose radio-config panel is open
-  const [chatQueueFor, setChatQueueFor] = useState(null); // gateway { id, name } whose chat-queue debug panel is open
+  // Unified "dig in" per-gateway detail view: one gateway, one of four tabs,
+  // instead of four independent dialogs each with their own open/closed state.
+  const [detailFor, setDetailFor] = useState(null); // { id, name, tab: 'logs'|'radio'|'queue'|'messages' }
+  const openDetail = (g, tab) => setDetailFor({ id: g.id, name: g.name, tab });
   const [gwLogText, setGwLogText] = useState('');
   const [gwLogMeta, setGwLogMeta] = useState(null); // { exists, bytes, truncated }
   const [chatQueue, setChatQueue] = useState(null); // [{ id, senderCallsign, text, channel, index, status, deliveredAt, ackedAt, failureReason, attempts }]
-  const [messagesFor, setMessagesFor] = useState(null); // gateway { id, name } whose message-log panel is open
   const [messages, setMessages] = useState(null); // [{ direction, index, channel, sender, text, bridged, outcome, detail, createdAt }]
   const [msgDir, setMsgDir] = useState(''); // '' | 'inbound' | 'outbound'
   const [scanning, setScanning] = useState(false);
@@ -343,6 +370,8 @@ export default function Gateways() {
   const load = async () => {
     const g = await getGateways();
     if (Array.isArray(g)) setGateways(g);
+    const h = await getGatewayFleetHealth();
+    if (h) setFleetHealth(h);
   };
 
   useEffect(() => {
@@ -357,12 +386,12 @@ export default function Gateways() {
     return () => { window.removeEventListener('fttak:gateways-changed', onChange); clearInterval(t); };
   }, []);
 
-  // Live-tail the open gateway's pushed daemon log (polls while the panel is open).
+  // Live-tail the open gateway's pushed daemon log (polls while this tab is active).
   useEffect(() => {
-    if (!logsFor) { setGwLogText(''); setGwLogMeta(null); return undefined; }
+    if (detailFor?.tab !== 'logs') { setGwLogText(''); setGwLogMeta(null); return undefined; }
     let cancelled = false;
     const pull = async () => {
-      const r = await getGatewayLog(logsFor.id);
+      const r = await getGatewayLog(detailFor.id);
       if (cancelled || !r) return;
       setGwLogText(r.log || '');
       setGwLogMeta({ exists: r.exists, bytes: r.bytes, truncated: r.truncated });
@@ -370,44 +399,44 @@ export default function Gateways() {
     pull();
     const timer = setInterval(pull, 3000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [logsFor]);
+  }, [detailFor?.id, detailFor?.tab]);
 
-  // Live-poll the open gateway's chat queue (pending + recently delivered) while the debug panel is open.
+  // Live-poll the open gateway's chat queue (pending + recently delivered) while this tab is active.
   useEffect(() => {
-    if (!chatQueueFor) { setChatQueue(null); return undefined; }
+    if (detailFor?.tab !== 'queue') { setChatQueue(null); return undefined; }
     let cancelled = false;
     const pull = async () => {
-      const r = await getGatewayChatQueue(chatQueueFor.id);
+      const r = await getGatewayChatQueue(detailFor.id);
       if (!cancelled && Array.isArray(r)) setChatQueue(r);
     };
     pull();
     const timer = setInterval(pull, 3000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [chatQueueFor]);
+  }, [detailFor?.id, detailFor?.tab]);
 
   // Live-poll the open gateway's universal message log (both directions).
   useEffect(() => {
-    if (!messagesFor) { setMessages(null); return undefined; }
+    if (detailFor?.tab !== 'messages') { setMessages(null); return undefined; }
     let cancelled = false;
     const pull = async () => {
-      const r = await getGatewayMessages(messagesFor.id, { direction: msgDir || undefined });
+      const r = await getGatewayMessages(detailFor.id, { direction: msgDir || undefined });
       if (!cancelled && Array.isArray(r)) setMessages(r);
     };
     pull();
     const timer = setInterval(pull, 3000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [messagesFor, msgDir]);
+  }, [detailFor?.id, detailFor?.tab, msgDir]);
 
   const killItem = async (itemId) => {
-    if (!chatQueueFor) return;
-    await killGatewayChatQueueItem(chatQueueFor.id, itemId);
+    if (detailFor?.tab !== 'queue') return;
+    await killGatewayChatQueueItem(detailFor.id, itemId);
     setChatQueue((q) => (q ? q.filter((m) => m.id !== itemId) : q));
   };
 
   const killBacklog = async () => {
-    if (!chatQueueFor) return;
+    if (detailFor?.tab !== 'queue') return;
     if (!(await confirm('Clear this gateway\'s entire pending chat backlog? Delivered history is kept.'))) return;
-    await clearGatewayChatQueueBacklog(chatQueueFor.id);
+    await clearGatewayChatQueueBacklog(detailFor.id);
     setChatQueue((q) => (q ? q.filter((m) => m.status !== 'pending') : q));
     load();
   };
@@ -463,6 +492,17 @@ export default function Gateways() {
     const res = await upgradeGateways({ ids: [g.id], version: 'latest' });
     if (res.ok) { setFeedback({ ok: true, msg: `${g.name}: upgrading to latest on next poll.` }); load(); }
     else setFeedback({ ok: false, msg: res.body?.error || 'Upgrade failed.' });
+  };
+
+  // Pin to ANY specific release — including an OLDER one than currently
+  // running. The backend has no version-ordering check (any valid,
+  // checksummed tag is accepted), so this is a real downgrade path, just one
+  // that previously required opening Configure and finding the right field.
+  const setVersion = async (g, tag) => {
+    if (!tag) return;
+    const res = await updateGateway(g.id, { targetVersion: tag });
+    if (res.ok) { setFeedback({ ok: true, msg: `${g.name}: pinned to ${tag} — applies on its next poll.` }); load(); }
+    else setFeedback({ ok: false, msg: res.body?.error || 'Set version failed.' });
   };
 
   // Re-reveal the install command + key for an existing gateway, so a host can
@@ -527,6 +567,7 @@ export default function Gateways() {
     setCfg({ ...MESH_DEFAULT, ...c, ...defaultsToForm(c), meshChannels });
     setEditChannels(g.status?.channels || []);
     setEditTarget(g.targetVersion || '');
+    setEditRole(g.role || 'node');
     setFeedback(null);
   };
 
@@ -539,6 +580,7 @@ export default function Gateways() {
     setBusy(true);
     const body = {
       name: editName.trim() || undefined,
+      role: editRole,
       // Self-update pin: '' clears it, 'latest' tracks newest, else a tag.
       targetVersion: editTarget,
       config: {
@@ -584,6 +626,10 @@ export default function Gateways() {
     { key: 'type', header: 'Type', render: (g) => <span className="chip chip--brand">{(g.type || '—').toUpperCase()}</span> },
     { key: 'health', header: 'Health', render: (g) => <HealthDot health={g.health} /> },
     {
+      key: 'role', header: 'Role',
+      render: (g) => (g.role && g.role !== 'node' ? <span className="chip chip--brand">{g.role}</span> : <span style={{ opacity: 0.5 }}>node</span>),
+    },
+    {
       key: 'nodes', header: 'Nodes',
       render: (g) => (g.status?.nodes != null ? g.status.nodes : '—'),
     },
@@ -605,7 +651,7 @@ export default function Gateways() {
         <button type="button" className={`chip ${g.chatBacklog > 0 ? 'chip--off' : 'chip--ok'}`}
           style={{ cursor: 'pointer', border: 'none' }}
           title="Pending chat messages waiting to reach this gateway's radio"
-          onClick={() => setChatQueueFor({ id: g.id, name: g.name })}>
+          onClick={() => openDetail(g, 'queue')}>
           {g.chatBacklog > 0 ? `${g.chatBacklog} pending` : '0'}
         </button>
       ),
@@ -640,12 +686,20 @@ export default function Gateways() {
       key: 'actions', header: '',
       render: (g) => (
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLogsFor({ id: g.id, name: g.name })}>Logs</button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setRadioConfigFor({ id: g.id, name: g.name })}>Radio config</button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChatQueueFor({ id: g.id, name: g.name })}>Chat queue</button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setMessagesFor({ id: g.id, name: g.name })}>Messages</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openDetail(g, 'logs')}>Logs</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openDetail(g, 'radio')}>Radio config</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openDetail(g, 'queue')}>Chat queue</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => openDetail(g, 'messages')}>Messages</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => refresh(g)}>Refresh</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => upgradeOne(g)}>Upgrade</button>
+          <select className="field__select" style={{ width: 130 }} value=""
+            title="Pin to a specific release (including an older one — a downgrade)"
+            onChange={(e) => setVersion(g, e.target.value)}>
+            <option value="">Set version…</option>
+            {(meta?.releases || []).map((r) => (
+              <option key={r.tag} value={r.tag}>{r.tag}{r.tag === g.version ? ' (current)' : ''}{r.prerelease ? ' (pre)' : ''}</option>
+            ))}
+          </select>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => restartService(g)}>Restart service</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => restartHost(g)}>Restart host</button>
           <button type="button" className="btn btn--ghost btn--sm" onClick={() => reinstall(g)}>Reinstall</button>
@@ -668,6 +722,28 @@ export default function Gateways() {
       </div>
       {allLogsOpen && <GatewayAllLogsModal onClose={() => setAllLogsOpen(false)} />}
       {allQueuesOpen && <GatewayAllQueuesModal onClose={() => setAllQueuesOpen(false)} />}
+
+      {fleetHealth?.totals && (
+        <Panel title="Fleet overview">
+          <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+            <FleetStat label="gateways" value={fleetHealth.totals.gateways} />
+            <FleetStat label="online" value={fleetHealth.totals.online} tone={fleetHealth.totals.online > 0 ? 'ok' : undefined} />
+            <FleetStat label="degraded" value={fleetHealth.totals.degraded} tone={fleetHealth.totals.degraded > 0 ? 'warn' : undefined} />
+            <FleetStat label="offline" value={fleetHealth.totals.offline} tone={fleetHealth.totals.offline > 0 ? 'fault' : undefined} />
+            <FleetStat label="towers online" value={`${fleetHealth.totals.towersOnline}/${fleetHealth.totals.towers}`}
+              title="Gateways with deployment role = tower that are currently online" />
+            <FleetStat label="nodes heard (24h)" value={fleetHealth.totals.nodesHeard} />
+            <FleetStat label="pending chat" value={fleetHealth.totals.pending} tone={fleetHealth.totals.pending > 0 ? 'warn' : undefined}
+              title="Queued FrostTak chat not yet confirmed on any gateway's radio" />
+            <FleetStat label="delivery success" value={fleetHealth.totals.deliverySuccessPct != null ? `${fleetHealth.totals.deliverySuccessPct}%` : '—'}
+              tone={fleetHealth.totals.deliverySuccessPct != null && fleetHealth.totals.deliverySuccessPct < 90 ? 'warn' : undefined}
+              title="acked / (acked + failed) across the fleet" />
+            <FleetStat label="in / out (24h)" value={`${fleetHealth.totals.inbound24h} / ${fleetHealth.totals.outbound24h}`} />
+            <FleetStat label="echoes (24h)" value={fleetHealth.totals.echoes24h}
+              title="Mesh traffic recognized as an echo of our own relay and correctly NOT re-bridged" />
+          </div>
+        </Panel>
+      )}
 
       <Panel title="Create Gateway">
         <p className="panel__note">
@@ -724,6 +800,7 @@ export default function Gateways() {
           <p className="panel__note">These settings are pushed to the daemon — it reconnects on its next config poll.</p>
           <form className="form" onSubmit={saveConfig}>
             <Field label="Name" value={editName} onChange={setEditName} placeholder="Field mesh gateway" />
+            <SelectField label="Deployment role" value={editRole} onChange={setEditRole} options={GATEWAY_ROLE_OPTIONS} />
             <SelectField label="Connection" value={cfg.connection} onChange={setC('connection')}
               options={[{ value: 'usb', label: 'USB / serial' }, { value: 'tcp', label: 'TCP / network' }]} />
             {cfg.connection === 'usb' ? (
@@ -765,148 +842,166 @@ export default function Gateways() {
         </Panel>
       )}
 
-      {logsFor && (
-        <Panel title={`Logs · ${logsFor.name}`}>
-          <div className="form" style={{ gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="panel__note" style={{ margin: 0 }}>Live daemon log the gateway streams up (newest first).</span>
-              <span style={{ flex: 1 }} />
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLogsFor(null)}>Close</button>
-            </div>
-            <pre style={{
-              maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
-              background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
-              whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-            }}>
-              {gwLogText
-                ? gwLogText.split('\n').reverse().join('\n')
-                : (gwLogMeta && !gwLogMeta.exists
-                  ? 'No logs yet — this gateway hasn’t pushed any. It needs a log-streaming daemon (v0.3.0+); hit Upgrade and wait for its next push.'
-                  : 'Loading…')}
-              {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
-            </pre>
-          </div>
-        </Panel>
-      )}
-
-      {radioConfigFor && (() => {
-        const live = (gateways ?? []).find((g) => g.id === radioConfigFor.id);
+      {detailFor && (() => {
+        const TABS = [
+          { key: 'logs', label: 'Logs' },
+          { key: 'radio', label: 'Radio config' },
+          { key: 'queue', label: 'Chat queue' },
+          { key: 'messages', label: 'Messages' },
+        ];
+        const live = (gateways ?? []).find((g) => g.id === detailFor.id);
         const radioConfig = live?.status?.radioConfig;
         return (
-          <Panel title={`Radio config · ${radioConfigFor.name}`}>
-            <div className="form" style={{ gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span className="panel__note" style={{ margin: 0 }}>
-                  Raw Meshtastic node config, decoded generically by protobuf field number (not name) — for
-                  debugging. Hit Refresh to re-capture it.
-                </span>
+          <Panel title={`Detail · ${detailFor.name}`}>
+            <div className="form" style={{ gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
+                {TABS.map((t) => (
+                  <button key={t.key} type="button"
+                    className={detailFor.tab === t.key ? 'btn btn--sm' : 'btn btn--ghost btn--sm'}
+                    onClick={() => setDetailFor((d) => ({ ...d, tab: t.key }))}>
+                    {t.label}
+                  </button>
+                ))}
                 <span style={{ flex: 1 }} />
-                <button type="button" className="btn btn--ghost btn--sm" onClick={() => setRadioConfigFor(null)}>Close</button>
+                <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDetailFor(null)}>Close</button>
               </div>
-              <pre style={{
-                maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
-                background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
-                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-              }}>
-                {radioConfig ? JSON.stringify(describeRadioConfig(radioConfig), null, 2) : 'No radio config captured yet — hit Refresh and wait for the next heartbeat.'}
-              </pre>
+
+              {detailFor.tab === 'logs' && (
+                <>
+                  <span className="panel__note" style={{ margin: 0 }}>Live daemon log the gateway streams up (newest first).</span>
+                  <pre style={{
+                    maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+                    background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
+                    whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  }}>
+                    {gwLogText
+                      ? gwLogText.split('\n').reverse().join('\n')
+                      : (gwLogMeta && !gwLogMeta.exists
+                        ? 'No logs yet — this gateway hasn’t pushed any. It needs a log-streaming daemon (v0.3.0+); hit Upgrade and wait for its next push.'
+                        : 'Loading…')}
+                    {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
+                  </pre>
+                </>
+              )}
+
+              {detailFor.tab === 'radio' && (
+                <>
+                  <span className="panel__note" style={{ margin: 0 }}>
+                    Raw Meshtastic node config, decoded generically by protobuf field number (not name) — for
+                    debugging. Hit Refresh to re-capture it.
+                  </span>
+                  <pre style={{
+                    maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+                    background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
+                    whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                  }}>
+                    {radioConfig ? JSON.stringify(describeRadioConfig(radioConfig), null, 2) : 'No radio config captured yet — hit Refresh and wait for the next heartbeat.'}
+                  </pre>
+                </>
+              )}
+
+              {detailFor.tab === 'queue' && (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="panel__note" style={{ margin: 0 }}>
+                      FrostTak GeoChat queued for relay onto this gateway's mesh — durable server-side, so a message
+                      stays "pending" (and is redelivered) until the daemon confirms it actually reached the radio.
+                    </span>
+                    <span style={{ flex: 1 }} />
+                    <button type="button" className="btn btn--ghost btn--sm" onClick={killBacklog}>Clear pending</button>
+                  </div>
+                  <DataTable
+                    columns={[
+                      { key: 'status', header: 'Delivery', render: (m) => {
+                        const s = outcomeChip(m.status);
+                        return (
+                          <span className={`chip ${s.cls}`} title={m.failureReason || ''}>{s.label}</span>
+                        );
+                      } },
+                      { key: 'sender', header: 'From', render: (m) => m.senderCallsign },
+                      { key: 'text', header: 'Text', render: (m) => m.text },
+                      { key: 'channel', header: 'Channel', render: (m) => (
+                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                          <ChannelSwatch name={m.channel} />{m.channel || '—'}
+                        </span>
+                      ) },
+                      { key: 'index', header: 'Idx', render: (m) => m.index },
+                      { key: 'attempts', header: 'Tries', render: (m) => m.attempts },
+                      { key: 'enqueuedAt', header: 'Queued', render: (m) => relativeTime(m.enqueuedAt) },
+                      { key: 'ackedAt', header: 'Proof', render: (m) => (
+                        m.ackedAt ? `acked ${relativeTime(m.ackedAt)}`
+                          : m.deliveredAt ? `sent ${relativeTime(m.deliveredAt)}`
+                          : m.failureReason || '—'
+                      ) },
+                      { key: 'actions', header: '', render: (m) => (
+                        m.status === 'pending'
+                          ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => killItem(m.id)}>Kill</button>
+                          : null
+                      ) },
+                    ]}
+                    rows={chatQueue}
+                    rowKey={(m) => m.id}
+                    empty="No chat queued for this gateway yet."
+                  />
+                </>
+              )}
+
+              {detailFor.tab === 'messages' && (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="panel__note" style={{ margin: 0 }}>
+                      Every mesh chat this gateway saw — inbound and outbound, bridged or dropped — with the outcome and
+                      delivery proof. A dropped row shows WHY (no binding, relay off, chat disabled); an outbound row
+                      advances pending → on&nbsp;radio → acked as the mesh confirms it. An inbound row's "Relayed to"
+                      shows whether it actually reached each other gateway's mesh, not just that FrostTak accepted it.
+                    </span>
+                    <span style={{ flex: 1 }} />
+                    <SelectField label="Filter" value={msgDir} onChange={setMsgDir}
+                      options={[{ value: '', label: 'Both directions' }, { value: 'inbound', label: 'Inbound (mesh → TAK)' }, { value: 'outbound', label: 'Outbound (TAK → mesh)' }]} />
+                  </div>
+                  <DataTable
+                    columns={[
+                      { key: 'direction', header: 'Dir', render: (m) => (
+                        <span className={`chip ${m.direction === 'inbound' ? 'chip--blue' : 'chip--brand'}`}
+                          title={m.direction === 'inbound' ? 'mesh → FrostTak' : 'FrostTak → mesh'}>
+                          {m.direction === 'inbound' ? 'in' : 'out'}
+                        </span>
+                      ) },
+                      { key: 'outcome', header: 'Outcome', render: (m) => {
+                        const s = outcomeChip(m.outcome);
+                        return <span className={`chip ${s.cls}`} title={m.detail || ''}>{s.label}</span>;
+                      } },
+                      { key: 'sender', header: 'From', render: (m) => m.sender },
+                      { key: 'text', header: 'Text', render: (m) => m.text },
+                      { key: 'channel', header: 'Channel', render: (m) => (
+                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                          <ChannelSwatch name={m.channel} />{m.channel || '—'}
+                        </span>
+                      ) },
+                      { key: 'index', header: 'Idx', render: (m) => m.index },
+                      { key: 'relayedTo', header: 'Relayed to', render: (m) => {
+                        if (!m.relayedTo?.length) return m.direction === 'inbound' ? '—' : '';
+                        return (
+                          <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {m.relayedTo.map((r) => {
+                              const s = outcomeChip(r.outcome);
+                              return <span key={r.gatewayId} className={`chip ${s.cls}`} title={s.label}>{r.gatewayName}</span>;
+                            })}
+                          </span>
+                        );
+                      } },
+                      { key: 'createdAt', header: 'When', render: (m) => relativeTime(m.createdAt) },
+                    ]}
+                    rows={messages}
+                    rowKey={(m) => m.id}
+                    empty="No messages logged for this gateway yet."
+                  />
+                </>
+              )}
             </div>
           </Panel>
         );
       })()}
-
-      {chatQueueFor && (
-        <Panel title={`Chat queue · ${chatQueueFor.name}`}>
-          <div className="form" style={{ gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="panel__note" style={{ margin: 0 }}>
-                FrostTak GeoChat queued for relay onto this gateway's mesh — durable server-side, so a message
-                stays "pending" (and is redelivered) until the daemon confirms it actually reached the radio.
-              </span>
-              <span style={{ flex: 1 }} />
-              <button type="button" className="btn btn--ghost btn--sm" onClick={killBacklog}>Clear pending</button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChatQueueFor(null)}>Close</button>
-            </div>
-            <DataTable
-              columns={[
-                { key: 'status', header: 'Delivery', render: (m) => {
-                  const s = outcomeChip(m.status);
-                  return (
-                    <span className={`chip ${s.cls}`} title={m.failureReason || ''}>{s.label}</span>
-                  );
-                } },
-                { key: 'sender', header: 'From', render: (m) => m.senderCallsign },
-                { key: 'text', header: 'Text', render: (m) => m.text },
-                { key: 'channel', header: 'Channel', render: (m) => (
-                  <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                    <ChannelSwatch name={m.channel} />{m.channel || '—'}
-                  </span>
-                ) },
-                { key: 'index', header: 'Idx', render: (m) => m.index },
-                { key: 'attempts', header: 'Tries', render: (m) => m.attempts },
-                { key: 'enqueuedAt', header: 'Queued', render: (m) => relativeTime(m.enqueuedAt) },
-                { key: 'ackedAt', header: 'Proof', render: (m) => (
-                  m.ackedAt ? `acked ${relativeTime(m.ackedAt)}`
-                    : m.deliveredAt ? `sent ${relativeTime(m.deliveredAt)}`
-                    : m.failureReason || '—'
-                ) },
-                { key: 'actions', header: '', render: (m) => (
-                  m.status === 'pending'
-                    ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => killItem(m.id)}>Kill</button>
-                    : null
-                ) },
-              ]}
-              rows={chatQueue}
-              rowKey={(m) => m.id}
-              empty="No chat queued for this gateway yet."
-            />
-          </div>
-        </Panel>
-      )}
-
-      {messagesFor && (
-        <Panel title={`Message log · ${messagesFor.name}`}>
-          <div className="form" style={{ gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span className="panel__note" style={{ margin: 0 }}>
-                Every mesh chat this gateway saw — inbound and outbound, bridged or dropped — with the outcome and
-                delivery proof. A dropped row shows WHY (no binding, relay off, chat disabled); an outbound row
-                advances pending → on&nbsp;radio → acked as the mesh confirms it.
-              </span>
-              <span style={{ flex: 1 }} />
-              <SelectField label="Filter" value={msgDir} onChange={setMsgDir}
-                options={[{ value: '', label: 'Both directions' }, { value: 'inbound', label: 'Inbound (mesh → TAK)' }, { value: 'outbound', label: 'Outbound (TAK → mesh)' }]} />
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setMessagesFor(null)}>Close</button>
-            </div>
-            <DataTable
-              columns={[
-                { key: 'direction', header: 'Dir', render: (m) => (
-                  <span className={`chip ${m.direction === 'inbound' ? 'chip--blue' : 'chip--brand'}`}
-                    title={m.direction === 'inbound' ? 'mesh → FrostTak' : 'FrostTak → mesh'}>
-                    {m.direction === 'inbound' ? 'in' : 'out'}
-                  </span>
-                ) },
-                { key: 'outcome', header: 'Outcome', render: (m) => {
-                  const s = outcomeChip(m.outcome);
-                  return <span className={`chip ${s.cls}`} title={m.detail || ''}>{s.label}</span>;
-                } },
-                { key: 'sender', header: 'From', render: (m) => m.sender },
-                { key: 'text', header: 'Text', render: (m) => m.text },
-                { key: 'channel', header: 'Channel', render: (m) => (
-                  <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                    <ChannelSwatch name={m.channel} />{m.channel || '—'}
-                  </span>
-                ) },
-                { key: 'index', header: 'Idx', render: (m) => m.index },
-                { key: 'createdAt', header: 'When', render: (m) => relativeTime(m.createdAt) },
-              ]}
-              rows={messages}
-              rowKey={(m) => m.id}
-              empty="No messages logged for this gateway yet."
-            />
-          </div>
-        </Panel>
-      )}
 
       <Panel title="Software updates">
         <p className="panel__note">

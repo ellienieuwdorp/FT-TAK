@@ -869,6 +869,14 @@ export function scanGatewayReleases() {
   return sendJson('POST', '/gateways/releases/scan');
 }
 
+/** Fleet-wide health rollup for the "helicopter view": { generatedAt, totals:
+ * {gateways, online, degraded, offline, unknown, towers, towersOnline,
+ * nodesHeard, pending, acked, failed, deliverySuccessPct, inbound24h,
+ * outbound24h, echoes24h}, gateways: [per-gateway row with the same fields] }. */
+export function getGatewayFleetHealth() {
+  return getJson('/gateways/fleet-health');
+}
+
 /** Set fleet-wide settings: { autoUpdate: bool, defaults?: {chatEnabled, meshTxChannel,
  * cotRoom, callsignPrefix, groupName, groupRole, staleSeconds, heartbeatSeconds,
  * configPollSeconds} } — defaults are inherited by any gateway leaving that field null. */
