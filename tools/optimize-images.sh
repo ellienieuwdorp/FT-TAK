@@ -12,6 +12,9 @@
 # avifenc (brew install webp libavif).
 #
 # Quality can be overridden per run, e.g. UI_AVIF_Q=58 tools/optimize-images.sh -f
+#
+# New image: add a line to IMAGES below, run the script, then copy a <picture>
+# block from a page that shows an image in the same slot (same sizes attr).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,7 +59,7 @@ for arg in "$@"; do
   case "$arg" in
     -f|--force) FORCE=1 ;;
     --og) OG=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) ONLY+=("$arg") ;;
   esac
 done
