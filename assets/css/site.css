@@ -297,11 +297,11 @@ a:hover > .i-arrow--back, .btn:hover > .i-arrow--back { transform: translateX(-3
   display: inline-flex; align-items: center; gap: 9px;
   margin-bottom: var(--sp-5); padding: 6px 15px 6px 11px;
   border: 1px solid var(--teal-700); border-radius: var(--r-pill);
-  background: rgb(0 146 143 / .1); color: var(--teal-400); font-size: var(--fs-sm);
+  background: linear-gradient(rgb(0 146 143 / .1), rgb(0 146 143 / .1)), var(--bg); color: var(--teal-400); font-size: var(--fs-sm);
 }
 .hero-tag .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal-300); box-shadow: 0 0 0 3px rgb(0 146 143 / .25); animation: pulse 2.4s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgb(0 146 143 / 0); } }
-.hero-tag--amber { border-color: rgb(245 181 71 / .5); background: rgb(245 181 71 / .08); color: var(--amber); font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.04em; }
+.hero-tag--amber { border-color: rgb(245 181 71 / .5); background: linear-gradient(rgb(245 181 71 / .08), rgb(245 181 71 / .08)), var(--bg); color: var(--amber); font-family: var(--font-mono); font-size: var(--fs-xs); letter-spacing: 0.04em; }
 .hero-tag--amber .dot { background: var(--amber); box-shadow: 0 0 0 3px rgb(245 181 71 / .25); animation-name: pulse-a; }
 @keyframes pulse-a { 50% { box-shadow: 0 0 0 6px rgb(245 181 71 / 0); } }
 
