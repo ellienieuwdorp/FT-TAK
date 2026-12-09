@@ -26,6 +26,12 @@
   .hero h1 { font-size: clamp(2.75rem, 1.5rem + 6vw, 5.25rem); font-weight: 700; line-height: 1.06; letter-spacing: -0.02em; margin: 0 0 var(--sp-5); }
   .hero p.sub { font-family: var(--font-mono); font-size: var(--fs-md); color: var(--muted); max-width: 60ch; margin: 0 0 var(--sp-6); }
   .hero-cta { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+  @media (max-width: 700px) {
+    .hero { padding-block: var(--sp-7); }
+    .hero h1 { margin-bottom: var(--sp-4); }
+    .hero p.sub { font-size: var(--fs-sm); margin-bottom: var(--sp-5); }
+    .hero-cta .btn { flex: 1 1 auto; }
+  }
 </style>
 </head>
 <body>
@@ -54,15 +60,13 @@
 
 <main id="main" tabindex="-1">
 <section class="hero">
-  <div class="hero-fx">
+  <div class="hero-fx hero-fx--lost">
     <div class="grid-bg"></div>
-    <svg class="radar" viewBox="0 0 720 720" aria-hidden="true" data-pause-offscreen>
-      <circle class="ring" cx="360" cy="360" r="120"/><circle class="ring" cx="360" cy="360" r="210"/><circle class="ring" cx="360" cy="360" r="300"/>
-      <line class="ring" x1="60" y1="360" x2="660" y2="360"/><line class="ring" x1="360" y1="60" x2="360" y2="660"/>
-      <g class="sweep"><path d="M360 360 L360 60 A300 300 0 0 1 620 210 Z" fill="url(#sw)"/></g>
-      <defs><radialGradient id="sw" cx="360" cy="360" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00928f" stop-opacity="0.28"/><stop offset="1" stop-color="#00928f" stop-opacity="0"/></radialGradient></defs>
-      <circle class="node" cx="470" cy="250" r="3"/><circle class="node" cx="280" cy="300" r="3" style="animation-delay:1s"/><circle class="node" cx="440" cy="470" r="3" style="animation-delay:2s"/><circle class="node" cx="250" cy="470" r="3" style="animation-delay:0.5s"/>
-    </svg>
+    <div class="radar radar--lost" aria-hidden="true" data-pause-offscreen>
+      <svg class="r-base" viewBox="0 0 720 720" focusable="false"><g class="r-grid"><circle class="r-face" cx="360" cy="360" r="300"/><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><g class="r-brg"><text x="360" y="36">000</text><text x="522" y="79.4">030</text><text x="640.6" y="198">060</text><text x="684" y="360">090</text><text x="640.6" y="522">120</text><text x="522" y="640.6">150</text><text x="360" y="684">180</text><text x="198" y="640.6">210</text><text x="79.4" y="522">240</text><text x="36" y="360">270</text><text x="79.4" y="198">300</text><text x="198" y="79.4">330</text></g><g class="r-range"><text x="366" y="297">5</text><text x="366" y="222">10</text><text x="366" y="147">15</text><text x="366" y="72">20 km</text></g><circle class="r-own" cx="360" cy="360" r="2.5"/></svg>
+      <svg class="r-sweep" viewBox="0 0 720 720" focusable="false"><g class="r-glow"><path d="M360 360L360 60A300 300 0 0 0 341.7 60.6Z"/><path d="M360 360L360 60A300 300 0 0 0 323.4 62.2Z"/><path d="M360 360L360 60A300 300 0 0 0 305.3 65Z"/><path d="M360 360L360 60A300 300 0 0 0 287.4 68.9Z"/><path d="M360 360L360 60A300 300 0 0 0 269.8 73.9Z"/><path d="M360 360L360 60A300 300 0 0 0 252.5 79.9Z"/><path d="M360 360L360 60A300 300 0 0 0 235.6 87Z"/><path d="M360 360L360 60A300 300 0 0 0 219.2 95.1Z"/><path d="M360 360L360 60A300 300 0 0 0 203.3 104.2Z"/><path d="M360 360L360 60A300 300 0 0 0 187.9 114.3Z"/><path d="M360 360L360 60A300 300 0 0 0 173.2 125.2Z"/><path d="M360 360L360 60A300 300 0 0 0 159.3 137.1Z"/><path d="M360 360L360 60A300 300 0 0 0 146 149.7Z"/><path d="M360 360L360 60A300 300 0 0 0 133.6 163.2Z"/></g><path class="r-beam-halo" d="M360 360V60"/><path class="r-beam" d="M360 360V60"/></svg>
+      <svg class="r-contacts" viewBox="0 0 720 720" focusable="false"><g class="lost" style="--brg:244" transform="translate(175.7 449.9)"><g class="lkp"><circle class="lkp-area" r="34"/><circle class="lkp-ring" r="13"/><path class="lkp-x" d="M-3 0H3M0 -3V3"/><text class="blip-tag lkp-tag" x="20" y="-14">LKP</text></g><g class="lost-blip"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.4"/></g></g></svg>
+    </div>
   </div>
   <div class="wrap">
     <div class="hero-tag hero-tag--amber"><span class="dot"></span> HTTP 404 — grid reference not found</div>
@@ -78,7 +82,7 @@
 </main>
 
 <footer class="site-foot site-foot--compact">
-  <div class="wrap"><p class="legal">ATAK and TAK are projects of the TAK Product Center; FT-TAK is an independent, compatible implementation. © Frost Technologies.</p></div>
+  <div class="wrap"><p class="legal">ATAK and TAK are projects of the TAK Product Center; <span class="nowrap">FT-TAK</span> is an independent, compatible implementation. © Frost Technologies.</p></div>
 </footer>
 
 <script src="/FT-TAK/assets/js/site.js?v=2"></script>

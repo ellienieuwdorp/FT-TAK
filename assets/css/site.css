@@ -400,16 +400,209 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 .is-paused, .is-paused * { animation-play-state: paused !important; }
 
 /* ==== 9. RADAR ====
-   Owned by the radar agent (Phase 2). Everything the hero/404 radar needs
-   lives here: .hero-fx container, .grid-bg, svg.radar and its keyframes.
-   Moved here unchanged from the old inline page styles. */
-.hero-fx { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
-.hero-fx::before { content:''; position:absolute; inset:0; background: radial-gradient(900px 560px at 74% -6%, rgba(0,146,143,0.22), transparent 60%), radial-gradient(760px 520px at 4% 10%, rgba(0,146,143,0.12), transparent 62%); }
-.radar { position:absolute; top:-180px; right:-160px; width:720px; height:720px; opacity:0.5; }
-.radar .ring { fill:none; stroke:var(--line-2); stroke-width:1; }
-.radar .sweep { transform-origin:360px 360px; animation: sweep 9s linear infinite; }
-@keyframes sweep { to { transform: rotate(360deg); } }
-.radar .node { fill:var(--teal); animation: ping 3.2s ease-out infinite; transform-origin:center; }
-@keyframes ping { 0%,70%{ opacity:0.9; r:3; } 100%{ opacity:0; r:11; } }
-.grid-bg { position: absolute; inset: 0; z-index: -1; opacity: 0.45; background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 48px 48px; mask-image: radial-gradient(ellipse 85% 60% at 50% 0%, #000 28%, transparent 76%); -webkit-mask-image: radial-gradient(ellipse 85% 60% at 50% 0%, #000 28%, transparent 76%); }
+   A PPI scope in SVG + CSS. JS only pauses it (data-pause-offscreen, see site.js).
+   Markup (index + 404 hero):
+     .hero-fx > .grid-bg + .radar[data-pause-offscreen] >
+       svg.r-base      rings, spokes, bearing ring + labels, range labels (static)
+       svg.r-sweep     afterglow wedges + leading edge; the whole <svg> rotates (composited)
+       svg.r-contacts  .blip (style="--brg:NN") and the stepped .trk
+   Static reuse: svg.radar-arc--quarter (.phero), svg.radar-arc--half (.cta-band).
+   Geometry: viewBox 0 0 720 720, centre 360/360, R 300.
+   Timing: one sweep = --scope-T. A blip's delay is (brg/360)·T − T, so its
+   animation restarts exactly when the beam crosses its bearing.
+   The un-animated styles are the reduced-motion still frame (beam parked at
+   135°); motion lives only inside prefers-reduced-motion: no-preference. */
+
+/* -- container + atmosphere -- */
+.hero-fx {
+  --scope-size: 660px;
+  --scope-x: calc(50% + min(600px, 50%) - var(--gutter) - var(--scope-size) / 2 + 72px);  /* right edge bleeds 72px past the content edge */
+  --scope-y: calc(var(--scope-size) / 2 + 8px);
+  position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+}
+.hero-fx::before {
+  content: ''; position: absolute; inset: 0;
+  background:
+    radial-gradient(circle calc(var(--scope-size) * .62) at var(--scope-x) var(--scope-y), rgb(0 146 143 / .13), transparent 70%),
+    radial-gradient(760px 520px at 4% 10%, rgb(0 146 143 / .1), transparent 62%);
+}
+.grid-bg {
+  position: absolute; inset: 0; z-index: -1; opacity: .4;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: radial-gradient(ellipse 85% 60% at 50% 0%, #000 28%, transparent 76%);
+          mask-image: radial-gradient(ellipse 85% 60% at 50% 0%, #000 28%, transparent 76%);
+}
+
+.radar {
+  --scope-T: 8s;
+  --sweep-c: var(--teal-300);
+  position: absolute;
+  width: var(--scope-size); height: var(--scope-size);
+  left: calc(var(--scope-x) - var(--scope-size) / 2);
+  top: calc(var(--scope-y) - var(--scope-size) / 2);
+}
+.radar > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+
+/* -- static layers (shared with .radar-arc) -- */
+.radar svg, .radar-arc { font-family: var(--font-mono); }
+.r-face { fill: rgb(0 146 143 / .035); }
+.r-spoke { fill: none; stroke: var(--line-2); stroke-width: 1; opacity: .45; }
+.r-cross { fill: none; stroke: var(--line-2); stroke-width: 1; opacity: .8; }
+.r-ring { fill: none; stroke: var(--line-2); stroke-width: 1; }
+.r-ring--dash { stroke-dasharray: 3 7; opacity: .8; }
+.r-ring--rim { stroke: var(--line-ui); opacity: .8; }
+.r-tick { fill: none; stroke: var(--line-ui); stroke-width: 6; stroke-dasharray: .3 4.7; stroke-dashoffset: .15; opacity: .7; }
+.r-tick--major { stroke: var(--teal-700); stroke-width: 12; stroke-dasharray: .5 29.5; stroke-dashoffset: .25; opacity: 1; }
+.r-brg text, .r-range text { fill: var(--muted-2); font-size: 10px; letter-spacing: .06em; }
+.r-brg text { text-anchor: middle; dominant-baseline: central; opacity: .8; }
+.r-range text { font-size: 9px; opacity: .6; }
+.r-own { fill: var(--teal-400); }
+
+/* -- sweep -- */
+.r-sweep { transform: rotate(135deg); }                 /* still frame */
+.r-glow path { fill: var(--sweep-c); fill-opacity: .024; }
+.r-beam { fill: none; stroke: var(--sweep-c); stroke-width: 1.5; stroke-linecap: round; opacity: .8; }
+.r-beam-halo { fill: none; stroke: var(--sweep-c); stroke-width: 7; opacity: .1; }
+
+/* -- contacts -- */
+.blip-core { fill: var(--teal-300); }
+.blip-ring { fill: none; stroke: var(--teal-300); stroke-width: 1.2; opacity: 0; }
+.blip-core, .blip-ring, .blip-box { transform-box: fill-box; transform-origin: center; }
+.blip-tag { fill: var(--teal-200); font-size: 9px; letter-spacing: .08em; }
+.blip--unk .blip-core { fill: var(--amber); }
+.blip--unk .blip-ring { stroke: var(--amber); }
+.blip--unk .blip-box { fill: none; stroke: var(--amber); stroke-width: 1; stroke-dasharray: 3 2.5; opacity: .75; }
+.blip--unk .blip-tag { fill: var(--amber); }
+/* still frame: phosphor brightness falls off with the angle since the parked beam passed */
+.radar .blip { opacity: .6; }
+@supports (opacity: calc(mod(3, 2) / 2)) {
+  .radar .blip { opacity: calc(.95 - .72 * mod(495 - var(--brg), 360) / 360); }
+}
+.radar .blip--unk { opacity: .8; }                     /* keep the one amber contact legible in the still frame */
+
+/* moving track: 8 steps inbound on bearing --brg; head + 3 ghost dots one sweep apart */
+.trk-step { --i: calc(4 - var(--lag)); transform: translate(calc(var(--dx) * var(--i) / 7), calc(var(--dy) * var(--i) / 7)); }
+.trk-sym { fill: rgb(63 217 208 / .25); stroke: var(--teal-200); stroke-width: 1.3; }
+.trk-lead { fill: none; stroke: var(--teal-200); stroke-width: 1.2; opacity: .7; }
+.trk-ghost circle { fill: var(--teal-300); }
+.trk-g1 { opacity: .62; }
+.trk-g2 { opacity: .4; }
+.trk-g3 { opacity: .22; }
+
+/* 404 lost-contact variant: amber beam, contact painted twice, then a dashed LKP ring */
+.radar--lost { --scope-T: 10s; --sweep-c: var(--amber); }
+.radar--lost .r-glow path { fill-opacity: .018; }
+.lost-blip { opacity: 0; }                              /* still frame: contact already gone */
+.lost-blip .blip-core { fill: var(--amber); }
+.lost-blip .blip-ring { stroke: var(--amber); }
+.lkp-ring { fill: none; stroke: var(--amber); stroke-width: 1.3; stroke-dasharray: 4 3.5; }
+.lkp-area { fill: rgb(245 181 71 / .05); stroke: var(--amber); stroke-width: 1; stroke-dasharray: 1.5 5; opacity: .5; }
+.lkp-x { stroke: var(--amber); stroke-width: 1.2; }
+.lkp-area, .lkp-ring { transform-box: fill-box; transform-origin: center; }
+.lkp-tag { fill: var(--amber); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .r-sweep { animation: r-rotate var(--scope-T) linear infinite; will-change: transform; }
+  .radar .blip {
+    animation: r-phosphor var(--scope-T) linear infinite;
+    animation-delay: calc(var(--brg) / 360 * var(--scope-T) - var(--scope-T));
+  }
+  .radar .blip-core, .radar .blip-ring { animation: inherit; animation-name: r-flash; }
+  .radar .blip-ring { animation-name: r-echo; }
+
+  .trk-step {
+    animation: r-step calc(var(--scope-T) * 8) steps(8, jump-none) infinite;
+    animation-delay: calc(var(--brg) / 360 * var(--scope-T) - (8 - var(--lag)) * var(--scope-T));
+  }
+  /* a ghost would sit at the far end of the path right after the track restarts: hide it for those steps */
+  .trk-hide { animation: inherit; }
+  .trk-g1 .trk-hide { animation-name: r-ghost-1; animation-timing-function: linear; }
+  .trk-g2 .trk-hide { animation-name: r-ghost-2; animation-timing-function: linear; }
+  .trk-g3 .trk-hide { animation-name: r-ghost-3; animation-timing-function: linear; }
+
+  .lost-blip { animation: r-lost calc(var(--scope-T) * 2) linear calc(var(--brg) / 360 * var(--scope-T)) 1 forwards; }
+  .lost-blip .blip-core { animation: r-flash var(--scope-T) linear calc(var(--brg) / 360 * var(--scope-T)) 2; }
+  .lost-blip .blip-ring { animation: r-echo var(--scope-T) linear calc(var(--brg) / 360 * var(--scope-T)) 2; }
+  .lkp { animation: r-lkp .9s var(--ease) calc(var(--brg) / 360 * var(--scope-T) + 2 * var(--scope-T)) 1 both; }
+  .lkp-area { animation: r-search calc(var(--scope-T) * 3) ease-in-out calc(var(--brg) / 360 * var(--scope-T) + 2 * var(--scope-T)) infinite; }
+}
+@keyframes r-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes r-phosphor { 0% { opacity: 1; } 5% { opacity: .95; } 18% { opacity: .66; } 40% { opacity: .42; } 70% { opacity: .26; } 100% { opacity: .16; } }
+@keyframes r-flash { 0% { transform: scale(1.9); } 7%, 100% { transform: scale(1); } }
+@keyframes r-echo { 0% { opacity: .9; transform: scale(.4); } 20%, 100% { opacity: 0; transform: scale(2); } }
+@keyframes r-step { from { transform: translate(0, 0); } to { transform: translate(var(--dx), var(--dy)); } }
+@keyframes r-ghost-1 { 0%, 87.4% { opacity: 1; } 87.5%, 100% { opacity: 0; } }
+@keyframes r-ghost-2 { 0%, 74.9% { opacity: 1; } 75%, 100% { opacity: 0; } }
+@keyframes r-ghost-3 { 0%, 62.4% { opacity: 1; } 62.5%, 100% { opacity: 0; } }
+@keyframes r-lost { 0% { opacity: 1; } 20% { opacity: .5; } 49.9% { opacity: .22; } 50% { opacity: .8; } 70% { opacity: .3; } 100% { opacity: 0; } }
+@keyframes r-lkp { from { opacity: 0; transform: scale(1.6); } to { opacity: 1; transform: none; } }
+@keyframes r-search { 0%, 100% { transform: scale(.85); opacity: .5; } 50% { transform: scale(1.15); opacity: .25; } }
+
+/* -- placement --
+   --scope-x/--scope-y are the scope centre in .hero-fx coordinates.
+   --fade-a/--fade-b (hero y) bound the bottom fade; the mask is drawn in the
+   scope's own box, so they are shifted by its top edge. */
+.radar {
+  --mask-top: calc(var(--scope-y) - var(--scope-size) / 2);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--fade-a) - var(--mask-top)), transparent calc(var(--fade-b) - var(--mask-top)));
+          mask-image: linear-gradient(to bottom, #000 calc(var(--fade-a) - var(--mask-top)), transparent calc(var(--fade-b) - var(--mask-top)));
+}
+.hero-fx { --fade-a: calc(var(--scope-y) + var(--scope-size) * .14); --fade-b: calc(var(--scope-y) + var(--scope-size) * .44); }
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    .hero .radar--hero { animation: r-drift linear both; animation-timeline: scroll(root); animation-range: 0 700px; }
+  }
+}
+@keyframes r-drift { to { transform: translateY(90px); } }
+
+/* 700–1099: a clipped top-right corner */
+@media (max-width: 1099px) {
+  .hero-fx { --scope-size: 640px; --scope-x: calc(100% + 10px); --scope-y: -10px; --fade-a: 56px; --fade-b: 150px; }
+  .radar .blip--far { visibility: hidden; }
+}
+/* < 700: small top-right corner, gone before the headline; fewer contacts */
+@media (max-width: 700px) {
+  .hero-fx { --scope-size: 420px; --scope-x: calc(100% + 40px); --scope-y: -40px; --fade-a: 40px; --fade-b: 104px; }
+  .radar .blip-tag, .r-range { visibility: hidden; }
+}
+
+/* 404: the full lost-contact scope behind SIGNAL LOST */
+.hero-fx--lost { --scope-size: 700px; --scope-y: 50%; --fade-a: 4000px; --fade-b: 4001px; }
+@media (max-width: 1099px) {
+  .hero-fx--lost { --scope-size: 600px; --scope-x: calc(100% - 60px); --scope-y: 140px; --fade-a: 240px; --fade-b: 480px; }
+}
+@media (max-width: 700px) {
+  .hero-fx--lost { --scope-size: 440px; --scope-x: calc(100% - 10px); --scope-y: 40px; --fade-a: 90px; --fade-b: 220px; }
+}
+
+/* -- static reuse -- */
+.radar-arc { position: absolute; pointer-events: none; overflow: visible; }
+.radar-arc .blip-core { fill: var(--teal-300); opacity: .5; }
+.radar-arc .blip-ring { display: none; }
+/* .phero: quarter arc, centre on the top edge near the content's right edge, faded before the section ends */
+.phero > .radar-arc--quarter {
+  z-index: -1; width: 640px; height: 640px; top: -320px;
+  left: calc(50% + min(600px, 50%) - var(--gutter) - 320px + 40px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 64%, transparent 92%);
+          mask-image: linear-gradient(to bottom, #000 64%, transparent 92%);
+}
+/* .cta-band: half scope rising from the bottom centre; inner rings fade out behind the buttons */
+.cta-band > .radar-arc--half {
+  position: absolute; z-index: 0;
+  left: 50%; bottom: -360px; width: 720px; height: 720px; margin-left: -360px;
+  opacity: .55;
+  -webkit-mask-image: radial-gradient(circle closest-side, transparent 22%, #000 48%);
+          mask-image: radial-gradient(circle closest-side, transparent 22%, #000 48%);
+}
+@media (max-width: 700px) {
+  /* corner sliver only: gone before the eyebrow (64px down) */
+  .phero > .radar-arc--quarter {
+    width: 420px; height: 420px; top: -230px; left: auto; right: -190px;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(230px + 20px), transparent calc(230px + 60px));
+            mask-image: linear-gradient(to bottom, #000 calc(230px + 20px), transparent calc(230px + 60px));
+  }
+  .cta-band > .radar-arc--half { width: 600px; height: 600px; bottom: -300px; margin-left: -300px; }
+}
 /* ==== /RADAR ==== */

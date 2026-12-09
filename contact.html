@@ -25,11 +25,28 @@
 <link rel="stylesheet" href="assets/css/site.css?v=2" />
 <style>
   /* contact-only */
-  .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; padding-block: var(--sp-7) var(--sp-9); }
-  .cards > * { min-width: 0; }
-  @media (max-width: 700px) { .cards { grid-template-columns: 1fr; padding-block: var(--sp-6) var(--sp-8); } }
-  .cards .card p { margin: 0 0 10px; }
-  .cards .lnk { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--teal-400); overflow-wrap: anywhere; }
+  /* even 2×2 grid; every card ends on its link line, aligned across the row */
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); padding-block: var(--sp-5) var(--sp-8); }
+  .cards .card { display: flex; flex-direction: column; }
+  .cards .card .ic { margin-bottom: var(--sp-5); }
+  .cards .card p { margin: 0; }
+  .cards .lnk {
+    display: block;
+    margin-top: auto; padding-top: var(--sp-5);
+    font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--teal-400); overflow-wrap: anywhere;
+  }
+  /* trailing arrow: a word joiner keeps it on the same line as the last word */
+  .cards .lnk::after {
+    content: '\2060'; padding-left: 25px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8h10M9 4l4 4-4 4'/%3E%3C/svg%3E") right 3px center / 14px 14px no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8h10M9 4l4 4-4 4'/%3E%3C/svg%3E") right 3px center / 14px 14px no-repeat;
+    transition: -webkit-mask-position .2s var(--ease), mask-position .2s var(--ease);
+  }
+  .cards .card--link:hover .lnk { color: var(--teal-300); }
+  .cards .card--link:hover .lnk::after { -webkit-mask-position: right 0 center; mask-position: right 0 center; }
+  @media (max-width: 700px) { .cards { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding-block: var(--sp-4) var(--sp-7); } }
+  /* shared-footer guard: the long e-mail link overflows the 2-column footer at 320px */
+  .foot-cols a { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -58,6 +75,7 @@
 
 <main id="main" tabindex="-1">
 <section class="phero">
+  <svg class="radar-arc radar-arc--quarter" viewBox="0 0 720 720" aria-hidden="true" focusable="false"><g class="r-grid"><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><g class="r-brg"><text x="360" y="684">180</text><text x="198" y="640.6">210</text><text x="79.4" y="522">240</text></g><circle class="r-own" cx="360" cy="360" r="2.5"/><g class="blip blip--static" style="--brg:206" transform="translate(285.5 512.8)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--static" style="--brg:247" transform="translate(131.7 456.9)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g></svg>
   <div class="wrap">
     <p class="eyebrow">Contact</p>
     <h1>Get in <span class="grad">touch.</span></h1>

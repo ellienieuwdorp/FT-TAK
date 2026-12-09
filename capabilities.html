@@ -54,36 +54,53 @@
 
 <main id="main" tabindex="-1">
 <section class="phero">
+  <svg class="radar-arc radar-arc--quarter" viewBox="0 0 720 720" aria-hidden="true" focusable="false"><g class="r-grid"><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><g class="r-brg"><text x="360" y="684">180</text><text x="198" y="640.6">210</text><text x="79.4" y="522">240</text></g><circle class="r-own" cx="360" cy="360" r="2.5"/><g class="blip blip--static" style="--brg:206" transform="translate(285.5 512.8)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--static" style="--brg:247" transform="translate(131.7 456.9)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g></svg>
   <div class="wrap">
     <p class="eyebrow">Capabilities · in depth</p>
     <h1>Everything <span class="nowrap">FT-TAK</span> does, <span class="grad">and how it does it.</span></h1>
     <p class="lede">From certificate enrollment and built-in Let's Encrypt to auditing, CasEvac, geofencing and a full plugin system — here's the detail behind the feature list, and why a compiled .NET&nbsp;9 rewrite outruns the Python server it replaces.</p>
-    <div class="jump">
+  </div>
+</section>
+
+<!-- JUMP BAR (sticky; scroll-spy sets aria-current) -->
+<nav class="jump" id="jump" aria-label="Capabilities sections">
+  <div class="wrap">
+    <div class="jump-track">
       <a href="#enroll">Enrollment</a>
       <a href="#letsencrypt">Let's Encrypt</a>
+      <a href="#users">User management</a>
+      <a href="#security">Security</a>
       <a href="#audit">Auditing</a>
+      <span class="jump-sep" aria-hidden="true"></span>
       <a href="#casevac">CasEvac</a>
       <a href="#geofencing">Geofencing</a>
       <a href="#missions">Missions</a>
-      <a href="#gateways">CoT gateways</a>
-      <a href="#maps">Maps &amp; offline</a>
       <a href="#video">Video</a>
+      <a href="#gateways">CoT gateways</a>
+      <span class="jump-sep" aria-hidden="true"></span>
+      <a href="#maps">Maps &amp; offline</a>
       <a href="#map3d">3D map</a>
-      <a href="#users">User management</a>
-      <a href="#security">Security</a>
+      <span class="jump-sep" aria-hidden="true"></span>
       <a href="#plugins">Plugins</a>
       <a href="#performance">Performance</a>
       <a href="#compare">Compare</a>
     </div>
   </div>
-</section>
+</nav>
+
+<!-- CHAPTER 01 -->
+<div class="chapter">
+  <div class="wrap">
+    <p class="chapter-head"><span class="chapter-num">01</span>Identity &amp; security</p>
+  </div>
+</div>
 
 <!-- ENROLLMENT -->
 <section class="deep" id="enroll">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></span><h2>Certificate enrollment</h2></div>
     <div class="grid">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></span><h2>Certificate enrollment</h2></div>
         <p class="lead">FT-TAK runs its own certificate authority. ATAK, iTAK and WinTAK enroll themselves against it over the HTTPS enrollment port — no manual <code>.p12</code> shuffling, no truststore imports by hand.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>signClient/v2</b> CSR signing with HTTP Basic <em>or</em> QR one-time-token auth — the CSR's common name becomes the device identity.</li>
@@ -91,9 +108,9 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> XML/JSON content negotiation so ATAK (which only parses the TAK Server XML enrollment document) connects cleanly.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Device profiles ride along on enroll and connect — preferences, truststore and install-on-enrollment APKs.</li>
         </ul>
-        <div class="mini"><code>:8446 enrollment</code><code>/Marti/api/tls/config</code><code>signClient/v2</code><code>CA-signed CRL</code></div>
+        <div class="mini"><code>:8446 enrollment</code><code>signClient/v2</code><code>CA-signed CRL</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/certificates.png" width="1400" height="788" alt="FT-TAK certificate authority admin page" loading="lazy" /></div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/certificates.png" width="1400" height="787" alt="FT-TAK certificate authority admin page" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
@@ -101,9 +118,9 @@
 <!-- LETS ENCRYPT -->
 <section class="deep" id="letsencrypt">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><h2>Built-in Let's Encrypt</h2></div>
     <div class="grid rev">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><h2>Built-in Let's Encrypt</h2></div>
         <p class="lead">A real ACME client ships inside the server. Enter a DNS name and email, accept the terms, and the enrollment endpoint presents a publicly-trusted certificate — so a device can enroll with no truststore import at all.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Answers <b>HTTP-01</b> challenges on <code>/.well-known/acme-challenge</code> — just reach the server on port 80.</li>
@@ -113,7 +130,61 @@
         </ul>
         <div class="mini"><code>ACME HTTP-01</code><code>auto-renew 30d</code><code>Admin<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>Network</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/network.png" width="1500" height="844" alt="FT-TAK network page with Let's Encrypt and per-listener certificate settings" loading="lazy" /></div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/network.png" width="1500" height="890" alt="FT-TAK network page with Let's Encrypt and per-listener certificate settings" loading="lazy" /></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- USER MANAGEMENT -->
+<section class="deep" id="users">
+  <div class="wrap">
+    <div class="grid">
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h2>User management &amp; access control</h2></div>
+        <p class="lead">Accounts, roles and routing in one place — with a Security Map that ties every certificate and device back to a person.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create, role-assign, disable and delete accounts; reset any user's password (PBKDF2, never serialized).</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> RBAC with channels and groups — per-user and per-group IN/OUT grants decide which CoT reaches whom.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>My Devices &amp; Dispatch</b> — the Channels panel lists every EUD you own and tunes each device's channel membership IN/OUT on its own; admins can dispatch any device's selection, all over one shared channel order.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-user ATAK/iTAK connection packages: CA truststore + a fresh client cert + TLS profile, one click.</li>
+        </ul>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place.</li>
+          </ul>
+        </details>
+        <div class="mini"><code>RBAC roles</code><code>My Devices · Dispatch</code><code>Security Map</code></div>
+      </div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/users.png" width="1400" height="787" alt="FT-TAK users admin page" loading="lazy" /></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- SECURITY -->
+<section class="deep" id="security">
+  <div class="wrap">
+    <div class="grid rev">
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M8.5 12l2.2 2.2L16 9"/></svg></span><h2>Security model</h2></div>
+        <p class="lead">Defence in depth, end to end: mutual-TLS transports, a certificate authority you own, role-based routing, a port firewall, and an accountability view that traces every credential back to a person.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Mutual TLS</b> on the CoT stream (<code>:8089</code>) and secure Marti API (<code>:8443</code>) — Kestrel terminates its own TLS and authenticates the client certificate directly.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Your own CA</b> issues and revokes client certs, publishes a CA-signed <b>CRL</b>, and force-disconnects revoked sessions already on the wire — one certificate or a multi-select batch, from the Certificates page or the Security Map.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Port firewall</b> — per-listener enable plus IP/CIDR allowlists and a global allowlist for the TAK ports, extended with an app-level IP firewall on the web console / API surface itself. Rules are evaluated per request, so allowlist your own address before you lock the console down.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>RBAC &amp; identity</b> — channels and groups gate CoT routing, PBKDF2-hashed passwords (never serialized), bearer tokens and scoped API keys.</li>
+        </ul>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Accountability</b> — the Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place; every consequential action hits the audit trail.</li>
+          </ul>
+        </details>
+        <div class="mini"><code>mTLS :8089 / :8443</code><code>CA + CRL + revocation</code><code>IP allowlists</code></div>
+        <p class="note">FT-TAK is open source and self-hosted — you review the code and run it on infrastructure you control. It is young software under active development; audit it for your own threat model before production use.</p>
+        <p class="note">Found a vulnerability? <a href="https://github.com/mattronix/FT-TAK/security/advisories/new" target="_blank" rel="noopener">Report it privately via GitHub security advisories</a>.</p>
+      </div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/security.png" width="1400" height="787" alt="FT-TAK Security Map — user, EUD and certificate accountability" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
@@ -121,31 +192,36 @@
 <!-- AUDITING -->
 <section class="deep" id="audit">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><h2>Auditing &amp; event trail</h2></div>
     <div class="grid">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span><h2>Auditing &amp; event trail</h2></div>
         <p class="lead">Every consequential action lands in an audit trail with the actor, action, target and detail — surfaced live in the operator's Audit feed and queryable over the API.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Logins and logouts, channel toggles, mission changes, geofence crossings and admin mutations — all recorded with the resolved actor.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> A separate server-event feed (deletes, mission activity, alerts) streams to the web over SignalR with one-time REST backfill.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Device-profile pulls are audited too — you can see exactly which EUD fetched its profile and when.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The audit feed itself streams live to admins over SignalR — an admins-only channel, so new entries appear the moment they're written.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> A dedicated <b>Audit tab</b> on the Logs page runs server-side search across the whole trail — filter by actor, action or target, with the originating IP / client recorded on each entry.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Retention sweeps keep the trail bounded; records age out on a schedule you control.</li>
         </ul>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+2</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> A dedicated <b>Audit tab</b> on the Logs page runs server-side search across the whole trail — filter by actor, action or target, with the originating IP / client recorded on each entry.</li>
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Retention sweeps keep the trail bounded; records age out on a schedule you control.</li>
+          </ul>
+        </details>
         <div class="mini"><code>GET /api/audit</code><code>GET /api/events</code><code>actor · action · target</code></div>
       </div>
-      <div>
-        <div class="shot reveal" id="auditFallback"><img src="assets/logs.png" width="1400" height="788" alt="FT-TAK live log and event view" loading="lazy" /></div>
+      <div class="deep-media">
+        <div class="shot reveal" id="auditFallback"><img src="assets/logs.png" width="1400" height="787" alt="FT-TAK live log and event view" loading="lazy" /></div>
         <div class="audit-demo reveal" id="auditDemo" hidden data-pause-offscreen>
           <div class="audit-head"><span class="dots"><i></i><i></i><i></i></span> audit — live feed <span class="audit-badge">Simulated entries</span></div>
           <div class="audit-rows" role="list" aria-label="Example audit entries (simulated)">
-            <div class="arow" role="listitem"><span class="ts">14:02:11Z</span><span class="actor">admin</span><span class="act">auth.login</span><span class="tgt">web console</span></div>
-            <div class="arow" role="listitem"><span class="ts">14:02:48Z</span><span class="actor">admin</span><span class="act">eud.enroll</span><span class="tgt">CN=alpha · REAPER-2</span></div>
-            <div class="arow" role="listitem"><span class="ts">14:03:15Z</span><span class="actor">REAPER-2</span><span class="act">eud.connect</span><span class="tgt">mTLS :8089</span></div>
-            <div class="arow" role="listitem"><span class="ts">14:04:02Z</span><span class="actor">admin</span><span class="act">plugin.restart</span><span class="tgt">ais-vessels</span></div>
-            <div class="arow" role="listitem"><span class="ts">14:05:37Z</span><span class="actor">admin</span><span class="act">network.update</span><span class="tgt">enrollment :8446</span></div>
             <div class="arow" role="listitem"><span class="ts">14:07:19Z</span><span class="actor">admin</span><span class="act">elevation.create</span><span class="tgt">glo30-ao1 · DTED2</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:05:37Z</span><span class="actor">admin</span><span class="act">network.update</span><span class="tgt">enrollment :8446</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:04:02Z</span><span class="actor">admin</span><span class="act">plugin.restart</span><span class="tgt">ais-vessels</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:03:15Z</span><span class="actor">REAPER-2</span><span class="act">eud.connect</span><span class="tgt">mTLS :8089</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:02:48Z</span><span class="actor">admin</span><span class="act">eud.enroll</span><span class="tgt">CN=alpha · REAPER-2</span></div>
+            <div class="arow" role="listitem"><span class="ts">14:02:11Z</span><span class="actor">admin</span><span class="act">auth.login</span><span class="tgt">web console</span></div>
           </div>
         </div>
       </div>
@@ -153,12 +229,19 @@
   </div>
 </section>
 
+<!-- CHAPTER 02 -->
+<div class="chapter">
+  <div class="wrap">
+    <p class="chapter-head"><span class="chapter-num">02</span>Operations</p>
+  </div>
+</div>
+
 <!-- CASEVAC -->
 <section class="deep" id="casevac">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><h2>CasEvac &amp; 9-line MEDEVAC</h2></div>
     <div class="grid rev">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><h2>CasEvac &amp; 9-line MEDEVAC</h2></div>
         <p class="lead">Raise, review and clear 9-line MEDEVAC requests from the console or the operator map — and they open natively in ATAK, because they're real CasEvac CoT.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> List and inspect active CasEvac reports with the full 9-line and ZMIST detail (zap, mechanism, injuries, signs, treatment).</li>
@@ -168,7 +251,7 @@
         </ul>
         <div class="mini"><code>b-r-f-h-c</code><code>9-line + ZMIST</code><code>native in ATAK</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/casevac.png" width="1400" height="788" alt="FT-TAK CasEvac admin page" loading="lazy" /></div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/casevac.png" width="1400" height="787" alt="FT-TAK CasEvac admin page" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
@@ -176,21 +259,26 @@
 <!-- GEOFENCING -->
 <section class="deep" id="geofencing">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/><circle cx="12" cy="12" r="3"/></svg></span><h2>Geofencing</h2></div>
     <div class="grid">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/><circle cx="12" cy="12" r="3"/></svg></span><h2>Geofencing</h2></div>
         <p class="lead">Server-side monitored regions — something ATAK alone can't do. Define circles or polygons; the server evaluates every live position against them and reacts the moment a track crosses.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Circle and polygon fences with precise containment (haversine + ray-casting), evaluated against EUDs <em>and</em> plugin tracks like AIS/ADS-B.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Enter and exit crossings recorded as CoT events in the operator's feed, with per-fence, per-track state.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Optional native TAK <b>emergency broadcast</b> (<code>b-a-g</code>) to a chosen channel on breach.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Draw circles on the operator map; manage everything from the Geofences console.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Edit a fence in place</b> — reshape or move an existing geofence and retune its channel and breach alert from the console, with no need to delete and redraw.</li>
         </ul>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Edit a fence in place</b> — reshape or move an existing geofence and retune its channel and breach alert from the console, with no need to delete and redraw.</li>
+          </ul>
+        </details>
         <div class="mini"><code>circle / polygon</code><code>enter · exit events</code><code>b-a-g alert</code></div>
       </div>
-      <div>
-        <div class="shot reveal" id="gfFallback"><img src="assets/geofences.png" width="1400" height="788" alt="FT-TAK geofences admin page" loading="lazy" /></div>
+      <div class="deep-media">
+        <div class="shot reveal" id="gfFallback"><img src="assets/geofences.png" width="1400" height="787" alt="FT-TAK geofences admin page" loading="lazy" /></div>
         <div class="gf-demo reveal" id="gfDemo" hidden>
           <div class="gf-badge">Interactive demo — simulated tracks</div>
           <svg id="gfSvg" viewBox="0 0 560 360" role="img" aria-label="Simulated mini-map: drag the drone — or focus it and use the arrow keys — into the NFZ ALPHA polygon to trigger a geofence breach">
@@ -227,9 +315,9 @@
 <!-- MISSIONS / DATA SYNC -->
 <section class="deep" id="missions">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span><h2>Missions &amp; Data Sync</h2></div>
     <div class="grid rev">
-      <div>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></span><h2>Missions &amp; Data Sync</h2></div>
         <p class="lead">Missions are TAK Data Sync feeds — named containers of map objects and files that subscribed devices keep in sync. FT-TAK serves them over the standard Marti Data Sync API, so missions created on the server appear in ATAK's mission list natively.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create missions from the console, the web map or ATAK itself — with the <code>public</code>/<code>vbm</code> tool tags and the full-UUID mission ids ATAK insists on.</li>
@@ -237,72 +325,9 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Mission files ride the <b>hash-addressed sync store</b> — devices presence-check by hash and fetch content over <code>/Marti/sync</code>, the same way data packages move.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Devices subscribe and unsubscribe themselves; the mission's items, subscriber list and change log are all inspectable on the operator map's mission panel.</li>
         </ul>
-        <div class="mini"><code>/Marti/api/missions</code><code>change journal</code><code>/Marti/sync/content?hash=</code><code>tool: public / vbm</code></div>
+        <div class="mini"><code>/Marti/api/missions</code><code>change journal</code><code>tool: public / vbm</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator web map, where mission content is managed" loading="lazy" /></div>
-    </div>
-  </div>
-</section>
-
-<!-- COT GATEWAYS -->
-<section class="deep" id="gateways">
-  <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span><h2>CoT gateways</h2></div>
-    <p class="lead lead--intro">Reach beyond a single server. Register remote CoT gateways and FT-TAK keeps a live link to each — watching its health, pushing its configuration, and surfacing the whole fleet in one place.</p>
-    <div class="measure">
-      <ul class="ticks">
-        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Register remote gateways</b> — point FT-TAK at a remote CoT endpoint and manage the link from the console.</li>
-        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Heartbeat &amp; health monitoring</b> — every gateway checks in on a heartbeat, so a link that goes quiet shows up the moment it does.</li>
-        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Remote configuration</b> — push and update a gateway's settings from the server, without touching the remote box.</li>
-        <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Admin &amp; roster UI</b> — set gateways up from the admin console and keep an eye on their status from the operator roster.</li>
-      </ul>
-      <div class="mini"><code>remote CoT</code><code>heartbeat health</code><code>remote config</code><code>admin + roster</code></div>
-    </div>
-  </div>
-</section>
-
-<!-- MAPS & OFFLINE -->
-<section class="deep" id="maps">
-  <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg></span><h2>Maps, terrain &amp; offline</h2></div>
-    <div class="grid">
-      <div>
-        <p class="lead">One tile-source catalog feeds the web map and every EUD — and when a deployment goes somewhere disconnected, the server builds the offline imagery and terrain packages itself.</p>
-        <ul class="ticks">
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map sources</b> — add a <code>{z}/{x}/{y}</code> URL or import ATAK <code>customMapSource</code> XML (WMS/WMTS/multi-layer too); export per-source or all-custom XML, and every source rides the enrollment profile onto freshly enrolled devices.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Topo basemap</b> — a built-in topographic basemap alongside the satellite imagery, with an offline / ATAK-packageable topo source and one-click <em>Save terrain offline</em>.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Tile-cache proxy</b> — the web map's basemaps are proxied and cached server-side; offline downloads consult the same cache first and prime it on the way through.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Offline maps composer</b> — pick one area, then tick which layers to bundle — base tiles, DTED elevation, 3D buildings and image overlays — into a single ATAK-ready data package, with per-package content labels showing exactly what's inside. Import your own MBTiles too.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map Studio</b> — build a tile package for any area straight from the operator map: draw a bounding box or type-to-filter to a named region, then queue a resumable background build with live progress. Out comes an ATAK-packageable <b>MBTiles</b> — imagery or a 3D-buildings package — reached from a right-side map sheet and a roster tab.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Elevation</b> — build <b>DTED</b> 0/1/2 terrain packages from the public Copernicus GLO-30 DEM for any bounding box, zipped ATAK-style and scoped with normal data-package RBAC.</li>
-        </ul>
-        <div class="mini"><code>Map Studio</code><code>customMapSource XML</code><code>MBTiles · max 250k tiles</code><code>topo basemap</code><code>DTED 0/1/2 · GLO-30</code><code>server tile cache</code></div>
-      </div>
-      <div>
-        <div class="shot reveal"><img src="assets/offline.png" width="1400" height="787" alt="FT-TAK offline maps admin page" loading="lazy" /></div>
-        <div class="shot reveal"><img src="assets/elevation.png" width="1400" height="787" alt="FT-TAK elevation page building DTED packages from Copernicus GLO-30" loading="lazy" /></div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- MAPS IN 3D -->
-<section class="deep" id="map3d">
-  <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z"/><path d="M12 12 21 7M12 12v10M12 12 3 7"/></svg></span><h2>The operator map in 3D</h2></div>
-    <div class="grid rev">
-      <div>
-        <p class="lead">One click tilts the board into true 3D — and in 3D+, the city itself stands up. Real building footprints extrude at their heights over the same elevation and satellite imagery, with air and sea tracks placed into the scene.</p>
-        <ul class="ticks">
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D buildings</b> — real extruded footprints with heights, rendered from zoom 13 and draped over the same elevation + satellite imagery. Auto-on in 3D and 3D+ modes, and they survive a hard refresh.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Multi-select the <b>3D-buildings packages</b> you built in Map Studio to raise the skyline over the areas you care about.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D+ mode</b> — instanced 3D models for air and sea tracks: aircraft and vessels drawn as models with altitude stems, standing on top of the 3D terrain.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> ADS-B aircraft float at their reported altitude over the rooftops and AIS vessels sit on the water — the common picture, in three dimensions.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Image overlays on the terrain</b> — georeferenced overlays are warped into map tiles server-side so they drape onto the 3D terrain surface, not just the flat map.</li>
-        </ul>
-        <div class="mini"><code>3D &amp; 3D+ modes</code><code>extruded buildings · z13+</code><code>instanced air/sea models</code></div>
-      </div>
-      <div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" /></div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator web map, where mission content is managed" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
@@ -310,9 +335,9 @@
 <!-- VIDEO -->
 <section class="deep" id="video">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></svg></span><h2>Video gateway</h2></div>
-    <div class="grid rev">
-      <div>
+    <div class="grid">
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></svg></span><h2>Video gateway</h2></div>
         <p class="lead">A built-in media server, authorized by your FT-TAK accounts — no second server to run and no second login. Publish video in over RTSP/RTMP, watch it in the browser or on a CCTV-style wall, broadcast it to the team, and record it.</p>
         <ul class="ticks">
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Publish with your FT-TAK login</b> — ATAK, an IP camera or ffmpeg push to <code>rtsp://user:pass@host:8554/name</code>; the gateway authorizes every publish and read against FT-TAK accounts.</li>
@@ -320,66 +345,99 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Watch in-browser or on a video wall</b> — HLS in the operator client, or a CCTV/NVR grid (1×1–4×4, per-cell fullscreen / mute, drag windows). Native clients keep RTSP.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Record &amp; review</b> — one toggle records every stream to the server; play, download or delete from the Recordings view.</li>
         </ul>
-        <div class="mini"><code>RTSP · RTMP in</code><code>HLS · wall out</code><code>FT-TAK auth</code><code>record</code></div>
+        <div class="mini"><code>RTSP · RTMP in</code><code>HLS · wall out</code><code>FT-TAK auth</code></div>
       </div>
-      <div>
-        <div class="shot reveal vwall" aria-hidden="true">
-          <div class="vwall-grid">
-            <svg viewBox="0 0 200 120" aria-hidden="true"><rect x="30" y="40" width="140" height="44" rx="4" fill="#0f2421"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">NORTH GATE · LIVE</text></svg>
-            <svg viewBox="0 0 200 120" aria-hidden="true"><circle cx="100" cy="58" r="26" fill="none" stroke="#1f453f" stroke-width="2"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">DRONE-01 · LIVE</text></svg>
-            <svg viewBox="0 0 200 120" aria-hidden="true"><path d="M20 90 L70 50 L110 80 L180 36" fill="none" stroke="#1f453f" stroke-width="2"/><circle cx="18" cy="16" r="4" fill="#3fd9d0"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">DOCK CAM · LIVE</text></svg>
-            <svg viewBox="0 0 200 120" aria-hidden="true"><rect x="60" y="34" width="80" height="54" rx="3" fill="#0f2421"/><circle cx="18" cy="16" r="4" fill="#f5b547"/><text x="30" y="19" font-family="'JetBrains Mono',monospace" font-size="11" fill="#8faba6">CONVOY · REC</text></svg>
-          </div>
-          <div class="vwall-cap">VIDEO WALL · 4 FEEDS</div>
-        </div>
-      </div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/mediamtx.png" width="1600" height="1000" alt="FT-TAK MediaMTX manager: video gateway settings and a live stream" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
 
-<!-- USER MANAGEMENT -->
-<section class="deep" id="users">
+<!-- COT GATEWAYS -->
+<section class="deep" id="gateways">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><h2>User management &amp; access control</h2></div>
     <div class="grid rev">
-      <div>
-        <p class="lead">Accounts, roles and routing in one place — with a Security Map that ties every certificate and device back to a person.</p>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span><h2>CoT gateways</h2></div>
+        <p class="lead">Reach beyond a single server. Register remote CoT gateways and FT-TAK keeps a live link to each — watching its health, pushing its configuration, and surfacing the whole fleet in one place.</p>
         <ul class="ticks">
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Create, role-assign, disable and delete accounts; reset any user's password (PBKDF2, never serialized).</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> RBAC with channels and groups — per-user and per-group IN/OUT grants decide which CoT reaches whom.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>My Devices &amp; Dispatch</b> — the Channels panel lists every EUD you own and tunes each device's channel membership IN/OUT on its own; admins can dispatch any device's selection, all over one shared channel order.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-user ATAK/iTAK connection packages: CA truststore + a fresh client cert + TLS profile, one click.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Register remote gateways</b> — point FT-TAK at a remote CoT endpoint and manage the link from the console.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Heartbeat &amp; health monitoring</b> — every gateway checks in on a heartbeat, so a link that goes quiet shows up the moment it does.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Remote configuration</b> — push and update a gateway's settings from the server, without touching the remote box.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Admin &amp; roster UI</b> — set gateways up from the admin console and keep an eye on their status from the operator roster.</li>
         </ul>
-        <div class="mini"><code>RBAC roles</code><code>channels &amp; groups</code><code>My Devices · Dispatch</code><code>PBKDF2</code><code>Security Map</code></div>
+        <div class="mini"><code>remote CoT</code><code>heartbeat health</code><code>remote config</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/users.png" width="1400" height="788" alt="FT-TAK users admin page" loading="lazy" /></div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/gateways.png" width="1600" height="1000" alt="FT-TAK CoT gateways admin page with a Meshtastic gateway online" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
 
-<!-- SECURITY -->
-<section class="deep" id="security">
+<!-- CHAPTER 03 -->
+<div class="chapter">
   <div class="wrap">
-    <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M8.5 12l2.2 2.2L16 9"/></svg></span><h2>Security model</h2></div>
+    <p class="chapter-head"><span class="chapter-num">03</span>Maps</p>
+  </div>
+</div>
+
+<!-- MAPS & OFFLINE -->
+<section class="deep" id="maps">
+  <div class="wrap">
     <div class="grid">
-      <div>
-        <p class="lead">Defence in depth, end to end: mutual-TLS transports, a certificate authority you own, role-based routing, a port firewall, and an accountability view that traces every credential back to a person.</p>
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg></span><h2>Maps, terrain &amp; offline</h2></div>
+        <p class="lead">One tile-source catalog feeds the web map and every EUD — and when a deployment goes somewhere disconnected, the server builds the offline imagery and terrain packages itself.</p>
         <ul class="ticks">
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Mutual TLS</b> on the CoT stream (<code>:8089</code>) and secure Marti API (<code>:8443</code>) — Kestrel terminates its own TLS and authenticates the client certificate directly.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Your own CA</b> issues and revokes client certs, publishes a CA-signed <b>CRL</b>, and force-disconnects revoked sessions already on the wire — one certificate or a multi-select batch, from the Certificates page or the Security Map.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Port firewall</b> — per-listener enable plus IP/CIDR allowlists and a global allowlist for the TAK ports, extended with an app-level IP firewall on the web console / API surface itself. Rules are evaluated per request, so allowlist your own address before you lock the console down.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>RBAC &amp; identity</b> — channels and groups gate CoT routing, PBKDF2-hashed passwords (never serialized), bearer tokens and scoped API keys.</li>
-          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Accountability</b> — the Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place; every consequential action hits the audit trail.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map sources</b> — add a <code>{z}/{x}/{y}</code> URL or import ATAK <code>customMapSource</code> XML (WMS/WMTS/multi-layer too); export per-source or all-custom XML, and every source rides the enrollment profile onto freshly enrolled devices.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Topo basemap</b> — a built-in topographic basemap alongside the satellite imagery, with an offline / ATAK-packageable topo source and one-click <em>Save terrain offline</em>.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Tile-cache proxy</b> — the web map's basemaps are proxied and cached server-side; offline downloads consult the same cache first and prime it on the way through.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Offline maps composer</b> — pick one area, then tick which layers to bundle — base tiles, DTED elevation, 3D buildings and image overlays — into a single ATAK-ready data package, with per-package content labels showing exactly what's inside. Import your own MBTiles too.</li>
         </ul>
-        <div class="mini"><code>mTLS :8089 / :8443</code><code>CA + CRL + revocation</code><code>IP allowlists</code><code>PBKDF2</code></div>
-        <p class="note">FT-TAK is open source and self-hosted — you review the code and run it on infrastructure you control. It is young software under active development; audit it for your own threat model before production use.</p>
-        <p class="note">Found a vulnerability? <a href="https://github.com/mattronix/FT-TAK/security/advisories/new" target="_blank" rel="noopener">Report it privately via GitHub security advisories</a>.</p>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+2</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Map Studio</b> — build a tile package for any area straight from the operator map: draw a bounding box or type-to-filter to a named region, then queue a resumable background build with live progress. Out comes an ATAK-packageable <b>MBTiles</b> — imagery or a 3D-buildings package — reached from a right-side map sheet and a roster tab.</li>
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Elevation</b> — build <b>DTED</b> 0/1/2 terrain packages from the public Copernicus GLO-30 DEM for any bounding box, zipped ATAK-style and scoped with normal data-package RBAC.</li>
+          </ul>
+        </details>
+        <div class="mini"><code>Map Studio</code><code>MBTiles · max 250k tiles</code><code>DTED 0/1/2 · GLO-30</code></div>
       </div>
-      <div class="shot reveal"><img src="assets/security.png" width="1400" height="788" alt="FT-TAK Security Map — user, EUD and certificate accountability" loading="lazy" /></div>
+      <div class="deep-media">        <div class="shot reveal"><img src="assets/offline.png" width="1600" height="900" alt="FT-TAK offline maps admin page" loading="lazy" /></div></div>
     </div>
   </div>
 </section>
+
+<!-- MAPS IN 3D -->
+<section class="deep" id="map3d">
+  <div class="wrap">
+    <div class="grid rev">
+      <div class="deep-copy">
+        <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 21 7v10l-9 5-9-5V7l9-5Z"/><path d="M12 12 21 7M12 12v10M12 12 3 7"/></svg></span><h2>The operator map in 3D</h2></div>
+        <p class="lead">One click tilts the board into true 3D — and in 3D+, the city itself stands up. Real building footprints extrude at their heights over the same elevation and satellite imagery, with air and sea tracks placed into the scene.</p>
+        <ul class="ticks">
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D buildings</b> — real extruded footprints with heights, rendered from zoom 13 and draped over the same elevation + satellite imagery. Auto-on in 3D and 3D+ modes, and they survive a hard refresh.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Multi-select the <b>3D-buildings packages</b> you built in Map Studio to raise the skyline over the areas you care about.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D+ mode</b> — instanced 3D models for air and sea tracks: aircraft and vessels drawn as models with altitude stems, standing on top of the 3D terrain.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> ADS-B aircraft float at their reported altitude over the rooftops and AIS vessels sit on the water — the common picture, in three dimensions.</li>
+        </ul>
+        <details class="more">
+          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
+          <ul class="ticks">
+            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Image overlays on the terrain</b> — georeferenced overlays are warped into map tiles server-side so they drape onto the 3D terrain surface, not just the flat map.</li>
+          </ul>
+        </details>
+        <div class="mini"><code>3D &amp; 3D+ modes</code><code>extruded buildings · z13+</code><code>instanced air/sea models</code></div>
+      </div>
+      <div class="deep-media"><div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" /></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- CHAPTER 04 -->
+<div class="chapter">
+  <div class="wrap">
+    <p class="chapter-head"><span class="chapter-num">04</span>Extend &amp; compare</p>
+  </div>
+</div>
 
 <!-- PLUGINS -->
 <section class="deep" id="plugins">
@@ -387,14 +445,14 @@
     <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v4M15 3v4"/><path d="M6 7h12v5a6 6 0 0 1-12 0V7Z"/><path d="M12 18v3"/></svg></span><h2>Plugins — deep dive</h2></div>
     <p class="lead lead--intro">A typed in-process SDK: plugins register HTTP endpoints, scheduled jobs, settings schemas and CoT ingest filters. Built-ins ship enabled-to-taste; drop a <code>.zip</code> (sha256 + zip-slip guarded) to add your own. Each built-in has a deep-dive page in the docs.</p>
     <div class="plug-grid">
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>ADS-B Aircraft Feed</h4><p>Live aircraft from a local readsb/tar1090 receiver, a free public API, or demo mode — on the <code>_ADS-B_</code> channel.</p><span class="meta">channel · track layer</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>AIS Vessel Feed</h4><p>Marine traffic from aisstream.io as scoped CoT, with a keyless demo mode for testing.</p><span class="meta">channel · websocket</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Claude Assistant</h4><p>DM <code>@claude</code> from ATAK — find-on-map, draw shapes, missions, web search and SITREPs, grounded in tool calls.</p><span class="meta">AI · DM + mention</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Watchlist</h4><p>uid / callsign / prefix entries with appear, dead-man stale and recovery alerts as GeoChat broadcasts.</p><span class="meta">alerts</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Notification Bridge</h4><p>Forwards emergencies, geofence breaches, CasEvac and prefix-matched chat to ntfy, Telegram or a JSON webhook.</p><span class="meta">ntfy · telegram · webhook</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Chat Bridge (Telegram)</h4><p>Two-way mirror between All Chat Rooms and a Telegram group; TG senders appear as "Name (TG)".</p><span class="meta">bridge</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Focus Area</h4><p>Server-wide geographic ingest gate — track events outside your area of operations are dropped before persist and fan-out.</p><span class="meta">ingest filter</span></a>
-      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGINS.md" target="_blank" rel="noopener"><h4>Intel Summarizer (SITREP)</h4><p>Every N hours, Claude digests chat, alerts, CasEvac and track volume into a SITREP posted as a shared note.</p><span class="meta">scheduled job · AI</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/adsb.md" target="_blank" rel="noopener"><h4>ADS-B Aircraft Feed</h4><p>Live aircraft from a local readsb/tar1090 receiver, a free public API, or demo mode — on the <code>_ADS-B_</code> channel.</p><span class="meta">channel · track layer</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/ais.md" target="_blank" rel="noopener"><h4>AIS Vessel Feed</h4><p>Marine traffic from aisstream.io as scoped CoT, with a keyless demo mode for testing.</p><span class="meta">channel · websocket</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/claude-assistant.md" target="_blank" rel="noopener"><h4>Claude Assistant</h4><p>DM <code>@claude</code> from ATAK — find-on-map, draw shapes, missions, web search and SITREPs, grounded in tool calls.</p><span class="meta">AI · DM + mention</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/watchlist.md" target="_blank" rel="noopener"><h4>Watchlist</h4><p>uid / callsign / prefix entries with appear, dead-man stale and recovery alerts as GeoChat broadcasts.</p><span class="meta">alerts</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/notify.md" target="_blank" rel="noopener"><h4>Notification Bridge</h4><p>Forwards emergencies, geofence breaches, CasEvac and prefix-matched chat to ntfy, Telegram or a JSON webhook.</p><span class="meta">ntfy · telegram · webhook</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/chat-bridge.md" target="_blank" rel="noopener"><h4>Chat Bridge (Telegram)</h4><p>Two-way mirror between All Chat Rooms and a Telegram group; TG senders appear as "Name (TG)".</p><span class="meta">bridge</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/focus-area.md" target="_blank" rel="noopener"><h4>Focus Area</h4><p>Server-wide geographic ingest gate — track events outside your area of operations are dropped before persist and fan-out.</p><span class="meta">ingest filter</span></a>
+      <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/plugins/sitrep.md" target="_blank" rel="noopener"><h4>Intel Summarizer (SITREP)</h4><p>Every N hours, Claude digests chat, alerts, CasEvac and track volume into a SITREP posted as a shared note.</p><span class="meta">scheduled job · AI</span></a>
       <a class="plug" href="https://github.com/mattronix/FT-TAK/blob/main/docs/PLUGIN-DEVELOPMENT.md" target="_blank" rel="noopener"><h4>Build your own <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></h4><p>The SDK contract, manifest and settings schema — write a plugin and upload the <code>.zip</code>.</p><span class="meta">SDK · docs</span></a>
     </div>
   </div>
@@ -436,7 +494,9 @@
   <div class="wrap">
     <div class="kicker"><span class="di"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16M15 4v16"/></svg></span><h2>How FT-TAK compares</h2></div>
     <p class="lead lead--intro">Four TAK servers with public source, side by side — on verifiable facts only. No performance claims about anyone else's software; where we couldn't verify something, the cell says so.</p>
-    <div class="table-scroll reveal" tabindex="0" role="region" aria-label="TAK server comparison">
+    <p class="table-hint" aria-hidden="true">Scroll to compare <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></p>
+    <div class="table-wrap reveal" id="cmpWrap">
+    <div class="table-scroll" id="cmpScroll" tabindex="0" role="region" aria-label="TAK server comparison">
       <table class="cmp">
         <caption>As of November 2026, from each project's public documentation — corrections welcome via <a href="https://github.com/mattronix/FT-TAK/issues" target="_blank" rel="noopener">GitHub issues</a>. Legend: <span class="yes"><svg class="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span> documented &nbsp;·&nbsp; <span class="pill">partial</span> see footnotes &nbsp;·&nbsp; <span class="no"><svg class="i-dash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg></span> not found in the project's public docs &nbsp;·&nbsp; <span class="unk">?</span> unverified.</caption>
         <thead>
@@ -515,6 +575,7 @@
         </tbody>
       </table>
     </div>
+    </div>
     <ol class="fnotes">
       <li>Official TAK Server builds (including the Docker bundle) are distributed through a TAK.gov account; the GitHub repository carries the source.</li>
       <li>WebTAK, the browser TAK client, is bundled with official TAK Server distributions.</li>
@@ -530,6 +591,7 @@
 <section class="section section--tight">
 <div class="wrap">
   <div class="cta-band reveal">
+      <svg class="radar-arc radar-arc--half" viewBox="0 0 720 720" aria-hidden="true" focusable="false"><g class="r-grid"><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><circle class="r-own" cx="360" cy="360" r="2.5"/></svg>
     <h2>See it for yourself.</h2>
     <p>Every capability here ships in the box. Clone FT-TAK, bring up the stack, and enroll a device against your own CA.</p>
     <div class="cta-row">
@@ -639,10 +701,118 @@
   })();
 
   // Live audit feed demo — simulated entries. Reduced-motion or no-JS keeps the static screenshot.
+  // Starts full (6 rows, newest first); a new simulated entry is prepended every few seconds
+  // and the oldest drops off. Paused while off-screen or the tab is hidden.
   (function(){
     var demo = document.getElementById('auditDemo'), fallback = document.getElementById('auditFallback');
     if (!demo || !fallback || !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     fallback.hidden = true; demo.hidden = false;
+    var list = demo.querySelector('.audit-rows');
+    var rows = [].slice.call(list.children);
+    var pool = rows.slice().reverse().map(function(r){ return r.cloneNode(true); }); // oldest first
+    var MAX = rows.length, next = 0, paused = false;
+    function secs(t){ var p = t.replace('Z','').split(':'); return (+p[0])*3600 + (+p[1])*60 + (+p[2]); }
+    function fmt(s){ s = s % 86400; function p(n){ return (n<10?'0':'')+n; } return p(Math.floor(s/3600))+':'+p(Math.floor(s/60)%60)+':'+p(s%60)+'Z'; }
+    var clock = secs(rows[0].querySelector('.ts').textContent);
+    function push(){
+      if (paused) return;
+      var row = pool[next].cloneNode(true); next = (next + 1) % pool.length;
+      clock += 14 + Math.floor(Math.random() * 60);
+      row.querySelector('.ts').textContent = fmt(clock);
+      row.classList.add('is-new');
+      list.insertBefore(row, list.firstChild);
+      while (list.children.length > MAX) list.removeChild(list.lastChild);
+    }
+    setInterval(push, 2600);
+    if (window.FTTAK && FTTAK.pause) FTTAK.pause.observe(demo, function(p){ paused = p; });
+  })();
+
+  // Phones: two visible ticks per section; the rest move into the "More detail" disclosure
+  // (created when a section has none) and moves back when the viewport widens.
+  (function(){
+    if (!window.matchMedia) return;
+    var mq = matchMedia('(max-width: 700px)'), PHONE_TICKS = 2;
+    var chev = '<svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
+    var secs = [].slice.call(document.querySelectorAll('.deep-copy')).map(function(copy){
+      var list = copy.querySelector('.ticks'), more = copy.querySelector('details.more'), made = false;
+      if (!more){
+        more = document.createElement('details'); more.className = 'more'; more.hidden = true; made = true;
+        more.innerHTML = '<summary>' + chev + '<span>More detail</span><span class="more-n"></span></summary><ul class="ticks"></ul>';
+        list.parentNode.insertBefore(more, list.nextSibling);
+      }
+      return { list: list, more: more, inner: more.querySelector('.ticks'), n: more.querySelector('.more-n'), made: made, moved: null };
+    });
+    function apply(){
+      secs.forEach(function(s){
+        if (mq.matches && !s.moved){
+          s.moved = [].slice.call(s.list.children, PHONE_TICKS);
+          for (var i = s.moved.length - 1; i >= 0; i--) s.inner.insertBefore(s.moved[i], s.inner.firstChild);
+        } else if (!mq.matches && s.moved){
+          s.moved.forEach(function(li){ s.list.appendChild(li); }); s.moved = null;
+        }
+        var count = s.inner.children.length;
+        s.n.textContent = '+' + count;
+        if (s.made) s.more.hidden = count === 0;
+      });
+    }
+    apply();
+    if (mq.addEventListener) mq.addEventListener('change', apply); else if (mq.addListener) mq.addListener(apply);
+  })();
+
+  // Jump bar: scroll-spy (aria-current on the active chip), keep the active chip in view,
+  // and edge fades that show only where the row can scroll.
+  (function(){
+    var bar = document.getElementById('jump');
+    if (!bar) return;
+    var track = bar.querySelector('.jump-track');
+    var links = [].slice.call(track.querySelectorAll('a[href^="#"]'));
+    var items = links.map(function(a){ return { a: a, el: document.getElementById(a.getAttribute('href').slice(1)) }; })
+                     .filter(function(it){ return it.el; });
+    var smooth = !(window.FTTAK && FTTAK.reducedMotion);
+    var current = null, ticking = false;
+    function fades(){
+      var max = track.scrollWidth - track.clientWidth;
+      track.classList.toggle('fade-l', track.scrollLeft > 2);
+      track.classList.toggle('fade-r', max > 2 && track.scrollLeft < max - 2);
+    }
+    function reveal(a){
+      var left = a.offsetLeft - (track.clientWidth - a.offsetWidth) / 2;
+      track.scrollTo({ left: Math.max(0, left), behavior: smooth ? 'smooth' : 'auto' });
+    }
+    function spy(){
+      ticking = false;
+      var line = bar.getBoundingClientRect().bottom + Math.min(160, window.innerHeight * 0.25);
+      var active = null;
+      for (var i = 0; i < items.length; i++){ if (items[i].el.getBoundingClientRect().top <= line) active = items[i]; else break; }
+      if ((window.innerHeight + window.scrollY) >= document.documentElement.scrollHeight - 4 && items.length) active = items[items.length - 1];
+      var a = active ? active.a : null;
+      if (a === current) return;
+      if (current) current.removeAttribute('aria-current');
+      current = a;
+      if (a){ a.setAttribute('aria-current', 'location'); reveal(a); }
+    }
+    function onScroll(){ if (!ticking){ ticking = true; requestAnimationFrame(spy); } }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', function(){ fades(); onScroll(); });
+    track.addEventListener('scroll', fades, { passive: true });
+    fades(); spy();
+  })();
+
+  // Comparison table: right-edge fade + "Scroll to compare" hint only while the table can scroll.
+  (function(){
+    var wrap = document.getElementById('cmpWrap'), sc = document.getElementById('cmpScroll');
+    if (!wrap || !sc) return;
+    var hint = wrap.previousElementSibling;
+    function upd(){
+      var max = sc.scrollWidth - sc.clientWidth, can = max > 2;
+      wrap.classList.toggle('can-scroll', can);
+      wrap.classList.toggle('at-end', !can || sc.scrollLeft >= max - 2);
+      wrap.classList.toggle('scrolled', sc.scrollLeft > 2);
+      if (hint && hint.classList.contains('table-hint')) hint.classList.toggle('is-off', !can);
+    }
+    sc.addEventListener('scroll', upd, { passive: true });
+    window.addEventListener('resize', upd);
+    upd();
   })();
 </script>
 </body>

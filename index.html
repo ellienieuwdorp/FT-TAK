@@ -57,15 +57,14 @@
 <section class="hero">
   <div class="hero-fx">
     <div class="grid-bg"></div>
-    <svg class="radar" viewBox="0 0 720 720" aria-hidden="true" data-pause-offscreen>
-      <circle class="ring" cx="360" cy="360" r="120"/><circle class="ring" cx="360" cy="360" r="210"/><circle class="ring" cx="360" cy="360" r="300"/>
-      <line class="ring" x1="60" y1="360" x2="660" y2="360"/><line class="ring" x1="360" y1="60" x2="360" y2="660"/>
-      <g class="sweep"><path d="M360 360 L360 60 A300 300 0 0 1 620 210 Z" fill="url(#sw)"/></g>
-      <defs><radialGradient id="sw" cx="360" cy="360" r="300" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00928f" stop-opacity="0.28"/><stop offset="1" stop-color="#00928f" stop-opacity="0"/></radialGradient></defs>
-      <circle class="node" cx="470" cy="250" r="3"/><circle class="node" cx="280" cy="300" r="3" style="animation-delay:1s"/><circle class="node" cx="440" cy="470" r="3" style="animation-delay:2s"/><circle class="node" cx="250" cy="470" r="3" style="animation-delay:0.5s"/>
-    </svg>
+    <div class="radar radar--hero" aria-hidden="true" data-pause-offscreen>
+      <svg class="r-base" viewBox="0 0 720 720" focusable="false"><g class="r-grid"><circle class="r-face" cx="360" cy="360" r="300"/><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><g class="r-brg"><text x="360" y="36">000</text><text x="522" y="79.4">030</text><text x="640.6" y="198">060</text><text x="684" y="360">090</text><text x="640.6" y="522">120</text><text x="522" y="640.6">150</text><text x="360" y="684">180</text><text x="198" y="640.6">210</text><text x="79.4" y="522">240</text><text x="36" y="360">270</text><text x="79.4" y="198">300</text><text x="198" y="79.4">330</text></g><g class="r-range"><text x="366" y="297">5</text><text x="366" y="222">10</text><text x="366" y="147">15</text><text x="366" y="72">20 km</text></g><circle class="r-own" cx="360" cy="360" r="2.5"/></svg>
+      <svg class="r-sweep" viewBox="0 0 720 720" focusable="false"><g class="r-glow"><path d="M360 360L360 60A300 300 0 0 0 341.7 60.6Z"/><path d="M360 360L360 60A300 300 0 0 0 323.4 62.2Z"/><path d="M360 360L360 60A300 300 0 0 0 305.3 65Z"/><path d="M360 360L360 60A300 300 0 0 0 287.4 68.9Z"/><path d="M360 360L360 60A300 300 0 0 0 269.8 73.9Z"/><path d="M360 360L360 60A300 300 0 0 0 252.5 79.9Z"/><path d="M360 360L360 60A300 300 0 0 0 235.6 87Z"/><path d="M360 360L360 60A300 300 0 0 0 219.2 95.1Z"/><path d="M360 360L360 60A300 300 0 0 0 203.3 104.2Z"/><path d="M360 360L360 60A300 300 0 0 0 187.9 114.3Z"/><path d="M360 360L360 60A300 300 0 0 0 173.2 125.2Z"/><path d="M360 360L360 60A300 300 0 0 0 159.3 137.1Z"/><path d="M360 360L360 60A300 300 0 0 0 146 149.7Z"/><path d="M360 360L360 60A300 300 0 0 0 133.6 163.2Z"/></g><path class="r-beam-halo" d="M360 360V60"/><path class="r-beam" d="M360 360V60"/></svg>
+      <svg class="r-contacts" viewBox="0 0 720 720" focusable="false"><g class="blip" style="--brg:42" transform="translate(453.7 256)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--far" style="--brg:97" transform="translate(590.3 388.3)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--far" style="--brg:151" transform="translate(446.3 515.7)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--unk" style="--brg:222" transform="translate(222.8 512.3)"><circle class="blip-ring" r="9"/><rect class="blip-box" x="-7" y="-7" width="14" height="14"/><circle class="blip-core" r="3.2"/><text class="blip-tag" x="9" y="-8">UNK</text></g><g class="blip blip--far" style="--brg:284" transform="translate(245.5 331.5)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip" style="--brg:318" transform="translate(184.7 165.3)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="blip blip--far" style="--brg:8" transform="translate(394.8 112.4)"><circle class="blip-ring" r="9"/><circle class="blip-core" r="3.2"/></g><g class="trk" style="--brg:64;--dx:-163.6px;--dy:79.8px" transform="translate(622.4 232)"><g class="trk-step trk-ghost trk-g3" style="--lag:3"><circle class="trk-hide" r="2.4"/></g><g class="trk-step trk-ghost trk-g2" style="--lag:2"><circle class="trk-hide" r="2.4"/></g><g class="trk-step trk-ghost trk-g1" style="--lag:1"><circle class="trk-hide" r="2.4"/></g><g class="trk-step trk-head" style="--lag:0"><g class="blip"><path class="trk-lead" d="M0 0L-13.5 6.6"/><path class="blip-core trk-sym" d="M0 -6L6 0L0 6L-6 0Z"/><text class="blip-tag" x="10" y="-8">TRK 07</text></g></g></g></svg>
+    </div>
   </div>
   <div class="wrap">
+    <div class="hero-copy">
     <div class="hero-tag"><span class="dot"></span> Self-hosted · open architecture · .NET 9</div>
     <h1>Your own TAK server, <span class="grad">with a browser client built in.</span></h1>
     <p class="sub">FT-TAK is the Frost Technologies Team Awareness Kit — a modern, self-hosted TAK server <em>and</em> a full browser-based TAK client in a single deploy. Stream ATAK, iTAK and WinTAK over the real TAK wire protocol, run your own certificate authority, and operate the whole fleet from a web map. No app required to command.</p>
@@ -73,7 +72,7 @@
       <a class="btn btn-primary" href="https://github.com/mattronix/FT-TAK" target="_blank" rel="noopener"><svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
       <a class="btn btn-ghost" href="#start">Quickstart <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
     </div>
-    <div class="compat"><span class="lbl">Wire-compatible</span><b>ATAK</b><b>iTAK</b><b>WinTAK</b><b>TAKAware</b><b>TAKX</b><b>CloudTAK</b><b>PyTAK</b></div>
+    </div>
     <div class="browser reveal">
       <div class="browser-bar"><span class="dots"><i></i><i></i><i></i></span><span class="url">https://tak.yourdomain.net</span></div>
       <div class="shotwrap">
@@ -92,51 +91,37 @@
         </div>
       </div>
     </div>
+    <ol class="pin-legend" aria-hidden="true">
+      <li>Live member roster with presence &amp; fly-to</li>
+      <li>GeoChat — message devices from the browser</li>
+      <li>Server-side geofence — enter/exit alerts</li>
+      <li>Live affiliation-coloured tracks — CoT, ADS-B &amp; AIS</li>
+      <li>Draw tools — markers, shapes, CasEvac 9-lines</li>
+    </ol>
   </div>
 </section>
 
-<section class="section section--tight">
+<section class="section section--tight proof-sec">
   <div class="wrap">
-    <p class="eyebrow">What we build by</p>
-    <div class="values reveal">
-      <div class="val">
-        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg></div>
-        <b>Always-open</b><span>Open source and self-hostable — your data, your infrastructure, no lock-in.</span>
+    <div class="proof reveal">
+      <div class="metrics">
+        <div class="metric"><div class="n">2<span class="u">×</span></div><div class="l">TLS listeners — plaintext &amp; mTLS CoT</div></div>
+        <div class="metric"><div class="n">34</div><div class="l">admin console pages</div></div>
+        <div class="metric"><div class="n">8</div><div class="l">built-in plugins</div></div>
+        <div class="metric"><div class="n">1</div><div class="l"><code>docker compose up</code></div></div>
       </div>
-      <div class="val">
-        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.1 4.6L19 8.3l-3.5 3.3.9 4.9L12 14.1 7.6 16.5l.9-4.9L5 8.3l4.9-.7L12 3Z"/></svg></div>
-        <b>Well designed</b><span>Considered UX from the wire protocol to the browser — not a prototype in a trench coat.</span>
-      </div>
-      <div class="val">
-        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
-        <b>Transparent</b><span>Open code, documented behaviour, and honest status — no black boxes.</span>
-      </div>
-      <div class="val">
-        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg></div>
-        <b>Open to input</b><span>Issues, pull requests and ideas are welcome — the roadmap is a conversation.</span>
-      </div>
+      <div class="compat"><span class="lbl">Wire-compatible</span><b>ATAK</b><b>iTAK</b><b>WinTAK</b><b>TAKAware</b><b>TAKX</b><b>CloudTAK</b><b>PyTAK</b></div>
     </div>
   </div>
 </section>
 
-<section class="section section--flush">
-  <div class="wrap">
-    <div class="metrics reveal">
-      <div class="metric"><div class="n">2<span class="u">×</span></div><div class="l">TLS listeners — plaintext &amp; mTLS CoT</div></div>
-      <div class="metric"><div class="n">34</div><div class="l">admin console pages</div></div>
-      <div class="metric"><div class="n">8</div><div class="l">built-in plugins</div></div>
-      <div class="metric"><div class="n">1</div><div class="l"><code>docker compose up</code></div></div>
-    </div>
-  </div>
-</section>
-
-<section class="section section--flush">
+<section class="section band">
   <div class="wrap">
     <p class="eyebrow">How it fits together</p>
     <h2>One server. Every client. Your infrastructure.</h2>
     <p class="lede">TAK devices stream over the native wire protocol; the same ingestion path feeds the web client, plugins and storage — all on hardware you control.</p>
     <div class="flow reveal" data-pause-offscreen>
-      <svg viewBox="0 0 960 300" role="img" aria-label="Diagram: ATAK, iTAK and WinTAK devices connect over TAK protocol to the FT-TAK server, which serves a browser client, plugins and storage.">
+      <svg class="flow-svg" viewBox="28 42 904 216" role="img" aria-label="Diagram: ATAK, iTAK and WinTAK devices connect over TAK protocol to the FT-TAK server, which serves a browser client, plugins and storage.">
         <!-- connectors -->
         <path class="fl-line" d="M250 80 C330 80 330 150 410 150"/>
         <path class="fl-line" d="M250 150 H410"/>
@@ -166,6 +151,24 @@
         <g><rect class="fl-box" x="710" y="124" width="210" height="52" rx="10"/><text class="fl-t" x="738" y="148">Plugins</text><text class="fl-s" x="738" y="164">ADS-B · AIS · Claude</text></g>
         <g><rect class="fl-box" x="710" y="194" width="210" height="52" rx="10"/><text class="fl-t" x="738" y="218">Storage</text><text class="fl-s" x="738" y="234">SQLite / Postgres</text></g>
       </svg>
+      <!-- stacked diagram for narrow screens (the SVG is hidden ≤700px) -->
+      <div class="flow-m">
+        <p class="fm-h">Clients</p>
+        <ul class="fm-row">
+          <li><b>ATAK</b><span>Android · mTLS :8089</span></li>
+          <li><b>iTAK</b><span>iOS · plaintext :8087</span></li>
+          <li><b>WinTAK</b><span>Windows · cert enroll</span></li>
+        </ul>
+        <div class="fm-link" aria-hidden="true"><i></i></div>
+        <div class="fm-core"><b>FT-TAK</b><span>CQRS · SignalR</span></div>
+        <div class="fm-link" aria-hidden="true"><i></i></div>
+        <p class="fm-h">Outputs</p>
+        <ul class="fm-row">
+          <li><b>Browser client</b><span>MapLibre · live map</span></li>
+          <li><b>Plugins</b><span>ADS-B · AIS · Claude</span></li>
+          <li><b>Storage</b><span>SQLite / Postgres</span></li>
+        </ul>
+      </div>
     </div>
   </div>
 </section>
@@ -176,23 +179,18 @@
     <h2>Everything a TAK server needs — none of the lock-in.</h2>
     <p class="lede">A complete TAK core on a clean .NET 9 architecture, paired with a web client so your operators work from a browser instead of yet another install.</p>
     <div class="feature-grid">
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2-5 4 10 2-5h4"/></svg></div><h3>Full TAK wire protocol</h3><p>XML CoT framing, keep-alives, and TAK Protocol v1 protobuf negotiation in one shared connection core — over plaintext (:8087) and mTLS (:8089) listeners.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg></div><h3>Browser TAK client</h3><p>A MapLibre operator map with live affiliation-coloured tracks, a GPU track layer that stays smooth under thousands of ADS-B/AIS contacts, draw tools, chat and roster.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Certificate enrollment</h3><p>Your own CA mints and revokes client certs. ATAK/iTAK/WinTAK auto-enroll via <code>signClient/v2</code> with Basic or QR one-time tokens, plus a CA-signed CRL.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="M2 13l10 5 10-5"/></svg></div><h3>Channels &amp; RBAC</h3><p>TAK in/out groups with per-user, per-group and <strong>per-device</strong> assignment — dispatch any EUD's channels from the browser. Device channel selection is honoured, and <code>&lt;dest&gt;</code>-addressed direct messages route straight to the recipient.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg></div><h3>Missions &amp; Data Sync</h3><p>Create missions, subscribe devices, and sync hash-addressed content with a full change journal — map items and file attachments materialise on the client.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/><circle cx="12" cy="12" r="3"/></svg></div><h3>Geofencing</h3><p>Server-side circle and polygon regions evaluated against every live position — enter/exit events in the feed, with optional native TAK emergency broadcast to a channel.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v4M15 3v4"/><path d="M6 7h12v5a6 6 0 0 1-12 0V7Z"/><path d="M12 18v3"/></svg></div><h3>Plugin system</h3><p>An in-process SDK with <code>.zip</code> upload (sha256 + zip-slip guarded), per-plugin settings schema, scheduled jobs and CoT ingest filters. Ships eight built-ins.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h18L14 7l-3 5-2-3-6 11Z"/><circle cx="17" cy="6" r="1.6"/></svg></div><h3>Maps &amp; terrain</h3><p>ATAK map-source import (WMS/WMTS/XML), a server-side tile-cache proxy, a built-in topo basemap, 3D terrain with extruded <strong>3D buildings</strong>, and DTED elevation packages built from Copernicus GLO-30.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></svg></div><h3>Video gateway</h3><p>A built-in media server, authed by your FT-TAK accounts. Publish RTSP/RTMP from ATAK or any camera and it auto-appears as a map feed; watch in-browser over HLS or on a CCTV <strong>video wall</strong>, broadcast to a channel, and record — no second server, no second login.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div><h3>Self-hosted &amp; owned</h3><p>Clean Architecture (Domain<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>Application<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>Infrastructure<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>Api) on .NET 9, EF Core on SQLite or Postgres, realtime SignalR, one Docker Compose away.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7 15.7 6.3M8.3 13.3 15.7 17.7"/></svg></div><h3>CoT gateways</h3><p>Register remote CoT gateways — edge forwarders and sensor nodes that feed the server. Install-token enrollment, heartbeat &amp; health monitoring, remote configuration and a live roster, all from the admin console.</p></div>
-      <div class="card reveal"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg></div><h3>Map Studio</h3><p>Build your own map tile packages for any area without leaving the operator map: draw a box or pick a region, run a resumable background build, and get offline MBTiles — and 3D-buildings packages — that are ATAK-packageable.</p></div>
+      <a class="card pillar reveal" href="capabilities.html#enroll"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Certificate enrollment</h3><p>Your own CA mints and revokes client certs. ATAK/iTAK/WinTAK auto-enroll via <code>signClient/v2</code> with Basic or QR one-time tokens, plus a CA-signed CRL.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="card pillar reveal" href="capabilities.html#users"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="M2 13l10 5 10-5"/></svg></div><h3>Channels &amp; RBAC</h3><p>TAK in/out groups with per-user, per-group and <strong>per-device</strong> assignment — dispatch any EUD's channels from the browser. Device channel selection is honoured, and <code>&lt;dest&gt;</code>-addressed direct messages route straight to the recipient.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="card pillar reveal" href="capabilities.html#missions"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></svg></div><h3>Missions &amp; Data Sync</h3><p>Create missions, subscribe devices, and sync hash-addressed content with a full change journal — map items and file attachments materialise on the client.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="card pillar reveal" href="capabilities.html#geofencing"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/><circle cx="12" cy="12" r="3"/></svg></div><h3>Geofencing</h3><p>Server-side circle and polygon regions evaluated against every live position — enter/exit events in the feed, with optional native TAK emergency broadcast to a channel.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="card pillar reveal" href="capabilities.html#video"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-4v12l-6-4"/></svg></div><h3>Video gateway</h3><p>A built-in media server, authed by your FT-TAK accounts. Publish RTSP/RTMP from ATAK or any camera and it auto-appears as a map feed; watch in-browser over HLS or on a CCTV <strong>video wall</strong>, broadcast to a channel, and record — no second server, no second login.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a class="card pillar reveal" href="capabilities.html#gateways"><div class="ic"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.7 15.7 6.3M8.3 13.3 15.7 17.7"/></svg></div><h3>CoT gateways</h3><p>Register remote CoT gateways — edge forwarders and sensor nodes that feed the server. Install-token enrollment, heartbeat &amp; health monitoring, remote configuration and a live roster, all from the admin console.</p><svg class="i-arrow pillar-go" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
     </div>
+    <p class="section-foot"><a class="btn btn-ghost btn-sm" href="capabilities.html">All capabilities <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></p>
   </div>
 </section>
 
-<section class="section section--flush" id="client">
+<section class="section section--flush section--sub" id="client">
   <div class="wrap">
     <p class="eyebrow">Browser TAK client</p>
     <h2>Command the fleet from a web map.</h2>
@@ -208,30 +206,29 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Mobile shell: chat + admin on a phone, no heavy map</li>
         </ul>
       </div>
-      <div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="900" alt="FT-TAK operator map with live tracks, draw tools and the comms panel" loading="lazy" /></div>
+      <div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator map with live tracks, draw tools and the comms panel" loading="lazy" /></div>
     </div>
   </div>
 </section>
 
-<section class="section section--flush">
+<section class="section section--flush section--sub" id="map3d">
   <div class="wrap">
-    <p class="eyebrow">Real 3D terrain</p>
+    <p class="eyebrow">3D map</p>
     <h2>The map goes vertical.</h2>
-    <p class="lede">One click tilts the operator map into true 3D — global elevation relief draped with satellite imagery, streamed through the server's own tile cache. Everything on the board stays exactly where it belongs on the terrain: here, the Matterhorn above Zermatt, with an OP marked on the summit and an area of operations draped across the glacier below.</p>
-    <div class="shot reveal"><img src="assets/terrain-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D over Zermatt, Switzerland — the Matterhorn with an OP marker on the summit and an area of operations draped over the terrain" loading="lazy" /></div>
+    <div class="duo">
+      <figure class="duo-item reveal">
+        <div class="shot"><img src="assets/terrain-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D over Zermatt, Switzerland — the Matterhorn with an OP marker on the summit and an area of operations draped over the terrain" loading="lazy" /></div>
+        <figcaption><h3>Real 3D terrain</h3><p>One click tilts the operator map into true 3D — global elevation relief draped with satellite imagery, streamed through the server's own tile cache.</p></figcaption>
+      </figure>
+      <figure class="duo-item reveal">
+        <div class="shot"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — the city's buildings extruded over satellite imagery, AIS vessel tracks in Port Hercule and ADS-B aircraft with altitude readouts above the skyline" loading="lazy" /></div>
+        <figcaption><h3>3D buildings</h3><p>Build a 3D-buildings package for any area in Map Studio, and the operator map extrudes the skyline — real footprints and heights, draped over the same elevation and satellite imagery.</p></figcaption>
+      </figure>
+    </div>
   </div>
 </section>
 
-<section class="section section--flush">
-  <div class="wrap">
-    <p class="eyebrow">3D buildings</p>
-    <h2>The whole city, in three dimensions.</h2>
-    <p class="lede">Build a 3D-buildings package for any area in Map Studio, and the operator map extrudes the skyline — real footprints and heights, draped over the same elevation and satellite imagery. Live tracks stand up in the scene: ADS-B aircraft float at their reported altitude over the rooftops, AIS vessels sit on the water. Here, Monaco — Monte Carlo's towers and the old town extruded, yachts under way in Port Hercule, and inbound traffic stacked above the Rock.</p>
-    <div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — the city's buildings extruded over satellite imagery, AIS vessel tracks in Port Hercule and ADS-B aircraft with altitude readouts above the skyline" loading="lazy" /></div>
-  </div>
-</section>
-
-<section class="section section--flush">
+<section class="section section--flush section--sub">
   <div class="wrap">
     <div class="showcase rev">
       <div class="txt">
@@ -245,7 +242,7 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <strong>Map Studio</strong> — build offline MBTiles &amp; 3D-buildings packages for any area</li>
         </ul>
       </div>
-      <div class="shot reveal"><img src="assets/overlays.jpg" width="1400" height="788" alt="FT-TAK operator map overlays and layers panel" loading="lazy" /></div>
+      <div class="shot reveal"><img src="assets/overlays.jpg" width="1400" height="787" alt="FT-TAK operator map overlays and layers panel" loading="lazy" /></div>
     </div>
   </div>
 </section>
@@ -300,18 +297,18 @@
   </div>
 </section>
 
-<section class="section section--flush" id="console">
+<section class="section band" id="console">
   <div class="wrap">
     <p class="eyebrow">Admin console</p>
     <h2>A 34-page control surface — every feature documented.</h2>
     <p class="lede">Operations, security and configuration in one role-gated console: dashboard, users &amp; certificates, RBAC, network &amp; port firewall, Map Studio tile builds, CoT gateways, schedules, logs, API keys and Swagger — each with a screenshotted guide.</p>
     <div class="gallery">
-      <div class="gshot reveal"><img src="assets/dashboard.png" width="1500" height="844" alt="Admin dashboard" loading="lazy" /><div class="cap"><b>Dashboard</b>Live tiles, process telemetry &amp; fleet</div></div>
-      <div class="gshot reveal"><img src="assets/network.png" width="1500" height="844" alt="Network admin page" loading="lazy" /><div class="cap"><b>Network</b>Port firewall, allowlists &amp; per-listener certs</div></div>
-      <div class="gshot reveal"><img src="assets/security.png" width="1400" height="788" alt="Security map admin page" loading="lazy" /><div class="cap"><b>Security Map</b>User<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate accountability</div></div>
-      <div class="gshot reveal"><img src="assets/geofences.png" width="1400" height="788" alt="Geofences admin page" loading="lazy" /><div class="cap"><b>Geofences</b>Server-side monitored regions</div></div>
-      <div class="gshot reveal"><img src="assets/offline.png" width="1400" height="788" alt="Offline maps admin page" loading="lazy" /><div class="cap"><b>Offline Maps</b>one area, layered into one package</div></div>
-      <div class="gshot reveal"><img src="assets/elevation.png" width="1400" height="788" alt="Elevation admin page" loading="lazy" /><div class="cap"><b>Elevation</b>DTED packages from Copernicus GLO-30</div></div>
+      <div class="gshot reveal"><img src="assets/dashboard.png" width="1500" height="890" alt="Admin dashboard" loading="lazy" /><div class="cap"><b>Dashboard</b>Live tiles, process telemetry &amp; fleet</div></div>
+      <div class="gshot reveal"><img src="assets/network.png" width="1500" height="890" alt="Network admin page" loading="lazy" /><div class="cap"><b>Network</b>Port firewall, allowlists &amp; per-listener certs</div></div>
+      <div class="gshot reveal"><img src="assets/security.png" width="1400" height="787" alt="Security map admin page" loading="lazy" /><div class="cap"><b>Security Map</b>User<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate accountability</div></div>
+      <div class="gshot reveal"><img src="assets/geofences.png" width="1400" height="787" alt="Geofences admin page" loading="lazy" /><div class="cap"><b>Geofences</b>Server-side monitored regions</div></div>
+      <div class="gshot reveal"><img src="assets/offline.png" width="1600" height="900" alt="Offline maps admin page" loading="lazy" /><div class="cap"><b>Offline Maps</b>one area, layered into one package</div></div>
+      <div class="gshot reveal"><img src="assets/elevation.png" width="1400" height="787" alt="Elevation admin page" loading="lazy" /><div class="cap"><b>Elevation</b>DTED packages from Copernicus GLO-30</div></div>
     </div>
     <p class="section-foot"><a class="btn btn-ghost btn-sm" href="https://github.com/mattronix/FT-TAK/blob/main/docs/admin/README.md" target="_blank" rel="noopener">Browse the admin console guide <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></p>
   </div>
@@ -332,7 +329,6 @@
       <div class="plug reveal"><h4>Focus Area</h4><p>Geographic ingest gate — drop track traffic outside your AO.</p></div>
       <div class="plug reveal"><h4>Intel SITREP</h4><p>Scheduled AI digest of chat, alerts and track volume as a note.</p></div>
     </div>
-    <div class="shot reveal mt-6"><img src="assets/plugins.png" width="1500" height="844" alt="Plugins admin page" loading="lazy" /></div>
   </div>
 </section>
 
@@ -360,13 +356,13 @@
   </div>
 </section>
 
-<section class="section section--flush" id="start">
+<section class="section band" id="start">
   <div class="wrap">
     <p class="eyebrow">Get started</p>
     <h2>Running in one command.</h2>
     <p class="lede">The compose stack brings up the API and Postgres; the schema is created on first boot. Point any TAK client at the listener and stream.</p>
     <div class="code reveal">
-      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span> bash — FT-TAK quickstart</div>
+      <div class="code-head"><span class="dots"><i></i><i></i><i></i></span> <span class="code-title">bash — FT-TAK quickstart</span><button type="button" class="copy-btn" hidden data-copy="git clone https://github.com/mattronix/FT-TAK.git &amp;&amp; cd FT-TAK&#10;docker compose up --build -d&#10;curl localhost:5080/api/health"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg><span class="copy-l" aria-live="polite">Copy</span></button></div>
 <pre><span class="c"># clone and bring up the stack (API + Postgres)</span>
 <span class="p">git</span> clone https://github.com/mattronix/FT-TAK.git <span class="k">&amp;&amp;</span> <span class="p">cd</span> FT-TAK
 <span class="p">docker</span> compose up --build -d
@@ -386,19 +382,19 @@
         <div class="sic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
         <b>Bring the stack up</b><span><code>docker compose up</code> starts the API, database and web client.</span>
       </li>
-      <li class="reveal" style="transition-delay:0.08s">
+      <li class="reveal">
         <div class="sic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></div>
         <b>Create a user</b><span>Add the account in the admin console and pick its role.</span>
       </li>
-      <li class="reveal" style="transition-delay:0.16s">
+      <li class="reveal">
         <div class="sic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM21 14v1M14 21h1M18 21h3"/></svg></div>
         <b>Show the QR token</b><span>Issue a one-time enrollment token as a scannable QR.</span>
       </li>
-      <li class="reveal" style="transition-delay:0.24s">
+      <li class="reveal">
         <div class="sic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z"/><path d="M9 12l2 2 4-4"/></svg></div>
         <b>Device auto-enrolls</b><span>ATAK scans it and enrolls via <code>signClient/v2</code> — your CA signs the cert, the device trusts your truststore.</span>
       </li>
-      <li class="reveal" style="transition-delay:0.32s">
+      <li class="reveal">
         <div class="sic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 12-9 12s-9-5-9-12a9 9 0 0 1 18 0Z"/><circle cx="12" cy="10" r="3"/></svg></div>
         <b>On the map</b><span>The device connects over mTLS and appears live on the web map.</span>
       </li>
@@ -406,9 +402,34 @@
   </div>
 </section>
 
-<section class="section section--flush">
+<section class="section section--tight values-sec">
+  <div class="wrap">
+    <p class="eyebrow">What we build by</p>
+    <div class="values reveal">
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg></div>
+        <b>Always-open</b><span>Open source and self-hostable — your data, your infrastructure, no lock-in.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.1 4.6L19 8.3l-3.5 3.3.9 4.9L12 14.1 7.6 16.5l.9-4.9L5 8.3l4.9-.7L12 3Z"/></svg></div>
+        <b>Well designed</b><span>Considered UX from the wire protocol to the browser — not a prototype in a trench coat.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></div>
+        <b>Transparent</b><span>Open code, documented behaviour, and honest status — no black boxes.</span>
+      </div>
+      <div class="val">
+        <div class="vic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg></div>
+        <b>Open to input</b><span>Issues, pull requests and ideas are welcome — the roadmap is a conversation.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--flush cta-sec">
   <div class="wrap">
     <div class="cta-band reveal">
+      <svg class="radar-arc radar-arc--half" viewBox="0 0 720 720" aria-hidden="true" focusable="false"><g class="r-grid"><path class="r-spoke" d="M397.5 295L510 100.2M425 322.5L619.8 210M425 397.5L619.8 510M397.5 425L510 619.8M322.5 425L210 619.8M295 397.5L100.2 510M295 322.5L100.2 210M322.5 295L210 100.2"/><path class="r-cross" d="M360 60V660M60 360H660"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="75"/><circle class="r-ring" cx="360" cy="360" r="150"/><circle class="r-ring r-ring--dash" cx="360" cy="360" r="225"/><circle class="r-ring r-ring--rim" cx="360" cy="360" r="300"/><circle class="r-tick" cx="360" cy="360" r="303" pathLength="360"/><circle class="r-tick r-tick--major" cx="360" cy="360" r="306" pathLength="360"/></g><circle class="r-own" cx="360" cy="360" r="2.5"/></svg>
       <h2>Stand up your own TAK network.</h2>
       <p>FT-TAK is open and self-hostable. Clone it, read the docs, and have ATAK devices enrolling against your own CA this afternoon.</p>
       <div class="cta-row">
@@ -439,6 +460,32 @@
 
 <script src="assets/js/site.js?v=2"></script>
 <script>
+  /* quickstart "Copy" button: copies the runnable commands (not the typed <pre>, which may be mid-replay) */
+  (function () {
+    var btn = document.querySelector('#start .copy-btn');
+    if (!btn) return;
+    var label = btn.querySelector('.copy-l'), timer;
+    btn.hidden = false;
+    function fallback(text) {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      return ok ? Promise.resolve() : Promise.reject();
+    }
+    btn.addEventListener('click', function () {
+      var text = btn.getAttribute('data-copy');
+      var p = navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(text).catch(function () { return fallback(text); }) : fallback(text);
+      p.then(function () {
+        label.textContent = 'Copied';
+        btn.classList.add('is-copied');
+        clearTimeout(timer);
+        timer = setTimeout(function () { label.textContent = 'Copy'; btn.classList.remove('is-copied'); }, 2000);
+      }, function () {});
+    });
+  })();
+
   /* typed quickstart replay — decorative; the static <pre> is the no-JS / reduced-motion fallback */
   (function () {
     var pre = document.querySelector('#start .code pre');
