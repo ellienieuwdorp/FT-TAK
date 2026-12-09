@@ -10,7 +10,7 @@
      7. Buttons & icons
      8. Shared components (hero-tag, phero, card, plug, shot, ticks,
         lead, cta-band, reveal, pause hook)
-     9. RADAR (owned by the radar agent)
+     9. Radar (hero scope, static arcs, 404 lost-contact variant)
    Breakpoints: 700 / 960 / 1100 only.
    ===================================================================== */
 
@@ -118,7 +118,7 @@ p, li { text-wrap: pretty; }
 a { color: var(--teal-400); text-decoration: none; }
 a:hover { color: var(--teal-300); }
 img { max-width: 100%; }
-/* <picture> wrappers add no box, so `.shot img` etc. lay out the <img> exactly as before */
+/* <picture> wrappers add no box, so `.shot img` etc. lay out the <img> as if the wrapper were not there */
 picture { display: contents; }
 code, kbd, pre { font-family: var(--font-mono); }
 

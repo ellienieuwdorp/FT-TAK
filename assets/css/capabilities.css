@@ -87,7 +87,7 @@
   .deep-copy .ticks li { line-height: 1.5; }
 }
 
-/* "More detail" disclosure for ticks beyond the first four */
+/* "More detail" disclosure: ticks beyond the first four (two on phones, see capabilities.html) */
 .more { margin-top: var(--sp-4); }
 .more > summary {
   display: inline-flex; align-items: center; gap: var(--sp-2);
