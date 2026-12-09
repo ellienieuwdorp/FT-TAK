@@ -13,13 +13,13 @@
 <meta property="og:title" content="FT-TAK Capabilities — enrollment, Let's Encrypt, auditing, CasEvac, geofencing &amp; more" />
 <meta property="og:description" content="A deep dive into FT-TAK: certificate enrollment, built-in Let's Encrypt, auditing, CasEvac, geofencing, user management, plugins, and why the .NET 9 rewrite outperforms the Python server." />
 <meta property="og:url" content="https://mattronix.github.io/FT-TAK/capabilities.html" />
-<meta property="og:image" content="https://mattronix.github.io/FT-TAK/assets/hero-map.jpg" />
-<meta property="og:image:width" content="1800" />
-<meta property="og:image:height" content="1068" />
+<meta property="og:image" content="https://mattronix.github.io/FT-TAK/assets/og-image.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="FT-TAK Capabilities — enrollment, Let's Encrypt, auditing, CasEvac, geofencing &amp; more" />
-<meta name="twitter:description" content="A deep dive into FT-TAK: certificate enrollment, built-in Let's Encrypt, auditing, CasEvac, geofencing, user management, plugins, and why the .NET 9 rewrite outperforms the Python server." />
-<meta name="twitter:image" content="https://mattronix.github.io/FT-TAK/assets/hero-map.jpg" />
+<meta name="twitter:description" content="A deep dive into FT-TAK: certificate enrollment, built-in Let's Encrypt, auditing, CasEvac, geofencing, user management, plugins, and its single-process .NET 9 architecture." />
+<meta name="twitter:image" content="https://mattronix.github.io/FT-TAK/assets/og-image.jpg" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23071210'/%3E%3Cpath d='M16 6 L26 24 L6 24 Z' fill='none' stroke='%2300928f' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cpath d='M16 13 L21 23 L11 23 Z' fill='%2300928f'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -110,7 +110,7 @@
         </ul>
         <div class="mini"><code>:8446 enrollment</code><code>signClient/v2</code><code>CA-signed CRL</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/certificates.png" width="1400" height="787" alt="FT-TAK certificate authority admin page" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/certificates-480.avif 480w, assets/img/certificates-800.avif 800w, assets/img/certificates-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/certificates-480.webp 480w, assets/img/certificates-800.webp 800w, assets/img/certificates-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/certificates.png" width="1400" height="787" alt="FT-TAK certificate authority admin page" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -130,7 +130,7 @@
         </ul>
         <div class="mini"><code>ACME HTTP-01</code><code>auto-renew 30d</code><code>Admin<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>Network</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/network.png" width="1500" height="890" alt="FT-TAK network page with Let's Encrypt and per-listener certificate settings" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/network-480.avif 480w, assets/img/network-800.avif 800w, assets/img/network-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/network-480.webp 480w, assets/img/network-800.webp 800w, assets/img/network-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/network.png" width="1500" height="890" alt="FT-TAK network page with Let's Encrypt and per-listener certificate settings" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -151,7 +151,7 @@
         </ul>
         <div class="mini"><code>RBAC roles</code><code>My Devices · Dispatch</code><code>Security Map</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/users.png" width="1400" height="787" alt="FT-TAK users admin page" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/users-480.avif 480w, assets/img/users-800.avif 800w, assets/img/users-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/users-480.webp 480w, assets/img/users-800.webp 800w, assets/img/users-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/users.png" width="1400" height="787" alt="FT-TAK users admin page" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -174,7 +174,7 @@
         <p class="note">FT-TAK is open source and self-hosted — you review the code and run it on infrastructure you control. It is young software under active development; audit it for your own threat model before production use.</p>
         <p class="note">Found a vulnerability? <a href="https://github.com/mattronix/FT-TAK/security/advisories/new" target="_blank" rel="noopener">Report it privately via GitHub security advisories</a>.</p>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/security.png" width="1400" height="787" alt="FT-TAK Security Map — user, EUD and certificate accountability" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/security-480.avif 480w, assets/img/security-800.avif 800w, assets/img/security-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/security-480.webp 480w, assets/img/security-800.webp 800w, assets/img/security-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/security.png" width="1400" height="787" alt="FT-TAK Security Map — user, EUD and certificate accountability" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -202,7 +202,7 @@
         <div class="mini"><code>GET /api/audit</code><code>GET /api/events</code><code>actor · action · target</code></div>
       </div>
       <div class="deep-media">
-        <div class="shot reveal" id="auditFallback"><img src="assets/logs.png" width="1400" height="787" alt="FT-TAK live log and event view" loading="lazy" /></div>
+        <div class="shot reveal" id="auditFallback"><picture><source type="image/avif" srcset="assets/img/logs-480.avif 480w, assets/img/logs-800.avif 800w, assets/img/logs-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/logs-480.webp 480w, assets/img/logs-800.webp 800w, assets/img/logs-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/logs.png" width="1400" height="787" alt="FT-TAK live log and event view" loading="lazy" decoding="async" /></picture></div>
         <div class="audit-demo reveal" id="auditDemo" hidden data-pause-offscreen>
           <div class="audit-head"><span class="dots"><i></i><i></i><i></i></span> audit — live feed <span class="audit-badge">Simulated entries</span></div>
           <div class="audit-rows" role="list" aria-label="Example audit entries (simulated)">
@@ -241,7 +241,7 @@
         </ul>
         <div class="mini"><code>b-r-f-h-c</code><code>9-line + ZMIST</code><code>native in ATAK</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/casevac.png" width="1400" height="787" alt="FT-TAK CasEvac admin page" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/casevac-480.avif 480w, assets/img/casevac-800.avif 800w, assets/img/casevac-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/casevac-480.webp 480w, assets/img/casevac-800.webp 800w, assets/img/casevac-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/casevac.png" width="1400" height="787" alt="FT-TAK CasEvac admin page" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -263,7 +263,7 @@
         <div class="mini"><code>circle / polygon</code><code>enter · exit events</code><code>b-a-g alert</code></div>
       </div>
       <div class="deep-media">
-        <div class="shot reveal" id="gfFallback"><img src="assets/geofences.png" width="1400" height="787" alt="FT-TAK geofences admin page" loading="lazy" /></div>
+        <div class="shot reveal" id="gfFallback"><picture><source type="image/avif" srcset="assets/img/geofences-480.avif 480w, assets/img/geofences-800.avif 800w, assets/img/geofences-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/geofences-480.webp 480w, assets/img/geofences-800.webp 800w, assets/img/geofences-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/geofences.png" width="1400" height="787" alt="FT-TAK geofences admin page" loading="lazy" decoding="async" /></picture></div>
         <div class="gf-demo reveal" id="gfDemo" hidden>
           <div class="gf-badge">Interactive demo — simulated tracks</div>
           <svg id="gfSvg" viewBox="0 0 560 360" role="img" aria-label="Simulated mini-map: drag the drone — or focus it and use the arrow keys — into the NFZ ALPHA polygon to trigger a geofence breach">
@@ -312,7 +312,7 @@
         </ul>
         <div class="mini"><code>/Marti/api/missions</code><code>change journal</code><code>tool: public / vbm</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator web map, where mission content is managed" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/operator-480.avif 480w, assets/img/operator-800.avif 800w, assets/img/operator-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/operator-480.webp 480w, assets/img/operator-800.webp 800w, assets/img/operator-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator web map, where mission content is managed" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -332,7 +332,7 @@
         </ul>
         <div class="mini"><code>RTSP · RTMP in</code><code>HLS · wall out</code><code>FT-TAK auth</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/mediamtx.png" width="1600" height="1000" alt="FT-TAK MediaMTX manager: video gateway settings and a live stream" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/mediamtx-480.avif 480w, assets/img/mediamtx-800.avif 800w, assets/img/mediamtx-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/mediamtx-480.webp 480w, assets/img/mediamtx-800.webp 800w, assets/img/mediamtx-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/mediamtx.png" width="1600" height="1000" alt="FT-TAK MediaMTX manager: video gateway settings and a live stream" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -352,7 +352,7 @@
         </ul>
         <div class="mini"><code>remote CoT</code><code>heartbeat health</code><code>remote config</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/gateways.png" width="1600" height="1000" alt="FT-TAK CoT gateways admin page with a Meshtastic gateway online" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/gateways-480.avif 480w, assets/img/gateways-800.avif 800w, assets/img/gateways-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/gateways-480.webp 480w, assets/img/gateways-800.webp 800w, assets/img/gateways-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/gateways.png" width="1600" height="1000" alt="FT-TAK CoT gateways admin page with a Meshtastic gateway online" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -386,7 +386,7 @@
         </details>
         <div class="mini"><code>Map Studio</code><code>MBTiles · max 250k tiles</code><code>DTED 0/1/2 · GLO-30</code></div>
       </div>
-      <div class="deep-media">        <div class="shot reveal"><img src="assets/offline.png" width="1600" height="900" alt="FT-TAK offline maps admin page" loading="lazy" /></div></div>
+      <div class="deep-media">        <div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/offline-480.avif 480w, assets/img/offline-800.avif 800w, assets/img/offline-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/offline-480.webp 480w, assets/img/offline-800.webp 800w, assets/img/offline-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/offline.png" width="1600" height="900" alt="FT-TAK offline maps admin page" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>
@@ -407,7 +407,7 @@
         </ul>
         <div class="mini"><code>3D &amp; 3D+ modes</code><code>extruded buildings · z13+</code><code>instanced air/sea models</code></div>
       </div>
-      <div class="deep-media"><div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" /></div></div>
+      <div class="deep-media"><div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/buildings-3d-800.avif 800w, assets/img/buildings-3d-1280.avif 1280w, assets/img/buildings-3d-1920.avif 1920w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/buildings-3d-800.webp 800w, assets/img/buildings-3d-1280.webp 1280w, assets/img/buildings-3d-1920.webp 1920w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" decoding="async" /></picture></div></div>
     </div>
   </div>
 </section>

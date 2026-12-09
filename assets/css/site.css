@@ -118,6 +118,8 @@ p, li { text-wrap: pretty; }
 a { color: var(--teal-400); text-decoration: none; }
 a:hover { color: var(--teal-300); }
 img { max-width: 100%; }
+/* <picture> wrappers add no box, so `.shot img` etc. lay out the <img> exactly as before */
+picture { display: contents; }
 code, kbd, pre { font-family: var(--font-mono); }
 
 /* inline prose code */

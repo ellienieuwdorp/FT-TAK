@@ -10,13 +10,13 @@
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="FT-TAK" />
 <meta property="og:url" content="https://mattronix.github.io/FT-TAK/" />
-<meta property="og:image" content="https://mattronix.github.io/FT-TAK/assets/hero-map.jpg" />
-<meta property="og:image:width" content="1800" />
-<meta property="og:image:height" content="1068" />
+<meta property="og:image" content="https://mattronix.github.io/FT-TAK/assets/og-image.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="FT-TAK — Team Awareness Kit server" />
 <meta name="twitter:description" content="A self-hosted TAK server and browser TAK client in one deploy. Certificate enrollment, channels, missions, geofencing, plugins — fully owned." />
-<meta name="twitter:image" content="https://mattronix.github.io/FT-TAK/assets/hero-map.jpg" />
+<meta name="twitter:image" content="https://mattronix.github.io/FT-TAK/assets/og-image.jpg" />
 <link rel="canonical" href="https://mattronix.github.io/FT-TAK/" />
 <meta name="theme-color" content="#071210" />
 <meta name="color-scheme" content="dark" />
@@ -24,6 +24,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Bitter:wght@600;700&family=Source+Sans+3:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="preload" as="image" type="image/avif" imagesrcset="assets/img/hero-map-800.avif 800w, assets/img/hero-map-1200.avif 1200w, assets/img/hero-map-1800.avif 1800w" imagesizes="(min-width: 1200px) 1150px, (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" fetchpriority="high" />
 <link rel="stylesheet" href="assets/css/site.css?v=2" />
 <link rel="stylesheet" href="assets/css/home.css?v=2" />
 <noscript><style>.reveal{opacity:1 !important;transform:none !important;}</style></noscript>
@@ -76,7 +77,11 @@
     <div class="browser reveal">
       <div class="browser-bar"><span class="dots"><i></i><i></i><i></i></span><span class="url">https://tak.yourdomain.net</span></div>
       <div class="shotwrap">
-        <img src="assets/hero-map.jpg" width="1800" height="1068" alt="FT-TAK operator map showing live air tracks, a no-fly-zone geofence, markers, the member roster and GeoChat" loading="eager" />
+        <picture>
+          <source type="image/avif" srcset="assets/img/hero-map-800.avif 800w, assets/img/hero-map-1200.avif 1200w, assets/img/hero-map-1800.avif 1800w" sizes="(min-width: 1200px) 1150px, (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" />
+          <source type="image/webp" srcset="assets/img/hero-map-800.webp 800w, assets/img/hero-map-1200.webp 1200w, assets/img/hero-map-1800.webp 1800w" sizes="(min-width: 1200px) 1150px, (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" />
+          <img src="assets/hero-map.jpg" width="1800" height="1068" alt="FT-TAK operator map showing live air tracks, a no-fly-zone geofence, markers, the member roster and GeoChat" loading="eager" fetchpriority="high" />
+        </picture>
         <svg class="tracks" viewBox="0 0 1800 1068" aria-hidden="true" data-pause-offscreen>
           <g class="trk trk-a" style="offset-path:path('M 640 1090 C 760 880 880 660 1040 480 C 1200 300 1320 180 1370 30')"><line class="trail" x1="-26" y1="0" x2="-6" y2="0"/><circle class="tping" r="3"/><rect class="tdot" x="-4" y="-4" width="8" height="8"/></g>
           <g class="trk trk-b" style="offset-path:path('M 1005 40 C 975 240 1055 420 995 610 C 955 780 1100 880 1070 1090')"><line class="trail" x1="-20" y1="0" x2="-5" y2="0"/><circle class="tping" r="3"/><rect class="tdot" x="-3.5" y="-3.5" width="7" height="7"/></g>
@@ -206,7 +211,7 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Mobile shell: chat + admin on a phone, no heavy map</li>
         </ul>
       </div>
-      <div class="shot reveal"><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator map with live tracks, draw tools and the comms panel" loading="lazy" /></div>
+      <div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/operator-480.avif 480w, assets/img/operator-800.avif 800w, assets/img/operator-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/operator-480.webp 480w, assets/img/operator-800.webp 800w, assets/img/operator-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/operator.jpg" width="1600" height="950" alt="FT-TAK operator map with live tracks, draw tools and the comms panel" loading="lazy" decoding="async" /></picture></div>
     </div>
   </div>
 </section>
@@ -217,11 +222,11 @@
     <h2>The map goes vertical.</h2>
     <div class="duo">
       <figure class="duo-item reveal">
-        <div class="shot"><img src="assets/terrain-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D over Zermatt, Switzerland — the Matterhorn with an OP marker on the summit and an area of operations draped over the terrain" loading="lazy" /></div>
+        <div class="shot"><picture><source type="image/avif" srcset="assets/img/terrain-3d-800.avif 800w, assets/img/terrain-3d-1280.avif 1280w, assets/img/terrain-3d-1920.avif 1920w" sizes="(min-width: 1200px) 562px, (min-width: 701px) calc(50vw - 38px), calc(86vw - 37px)" /><source type="image/webp" srcset="assets/img/terrain-3d-800.webp 800w, assets/img/terrain-3d-1280.webp 1280w, assets/img/terrain-3d-1920.webp 1920w" sizes="(min-width: 1200px) 562px, (min-width: 701px) calc(50vw - 38px), calc(86vw - 37px)" /><img src="assets/terrain-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D over Zermatt, Switzerland — the Matterhorn with an OP marker on the summit and an area of operations draped over the terrain" loading="lazy" decoding="async" /></picture></div>
         <figcaption><h3>Real 3D terrain</h3><p>One click tilts the operator map into true 3D — global elevation relief draped with satellite imagery, streamed through the server's own tile cache.</p></figcaption>
       </figure>
       <figure class="duo-item reveal">
-        <div class="shot"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — the city's buildings extruded over satellite imagery, AIS vessel tracks in Port Hercule and ADS-B aircraft with altitude readouts above the skyline" loading="lazy" /></div>
+        <div class="shot"><picture><source type="image/avif" srcset="assets/img/buildings-3d-800.avif 800w, assets/img/buildings-3d-1280.avif 1280w, assets/img/buildings-3d-1920.avif 1920w" sizes="(min-width: 1200px) 562px, (min-width: 701px) calc(50vw - 38px), calc(86vw - 37px)" /><source type="image/webp" srcset="assets/img/buildings-3d-800.webp 800w, assets/img/buildings-3d-1280.webp 1280w, assets/img/buildings-3d-1920.webp 1920w" sizes="(min-width: 1200px) 562px, (min-width: 701px) calc(50vw - 38px), calc(86vw - 37px)" /><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — the city's buildings extruded over satellite imagery, AIS vessel tracks in Port Hercule and ADS-B aircraft with altitude readouts above the skyline" loading="lazy" decoding="async" /></picture></div>
         <figcaption><h3>3D buildings</h3><p>Build a 3D-buildings package for any area in Map Studio, and the operator map extrudes the skyline — real footprints and heights, draped over the same elevation and satellite imagery.</p></figcaption>
       </figure>
     </div>
@@ -242,7 +247,7 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <strong>Map Studio</strong> — build offline MBTiles &amp; 3D-buildings packages for any area</li>
         </ul>
       </div>
-      <div class="shot reveal"><img src="assets/overlays.jpg" width="1400" height="787" alt="FT-TAK operator map overlays and layers panel" loading="lazy" /></div>
+      <div class="shot reveal"><picture><source type="image/avif" srcset="assets/img/overlays-480.avif 480w, assets/img/overlays-800.avif 800w, assets/img/overlays-1200.avif 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><source type="image/webp" srcset="assets/img/overlays-480.webp 480w, assets/img/overlays-800.webp 800w, assets/img/overlays-1200.webp 1200w" sizes="(min-width: 1200px) 640px, (min-width: 961px) calc(56vw - 30px), (min-width: 701px) calc(100vw - 50px), calc(100vw - 42px)" /><img src="assets/overlays.jpg" width="1400" height="787" alt="FT-TAK operator map overlays and layers panel" loading="lazy" decoding="async" /></picture></div>
     </div>
   </div>
 </section>
@@ -303,12 +308,12 @@
     <h2>A 34-page control surface — every feature documented.</h2>
     <p class="lede">Operations, security and configuration in one role-gated console: dashboard, users &amp; certificates, RBAC, network &amp; port firewall, Map Studio tile builds, CoT gateways, schedules, logs, API keys and Swagger — each with a screenshotted guide.</p>
     <div class="gallery">
-      <div class="gshot reveal"><img src="assets/dashboard.png" width="1500" height="890" alt="Admin dashboard" loading="lazy" /><div class="cap"><b>Dashboard</b>Live tiles, process telemetry &amp; fleet</div></div>
-      <div class="gshot reveal"><img src="assets/network.png" width="1500" height="890" alt="Network admin page" loading="lazy" /><div class="cap"><b>Network</b>Port firewall, allowlists &amp; per-listener certs</div></div>
-      <div class="gshot reveal"><img src="assets/security.png" width="1400" height="787" alt="Security map admin page" loading="lazy" /><div class="cap"><b>Security Map</b>User<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate accountability</div></div>
-      <div class="gshot reveal"><img src="assets/geofences.png" width="1400" height="787" alt="Geofences admin page" loading="lazy" /><div class="cap"><b>Geofences</b>Server-side monitored regions</div></div>
-      <div class="gshot reveal"><img src="assets/offline.png" width="1600" height="900" alt="Offline maps admin page" loading="lazy" /><div class="cap"><b>Offline Maps</b>one area, layered into one package</div></div>
-      <div class="gshot reveal"><img src="assets/elevation.png" width="1400" height="787" alt="Elevation admin page" loading="lazy" /><div class="cap"><b>Elevation</b>DTED packages from Copernicus GLO-30</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/dashboard-480.avif 480w, assets/img/dashboard-800.avif 800w, assets/img/dashboard-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/dashboard-480.webp 480w, assets/img/dashboard-800.webp 800w, assets/img/dashboard-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/dashboard.png" width="1500" height="890" alt="Admin dashboard" loading="lazy" decoding="async" /></picture><div class="cap"><b>Dashboard</b>Live tiles, process telemetry &amp; fleet</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/network-480.avif 480w, assets/img/network-800.avif 800w, assets/img/network-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/network-480.webp 480w, assets/img/network-800.webp 800w, assets/img/network-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/network.png" width="1500" height="890" alt="Network admin page" loading="lazy" decoding="async" /></picture><div class="cap"><b>Network</b>Port firewall, allowlists &amp; per-listener certs</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/security-480.avif 480w, assets/img/security-800.avif 800w, assets/img/security-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/security-480.webp 480w, assets/img/security-800.webp 800w, assets/img/security-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/security.png" width="1400" height="787" alt="Security map admin page" loading="lazy" decoding="async" /></picture><div class="cap"><b>Security Map</b>User<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate accountability</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/geofences-480.avif 480w, assets/img/geofences-800.avif 800w, assets/img/geofences-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/geofences-480.webp 480w, assets/img/geofences-800.webp 800w, assets/img/geofences-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/geofences.png" width="1400" height="787" alt="Geofences admin page" loading="lazy" decoding="async" /></picture><div class="cap"><b>Geofences</b>Server-side monitored regions</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/offline-480.avif 480w, assets/img/offline-800.avif 800w, assets/img/offline-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/offline-480.webp 480w, assets/img/offline-800.webp 800w, assets/img/offline-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/offline.png" width="1600" height="900" alt="Offline maps admin page" loading="lazy" decoding="async" /></picture><div class="cap"><b>Offline Maps</b>One area, layered into one package</div></div>
+      <div class="gshot reveal"><picture><source type="image/avif" srcset="assets/img/elevation-480.avif 480w, assets/img/elevation-800.avif 800w, assets/img/elevation-1200.avif 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><source type="image/webp" srcset="assets/img/elevation-480.webp 480w, assets/img/elevation-800.webp 800w, assets/img/elevation-1200.webp 1200w" sizes="(min-width: 1200px) 370px, (min-width: 961px) calc(33.3vw - 30px), (min-width: 701px) calc(50vw - 35px), calc(82vw - 35px)" /><img src="assets/elevation.png" width="1400" height="787" alt="Elevation admin page" loading="lazy" decoding="async" /></picture><div class="cap"><b>Elevation</b>DTED packages from Copernicus GLO-30</div></div>
     </div>
     <p class="section-foot"><a class="btn btn-ghost btn-sm" href="https://github.com/mattronix/FT-TAK/blob/main/docs/admin/README.md" target="_blank" rel="noopener">Browse the admin console guide <svg class="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></p>
   </div>

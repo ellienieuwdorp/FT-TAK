@@ -76,7 +76,7 @@ Other files:
 | File | Intrinsic | Bytes | Notes |
 |---|---|---:|---|
 | `og-image.jpg` | 1200×630 | 122,048 | Lossless `jpegtran` crop of hero-map.jpg at (0,0) 1424×747 (header + map, no roster panel), `cjpeg -quality 70 -progressive`. The bottom of the no-fly-zone circle is just clipped; including all of it would pull the chat panel in. |
-| `plugins.png` | 1500×890 | 341,171 | Not encoded: PLAN removes the plugins figure from index and no other page uses it. Delete it in Phase 3 once nothing references it, or add it to the script's list if it comes back. |
+| `plugins.png` | 1500×890 | 341,171 | Deleted in Phase 3: the plugins figure was removed from index and no page references it. Restore it from git and add it to the script's list if it comes back. |
 
 ## Recommended slots (`sizes`)
 
