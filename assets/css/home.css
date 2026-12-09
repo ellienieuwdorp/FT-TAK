@@ -397,6 +397,3 @@ pre .k { color: var(--teal-400); }
   .fm-link i { transform: translateY(10px); }
 }
 
-/* TEMP (belongs in site.css footer): the long e-mail link widens the 2-column
-   footer grid past a 320px viewport. Remove once site.css carries it. */
-@media (max-width: 700px) { .foot-cols a { overflow-wrap: anywhere; } }

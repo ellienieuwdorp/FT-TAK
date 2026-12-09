@@ -244,5 +244,3 @@ table.cmp { width: 100%; min-width: 780px; border-collapse: separate; border-spa
 .fnotes li { margin-bottom: 5px; }
 @media (max-width: 700px) { .fnotes li { margin-bottom: 3px; line-height: 1.5; } }
 
-/* shared-footer guard: the long e-mail link overflows a 2-column footer at 320px (see site.css .foot-cols) */
-.foot-cols a { overflow-wrap: anywhere; }

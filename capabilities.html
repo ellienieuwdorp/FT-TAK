@@ -147,13 +147,8 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> RBAC with channels and groups — per-user and per-group IN/OUT grants decide which CoT reaches whom.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>My Devices &amp; Dispatch</b> — the Channels panel lists every EUD you own and tunes each device's channel membership IN/OUT on its own; admins can dispatch any device's selection, all over one shared channel order.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Per-user ATAK/iTAK connection packages: CA truststore + a fresh client cert + TLS profile, one click.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place.</li>
         </ul>
-        <details class="more">
-          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
-          <ul class="ticks">
-            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> The Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place.</li>
-          </ul>
-        </details>
         <div class="mini"><code>RBAC roles</code><code>My Devices · Dispatch</code><code>Security Map</code></div>
       </div>
       <div class="deep-media"><div class="shot reveal"><img src="assets/users.png" width="1400" height="787" alt="FT-TAK users admin page" loading="lazy" /></div></div>
@@ -173,13 +168,8 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Your own CA</b> issues and revokes client certs, publishes a CA-signed <b>CRL</b>, and force-disconnects revoked sessions already on the wire — one certificate or a multi-select batch, from the Certificates page or the Security Map.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Port firewall</b> — per-listener enable plus IP/CIDR allowlists and a global allowlist for the TAK ports, extended with an app-level IP firewall on the web console / API surface itself. Rules are evaluated per request, so allowlist your own address before you lock the console down.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>RBAC &amp; identity</b> — channels and groups gate CoT routing, PBKDF2-hashed passwords (never serialized), bearer tokens and scoped API keys.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Accountability</b> — the Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place; every consequential action hits the audit trail.</li>
         </ul>
-        <details class="more">
-          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
-          <ul class="ticks">
-            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Accountability</b> — the Security Map pivots user<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>EUD<svg class="i-chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>certificate, flags unowned devices and unbound certs, and revokes in place; every consequential action hits the audit trail.</li>
-          </ul>
-        </details>
         <div class="mini"><code>mTLS :8089 / :8443</code><code>CA + CRL + revocation</code><code>IP allowlists</code></div>
         <p class="note">FT-TAK is open source and self-hosted — you review the code and run it on infrastructure you control. It is young software under active development; audit it for your own threat model before production use.</p>
         <p class="note">Found a vulnerability? <a href="https://github.com/mattronix/FT-TAK/security/advisories/new" target="_blank" rel="noopener">Report it privately via GitHub security advisories</a>.</p>
@@ -268,13 +258,8 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Enter and exit crossings recorded as CoT events in the operator's feed, with per-fence, per-track state.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Optional native TAK <b>emergency broadcast</b> (<code>b-a-g</code>) to a chosen channel on breach.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Draw circles on the operator map; manage everything from the Geofences console.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Edit a fence in place</b> — reshape or move an existing geofence and retune its channel and breach alert from the console, with no need to delete and redraw.</li>
         </ul>
-        <details class="more">
-          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
-          <ul class="ticks">
-            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Edit a fence in place</b> — reshape or move an existing geofence and retune its channel and breach alert from the console, with no need to delete and redraw.</li>
-          </ul>
-        </details>
         <div class="mini"><code>circle / polygon</code><code>enter · exit events</code><code>b-a-g alert</code></div>
       </div>
       <div class="deep-media">
@@ -418,13 +403,8 @@
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> Multi-select the <b>3D-buildings packages</b> you built in Map Studio to raise the skyline over the areas you care about.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>3D+ mode</b> — instanced 3D models for air and sea tracks: aircraft and vessels drawn as models with altitude stems, standing on top of the 3D terrain.</li>
           <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> ADS-B aircraft float at their reported altitude over the rooftops and AIS vessels sit on the water — the common picture, in three dimensions.</li>
+          <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Image overlays on the terrain</b> — georeferenced overlays are warped into map tiles server-side so they drape onto the 3D terrain surface, not just the flat map.</li>
         </ul>
-        <details class="more">
-          <summary><svg class="more-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg><span>More detail</span><span class="more-n">+1</span></summary>
-          <ul class="ticks">
-            <li><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg> <b>Image overlays on the terrain</b> — georeferenced overlays are warped into map tiles server-side so they drape onto the 3D terrain surface, not just the flat map.</li>
-          </ul>
-        </details>
         <div class="mini"><code>3D &amp; 3D+ modes</code><code>extruded buildings · z13+</code><code>instanced air/sea models</code></div>
       </div>
       <div class="deep-media"><div class="shot reveal"><img src="assets/buildings-3d.jpg" width="2400" height="1350" alt="FT-TAK operator map in 3D+ over Monaco — buildings extruded over satellite imagery with AIS vessel tracks and ADS-B aircraft above the skyline" loading="lazy" /></div></div>
@@ -745,7 +725,9 @@
     function apply(){
       secs.forEach(function(s){
         if (mq.matches && !s.moved){
-          s.moved = [].slice.call(s.list.children, PHONE_TICKS);
+          // never hide a lone tick behind a disclosure
+          var keep = s.list.children.length + s.inner.children.length - PHONE_TICKS < 2 ? s.list.children.length : PHONE_TICKS;
+          s.moved = [].slice.call(s.list.children, keep);
           for (var i = s.moved.length - 1; i >= 0; i--) s.inner.insertBefore(s.moved[i], s.inner.firstChild);
         } else if (!mq.matches && s.moved){
           s.moved.forEach(function(li){ s.list.appendChild(li); }); s.moved = null;
