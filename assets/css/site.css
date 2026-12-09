@@ -1,69 +1,47 @@
-/* =====================================================================
-   FT-TAK site: shared styles (every page)
-   Sections:
-     1. Tokens
-     2. Base & typography
-     3. Layout (wrap, sections, head block, utilities)
-     4. Accessibility (skip link, focus)
-     5. Header / nav
-     6. Footer
-     7. Buttons & icons
-     8. Shared components (hero-tag, phero, card, plug, shot, ticks,
-        lead, cta-band, reveal, pause hook)
-     9. Radar (hero scope, static arcs, 404 lost-contact variant)
-   Breakpoints: 700 / 960 / 1100 only.
-   ===================================================================== */
-
 /* ==== 1. TOKENS ==== */
 :root {
   color-scheme: dark;
 
-  /* surfaces */
   --bg: #071210;
-  --bg-0: #050e0c;        /* code wells, footer */
-  --surface-1: #0b1a18;   /* resting cards, panels */
-  --surface-2: #0f2421;   /* hover, bars, table heads */
-  --surface-3: #143029;   /* active controls */
+  --bg-0: #050e0c;
+  --surface-1: #0b1a18;
+  --surface-2: #0f2421;
+  --surface-3: #143029;
 
-  /* lines */
   --line: #1b3a35;
   --line-2: #2a5a52;
-  --line-ui: #3d7a70;     /* ghost-button / chip borders */
+  --line-ui: #3d7a70;
 
-  /* text (muted-2 is >= 4.5:1 on every surface) */
+  /* muted-2 stays >= 4.5:1 on every surface */
   --text: #e9f3f1;
   --muted: #8faba6;
   --muted-2: #7a9892;
 
-  /* brand */
   --teal-700: #00726f;
   --teal: #00928f;        /* Frost Technologies brand */
   --teal-400: #1fc1b9;
   --teal-300: #3fd9d0;
   --teal-200: #8eeae3;
-  --on-teal: #02110f;     /* ink on teal fills (AA) */
+  --on-teal: #02110f;
   --amber: #f5b547;       /* the only counter-accent */
   --alert: #ff6b5e;       /* breach / emergency states inside demos only */
 
-  /* fonts */
   --font-display: 'Bitter', Georgia, serif;
   --font-body: 'Source Sans 3', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* type scale */
-  --fs-display: clamp(2.5rem, 1.6rem + 3.6vw, 3.75rem);   /* 40 → 60  hero h1 */
-  --fs-h1: clamp(2.25rem, 1.55rem + 2.8vw, 3.5rem);       /* 36 → 56  page h1 */
-  --fs-h2: clamp(1.75rem, 1.3rem + 1.8vw, 2.625rem);      /* 28 → 42 */
-  --fs-h3: clamp(1.375rem, 1.15rem + 0.9vw, 1.75rem);     /* 22 → 28 */
-  --fs-h4: 1.125rem;                                      /* 18  card titles */
-  --fs-lg: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);     /* 17 → 19  ledes */
-  --fs-lead: 1.0625rem;                                   /* 17  lead paragraphs */
-  --fs-base: 1rem;                                        /* 16 */
-  --fs-md: 0.9375rem;                                     /* 15  card text, ticks, nav, buttons */
-  --fs-sm: 0.875rem;                                      /* 14  captions, footer, table */
-  --fs-xs: 0.75rem;                                       /* 12  eyebrows, mono badges, chips */
+  --fs-display: clamp(2.5rem, 1.6rem + 3.6vw, 3.75rem);
+  --fs-h1: clamp(2.25rem, 1.55rem + 2.8vw, 3.5rem);
+  --fs-h2: clamp(1.75rem, 1.3rem + 1.8vw, 2.625rem);
+  --fs-h3: clamp(1.375rem, 1.15rem + 0.9vw, 1.75rem);
+  --fs-h4: 1.125rem;
+  --fs-lg: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);
+  --fs-lead: 1.0625rem;
+  --fs-base: 1rem;
+  --fs-md: 0.9375rem;
+  --fs-sm: 0.875rem;
+  --fs-xs: 0.75rem;
 
-  /* spacing */
   --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;  --sp-5: 24px;
   --sp-6: 32px; --sp-7: 48px; --sp-8: 64px; --sp-9: 96px; --sp-10: 128px;
   --section-y: clamp(56px, 8vw, 104px);
@@ -71,20 +49,18 @@
   --gutter: 24px;
   --card-pad: 26px;
 
-  /* radii */
   --r-xs: 6px;
-  --r-sm: 8px;     /* buttons, icon tiles */
-  --r-md: 12px;    /* cards */
-  --r-lg: 16px;    /* frames, panels */
-  --r-xl: 24px;    /* CTA band */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 24px;
   --r-pill: 999px;
 
-  /* elevation (black shadows vanish on this background, so lean on a top sheen) */
+  /* black shadows vanish on this background, so elevation leans on a top sheen */
   --elev-1: inset 0 1px 0 rgb(255 255 255 / .035);
   --elev-2: inset 0 1px 0 rgb(255 255 255 / .045), 0 24px 64px -28px rgb(0 0 0 / .85);
   --glow: 0 10px 30px -10px rgb(0 146 143 / .5);
 
-  /* layout */
   --maxw: 1200px;
   --header-h: 64px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -118,11 +94,10 @@ p, li { text-wrap: pretty; }
 a { color: var(--teal-400); text-decoration: none; }
 a:hover { color: var(--teal-300); }
 img { max-width: 100%; }
-/* <picture> wrappers add no box, so `.shot img` etc. lay out the <img> as if the wrapper were not there */
+/* <picture> adds no box, so selectors like `.shot img` still apply */
 picture { display: contents; }
 code, kbd, pre { font-family: var(--font-mono); }
 
-/* inline prose code */
 code {
   font-size: 0.875em;
   padding: 0.08em 0.38em;
@@ -142,13 +117,11 @@ code {
 /* ==== 3. LAYOUT ==== */
 .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 var(--gutter); }
 
-/* Sections: one vertical rhythm, adjusted only with modifiers (no inline padding). */
 .section { position: relative; padding-block: var(--section-y); }
 .section--tight { padding-block: var(--section-y-tight); }
 .section--flush { padding-top: 0; }            /* follows a section that already supplies the gap */
 .section--flush-bottom { padding-bottom: 0; }
 
-/* Head block: eyebrow → 12 → h2 → 16 → lede → 40 → content */
 .eyebrow {
   display: inline-flex; align-items: center; gap: 10px;
   margin: 0 0 var(--sp-3);
@@ -160,11 +133,10 @@ code {
 .section h2 { font-size: var(--fs-h2); margin: 0 0 var(--sp-4); }
 .lede { color: var(--muted); font-size: var(--fs-lg); max-width: 62ch; }
 .section .lede { margin: 0 0 40px; }
-.section-foot { margin: var(--sp-6) 0 0; }     /* trailing link/button row after a section's main block */
+.section-foot { margin: var(--sp-6) 0 0; }
 
 .divider { height: 1px; background: linear-gradient(90deg, transparent, var(--line-2), transparent); border: 0; margin: 0; }
 
-/* spacing utilities (use instead of inline style="margin-top:…") */
 .mt-4 { margin-top: var(--sp-4); }
 .mt-5 { margin-top: var(--sp-5); }
 .mt-6 { margin-top: var(--sp-6); }
@@ -232,7 +204,6 @@ header.nav.nav-open .nav-burger span:nth-child(3) { transform: translateY(-6px) 
     margin: 0; padding: var(--sp-2) var(--gutter) var(--sp-4);
     max-height: calc(100dvh - var(--header-h)); overflow-y: auto; overscroll-behavior: contain;
     background: var(--bg); border-bottom: 1px solid var(--line);
-    /* scrim over the page below the panel */
     box-shadow: 0 0 0 100vmax rgb(3 10 9 / .6);
     clip-path: inset(0 0 -100vmax 0);
   }
@@ -281,18 +252,14 @@ body.nav-locked { overflow: hidden; }
 
 .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); }
 
-/* arrow icon for CTAs: <svg class="i-arrow" …> (mirrored with .i-arrow--back) */
 .i-arrow { width: 14px; height: 14px; flex-shrink: 0; transition: transform .2s var(--ease); }
 a:hover > .i-arrow, .btn:hover > .i-arrow, a:hover .i-arrow { transform: translateX(3px); }
 a:hover > .i-arrow--back, .btn:hover > .i-arrow--back { transform: translateX(-3px); }
-/* small chevron inside prose (user > EUD > certificate) */
 .i-chev { display: inline-block; width: 0.72em; height: 0.72em; margin: 0 0.12em; vertical-align: -0.02em; opacity: .75; }
-/* table glyphs */
 .i-check, .i-dash { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
 
 /* ==== 8. SHARED COMPONENTS ==== */
 
-/* status pill ("Self-hosted · …", 404 tag) */
 .hero-tag {
   display: inline-flex; align-items: center; gap: 9px;
   margin-bottom: var(--sp-5); padding: 6px 15px 6px 11px;
@@ -305,16 +272,13 @@ a:hover > .i-arrow--back, .btn:hover > .i-arrow--back { transform: translateX(-3
 .hero-tag--amber .dot { background: var(--amber); box-shadow: 0 0 0 3px rgb(245 181 71 / .25); animation-name: pulse-a; }
 @keyframes pulse-a { 50% { box-shadow: 0 0 0 6px rgb(245 181 71 / 0); } }
 
-/* gradient emphasis inside headings */
 .grad { background: linear-gradient(110deg, var(--teal) 8%, var(--teal-300) 92%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
-/* sub-page hero (capabilities, contact) */
 .phero { position: relative; overflow: hidden; padding: var(--sp-8) 0 var(--sp-6); }
 .phero::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(800px 420px at 70% -10%, rgb(0 146 143 / .18), transparent 62%); }
 .phero h1 { font-size: var(--fs-h1); line-height: 1.08; letter-spacing: -0.02em; margin: 0 0 var(--sp-4); max-width: 18ch; }
 .phero .lede { margin: 0 0 var(--sp-5); }
 
-/* card: static by default; hover lift only when it is a link (a.card / .card--link) */
 .card {
   position: relative; overflow: hidden;
   padding: var(--card-pad);
@@ -335,7 +299,6 @@ a.card, .card--link { transition: border-color .25s var(--ease), transform .25s 
 a.card::before, .card--link::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, var(--teal), transparent 70%); opacity: 0; transition: opacity .25s; }
 a.card:hover, .card--link:hover { border-color: var(--teal-700); transform: translateY(-4px); box-shadow: var(--elev-1), 0 18px 50px -24px rgb(0 146 143 / .5); color: var(--text); }
 a.card:hover::before, .card--link:hover::before { opacity: 1; }
-/* stretched primary link: <article class="card card--link"><h3><a class="card-link">… */
 .card-link { color: var(--text); }
 .card-link:hover { color: var(--text); }
 .card-link::after { content: ''; position: absolute; inset: 0; z-index: 0; border-radius: var(--r-md); }
@@ -343,7 +306,6 @@ a.card:hover::before, .card--link:hover::before { opacity: 1; }
 .card-link:focus-visible::after { outline: 2px solid var(--teal-300); outline-offset: -2px; } /* inset: .card clips overflow */
 .card--link a:not(.card-link) { position: relative; z-index: 1; }
 
-/* plugin tile (index grid + capabilities deep dive) */
 .plug {
   display: block; position: relative;
   padding: 18px 20px;
@@ -356,7 +318,6 @@ a.card:hover::before, .card--link:hover::before { opacity: 1; }
 a.plug { transition: border-color .25s var(--ease), background-color .25s var(--ease), transform .25s var(--ease); }
 a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2); transform: translateY(-3px); color: var(--text); }
 
-/* screenshot frame + one-shot "imagery acquired" scan on reveal */
 @property --scanY { syntax: '<percentage>'; inherits: false; initial-value: -8%; }
 .shot {
   position: relative; overflow: hidden;
@@ -378,10 +339,8 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 .ticks li { display: block; position: relative; padding-left: 28px; color: var(--text); font-size: var(--fs-md); }
 .ticks li > svg:first-child { position: absolute; left: 0; top: .3em; width: 17px; height: 17px; color: var(--teal-300); }
 
-/* lead paragraph (body copy one step up) */
 .lead { color: var(--muted); font-size: var(--fs-lead); margin: 0 0 var(--sp-5); max-width: 62ch; }
 
-/* CTA band */
 .cta-band {
   position: relative; overflow: hidden; text-align: center;
   padding: var(--sp-8) var(--sp-6);
@@ -402,20 +361,10 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 .is-paused, .is-paused * { animation-play-state: paused !important; }
 
 /* ==== 9. RADAR ====
-   A PPI scope in SVG + CSS. JS only pauses it (data-pause-offscreen, see site.js).
-   Markup (index + 404 hero):
-     .hero-fx > .grid-bg + .radar[data-pause-offscreen] >
-       svg.r-base      rings, spokes, bearing ring + labels, range labels (static)
-       svg.r-sweep     afterglow wedges + leading edge; the whole <svg> rotates (composited)
-       svg.r-contacts  .blip (style="--brg:NN") and the stepped .trk
-   Static reuse: svg.radar-arc--quarter (.phero), svg.radar-arc--half (.cta-band).
-   Geometry: viewBox 0 0 720 720, centre 360/360, R 300.
-   Timing: one sweep = --scope-T. A blip's delay is (brg/360)·T − T, so its
-   animation restarts exactly when the beam crosses its bearing.
-   The un-animated styles are the reduced-motion still frame (beam parked at
-   135°); motion lives only inside prefers-reduced-motion: no-preference. */
+   A blip's delay is (brg/360)·T − T, so it restarts exactly when the beam
+   crosses its bearing. The un-animated styles are the reduced-motion still
+   frame; motion lives only inside prefers-reduced-motion: no-preference. */
 
-/* -- container + atmosphere -- */
 .hero-fx {
   --scope-size: 660px;
   --scope-x: calc(50% + min(600px, 50%) - var(--gutter) - var(--scope-size) / 2 + 72px);  /* right edge bleeds 72px past the content edge */
@@ -446,7 +395,6 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 }
 .radar > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 
-/* -- static layers (shared with .radar-arc) -- */
 .radar svg, .radar-arc { font-family: var(--font-mono); }
 .r-face { fill: rgb(0 146 143 / .035); }
 .r-spoke { fill: none; stroke: var(--line-2); stroke-width: 1; opacity: .45; }
@@ -461,13 +409,11 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 .r-range text { font-size: 9px; opacity: .6; }
 .r-own { fill: var(--teal-400); }
 
-/* -- sweep -- */
-.r-sweep { transform: rotate(135deg); }                 /* still frame */
+.r-sweep { transform: rotate(135deg); }
 .r-glow path { fill: var(--sweep-c); fill-opacity: .024; }
 .r-beam { fill: none; stroke: var(--sweep-c); stroke-width: 1.5; stroke-linecap: round; opacity: .8; }
 .r-beam-halo { fill: none; stroke: var(--sweep-c); stroke-width: 7; opacity: .1; }
 
-/* -- contacts -- */
 .blip-core { fill: var(--teal-300); }
 .blip-ring { fill: none; stroke: var(--teal-300); stroke-width: 1.2; opacity: 0; }
 .blip-core, .blip-ring, .blip-box { transform-box: fill-box; transform-origin: center; }
@@ -483,7 +429,6 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 }
 .radar .blip--unk { opacity: .8; }                     /* keep the one amber contact legible in the still frame */
 
-/* moving track: 8 steps inbound on bearing --brg; head + 3 ghost dots one sweep apart */
 .trk-step { --i: calc(4 - var(--lag)); transform: translate(calc(var(--dx) * var(--i) / 7), calc(var(--dy) * var(--i) / 7)); }
 .trk-sym { fill: rgb(63 217 208 / .25); stroke: var(--teal-200); stroke-width: 1.3; }
 .trk-lead { fill: none; stroke: var(--teal-200); stroke-width: 1.2; opacity: .7; }
@@ -492,7 +437,6 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 .trk-g2 { opacity: .4; }
 .trk-g3 { opacity: .22; }
 
-/* 404 lost-contact variant: amber beam, contact painted twice, then a dashed LKP ring */
 .radar--lost { --scope-T: 10s; --sweep-c: var(--amber); }
 .radar--lost .r-glow path { fill-opacity: .018; }
 .lost-blip { opacity: 0; }                              /* still frame: contact already gone */
@@ -541,8 +485,7 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 @keyframes r-lkp { from { opacity: 0; transform: scale(1.6); } to { opacity: 1; transform: none; } }
 @keyframes r-search { 0%, 100% { transform: scale(.85); opacity: .5; } 50% { transform: scale(1.15); opacity: .25; } }
 
-/* -- placement --
-   --scope-x/--scope-y are the scope centre in .hero-fx coordinates.
+/* --scope-x/--scope-y are the scope centre in .hero-fx coordinates.
    --fade-a/--fade-b (hero y) bound the bottom fade; the mask is drawn in the
    scope's own box, so they are shifted by its top edge. */
 .radar {
@@ -559,18 +502,15 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
 }
 @keyframes r-drift { to { transform: translateY(90px); } }
 
-/* 700–1099: a clipped top-right corner */
 @media (max-width: 1099px) {
   .hero-fx { --scope-size: 640px; --scope-x: calc(100% + 10px); --scope-y: -10px; --fade-a: 56px; --fade-b: 150px; }
   .radar .blip--far { visibility: hidden; }
 }
-/* < 700: small top-right corner, gone before the headline; fewer contacts */
 @media (max-width: 700px) {
   .hero-fx { --scope-size: 420px; --scope-x: calc(100% + 40px); --scope-y: -40px; --fade-a: 40px; --fade-b: 104px; }
   .radar .blip-tag, .r-range { visibility: hidden; }
 }
 
-/* 404: the full lost-contact scope behind SIGNAL LOST */
 .hero-fx--lost { --scope-size: 700px; --scope-y: 50%; --fade-a: 4000px; --fade-b: 4001px; }
 @media (max-width: 1099px) {
   .hero-fx--lost { --scope-size: 600px; --scope-x: calc(100% - 60px); --scope-y: 140px; --fade-a: 240px; --fade-b: 480px; }
@@ -579,18 +519,15 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
   .hero-fx--lost { --scope-size: 440px; --scope-x: calc(100% - 10px); --scope-y: 40px; --fade-a: 90px; --fade-b: 220px; }
 }
 
-/* -- static reuse -- */
 .radar-arc { position: absolute; pointer-events: none; overflow: visible; }
 .radar-arc .blip-core { fill: var(--teal-300); opacity: .5; }
 .radar-arc .blip-ring { display: none; }
-/* .phero: quarter arc, centre on the top edge near the content's right edge, faded before the section ends */
 .phero > .radar-arc--quarter {
   z-index: -1; width: 640px; height: 640px; top: -320px;
   left: calc(50% + min(600px, 50%) - var(--gutter) - 320px + 40px);
   -webkit-mask-image: linear-gradient(to bottom, #000 64%, transparent 92%);
           mask-image: linear-gradient(to bottom, #000 64%, transparent 92%);
 }
-/* .cta-band: half scope rising from the bottom centre; inner rings fade out behind the buttons */
 .cta-band > .radar-arc--half {
   position: absolute; z-index: 0;
   left: 50%; bottom: -360px; width: 720px; height: 720px; margin-left: -360px;
@@ -607,4 +544,3 @@ a.plug:hover { border-left-color: var(--teal-300); background: var(--surface-2);
   }
   .cta-band > .radar-arc--half { width: 600px; height: 600px; bottom: -300px; margin-left: -300px; }
 }
-/* ==== /RADAR ==== */

@@ -62,7 +62,7 @@
   </div>
 </section>
 
-<!-- JUMP BAR (sticky; scroll-spy sets aria-current) -->
+<!-- JUMP BAR -->
 <nav class="jump" id="jump" aria-label="Capabilities sections">
   <div class="wrap">
     <div class="jump-track">
@@ -681,8 +681,6 @@
   })();
 
   // Live audit feed demo — simulated entries. Reduced-motion or no-JS keeps the static screenshot.
-  // Starts full (6 rows, newest first); a new simulated entry is prepended every few seconds
-  // and the oldest drops off. Paused while off-screen or the tab is hidden.
   (function(){
     var demo = document.getElementById('auditDemo'), fallback = document.getElementById('auditFallback');
     if (!demo || !fallback || !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -707,8 +705,7 @@
     if (window.FTTAK && FTTAK.pause) FTTAK.pause.observe(demo, function(p){ paused = p; });
   })();
 
-  // Phones: two visible ticks per section; the rest move into the "More detail" disclosure
-  // (created when a section has none) and moves back when the viewport widens.
+  // Phones: ticks past the first two move into "More detail", and back when the viewport widens.
   (function(){
     if (!window.matchMedia) return;
     var mq = matchMedia('(max-width: 700px)'), PHONE_TICKS = 2;
@@ -741,8 +738,6 @@
     if (mq.addEventListener) mq.addEventListener('change', apply); else if (mq.addListener) mq.addListener(apply);
   })();
 
-  // Jump bar: scroll-spy (aria-current on the active chip), keep the active chip in view,
-  // and edge fades that show only where the row can scroll.
   (function(){
     var bar = document.getElementById('jump');
     if (!bar) return;
@@ -780,7 +775,6 @@
     fades(); spy();
   })();
 
-  // Comparison table: right-edge fade + "Scroll to compare" hint only while the table can scroll.
   (function(){
     var wrap = document.getElementById('cmpWrap'), sc = document.getElementById('cmpScroll');
     if (!wrap || !sc) return;

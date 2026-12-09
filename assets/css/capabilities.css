@@ -1,12 +1,6 @@
-/* =====================================================================
-   FT-TAK site: capabilities-only styles (loaded after site.css)
-   jump bar · chapters · deep sections · more-detail disclosure · mini chips ·
-   plugin grid · perf · geofence demo · audit demo · comparison table · footnotes
-   ===================================================================== */
-
 :root { --jump-h: 53px; }   /* sticky jump bar height (36px chips + 2×8px padding + 1px border) */
 
-/* ==== JUMP BAR (sticky under the header; scroll-spy sets aria-current) ==== */
+/* ==== JUMP BAR ==== */
 .jump {
   position: sticky; top: var(--header-h); z-index: 40;
   background: rgb(7 18 16 / .88);
@@ -37,7 +31,7 @@
 .jump a:focus-visible { outline-offset: 1px; }
 .jump-sep { flex: 0 0 1px; height: 18px; margin-inline: var(--sp-1); background: var(--line-2); }
 
-/* ==== CHAPTERS (mono eyebrow + hairline; groups the deep sections) ==== */
+/* ==== CHAPTERS ==== */
 .chapter { padding-top: clamp(40px, 5vw, 72px); }
 .jump + .chapter { padding-top: clamp(32px, 4vw, 56px); }
 .chapter-head {
@@ -61,7 +55,6 @@
 .deep h2 { font-size: clamp(1.625rem, 1.25rem + 1.1vw, 2.125rem); margin: 0; }
 .deep .lead--intro { margin-top: 20px; max-width: 66ch; }
 
-/* copy 5fr / media 7fr, strictly alternating; media column sticks while the copy scrolls */
 .deep .grid { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(32px, 4vw, 56px); align-items: start; }
 .deep .grid.rev { grid-template-columns: 7fr 5fr; }
 .deep .grid.rev > .deep-copy { order: 2; }
@@ -87,7 +80,7 @@
   .deep-copy .ticks li { line-height: 1.5; }
 }
 
-/* "More detail" disclosure: ticks beyond the first four (two on phones, see capabilities.html) */
+/* "More detail": ticks past the first four (two on phones, moved by capabilities.html) */
 .more { margin-top: var(--sp-4); }
 .more > summary {
   display: inline-flex; align-items: center; gap: var(--sp-2);
@@ -105,12 +98,11 @@
 .more[open] > summary { margin-bottom: var(--sp-4); }
 @media (max-width: 700px) { .more > summary { min-height: 44px; } }
 
-/* mono fact chips (max 3 per section) */
 .mini { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-5); }
 @media (max-width: 700px) { .mini { margin-top: var(--sp-4); gap: 6px; } }
 .mini code { padding: 5px 10px; font-size: var(--fs-xs); line-height: 1.5; color: var(--teal-400); background: var(--bg-0); border: 1px solid var(--line); border-radius: var(--r-xs); }
 
-/* ==== PLUGINS (deep-dive grid; tile styles in site.css) ==== */
+/* ==== PLUGINS (tile styles in site.css) ==== */
 .plug-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-4); margin-top: var(--sp-6); }
 .plug-grid > * { min-width: 0; }
 .plug-grid .plug { padding: 20px; }
@@ -166,7 +158,7 @@
 .gf-feed .ts { color: var(--muted-2); }
 .gf-hint { padding: var(--sp-2) 14px; border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--muted-2); }
 
-/* ==== LIVE AUDIT FEED DEMO (simulated; starts full, newest row on top; static screenshot under reduced motion) ==== */
+/* ==== AUDIT FEED DEMO ==== */
 .audit-demo { overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg-0); box-shadow: var(--elev-2); }
 .audit-head { display: flex; align-items: center; gap: var(--sp-2); padding: 11px var(--sp-4); border-bottom: 1px solid var(--line); background: var(--surface-1); color: var(--muted-2); font-family: var(--font-mono); font-size: var(--fs-xs); }
 .audit-head .dots { display: flex; gap: 6px; margin-right: 6px; }
@@ -187,7 +179,7 @@
 .arow.is-new .ts { animation: arowTs 2.4s var(--ease) both; }
 @keyframes arowIn { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes arowTs { from { color: var(--teal-300); } }
-/* phones: fixed two-line rows (time · actor · action / target) so the box never changes height */
+/* phones: fixed two-line rows so the box never changes height */
 @media (max-width: 700px) {
   .arow { display: grid; grid-template-columns: 9ch 9ch minmax(0, 1fr); column-gap: 10px; row-gap: 0; }
   .arow .actor, .arow .act { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

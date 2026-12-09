@@ -1,15 +1,10 @@
-/* FT-TAK site: shared behaviour (every page).
-   1. Header: .scrolled border once the page moves
-   2. Mobile nav: burger, focus management, Esc / outside click / focus-out close, scroll lock
-   3. Scroll reveal (.reveal -> .in)
-   4. Off-screen animation pause hook
-        Markup: add data-pause-offscreen to any element whose CSS animations
-        should stop while it is off-screen or the tab is hidden. site.js toggles
-        .is-paused on it, and site.css pauses every animation inside .is-paused.
-        JS:     window.FTTAK.pause.observe(el, function (paused) { ... })
-                registers an element added later and/or gets a callback for
-                JS-driven loops. window.FTTAK.pause.unobserve(el) stops it.
-   Page demo scripts (typed quickstart, timeline, geofence, audit) stay inline in their pages. */
+/* Shared behaviour for every page; page demo scripts stay inline in their pages.
+
+   Off-screen pause hook: CSS animations inside an element with
+   data-pause-offscreen stop while it is off-screen or the tab is hidden.
+   For elements added later, or JS-driven loops:
+     window.FTTAK.pause.observe(el, function (paused) { ... })
+     window.FTTAK.pause.unobserve(el) */
 (function () {
   'use strict';
 

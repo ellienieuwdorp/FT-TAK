@@ -1,17 +1,7 @@
-/* =====================================================================
-   FT-TAK site: index-only styles (loaded after site.css)
-   chapter bands · hero · browser frame · tracks · pins + legend ·
-   proof strip · flow · features · showcases · 3D duo · timeline demo ·
-   gallery · plugins · arch · quickstart · steps · values
-   Breakpoints: 700 / 960 / 1100 (plus 540 for the plugin grid, 600 for the quickstart code).
-   ===================================================================== */
-
 /* ==== RHYTHM & CHAPTER BANDS ==== */
 /* the index is a long scroll: one step tighter than the shared section rhythm */
 main { --section-y: clamp(56px, 6vw, 80px); }
-/* sub-blocks inside one chapter (client → 3D → layers → timeline) sit closer */
 .section--sub { padding-bottom: clamp(48px, 5vw, 64px); }
-/* alternate chapters (flow, console, quickstart): faint surface wash + top hairline */
 .band { padding-top: clamp(48px, 4.5vw, 64px); background: linear-gradient(180deg, rgb(11 26 24 / .92), rgb(11 26 24 / 0) min(70%, 640px)); }
 .band::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--line-2) 22%, var(--line-2) 78%, transparent); }
 
@@ -58,7 +48,6 @@ main { --section-y: clamp(56px, 6vw, 80px); }
 @keyframes travel { 0% { offset-distance: 0%; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
 .tracks .tdot { fill: var(--teal-300); transform: rotate(45deg); filter: drop-shadow(0 0 4px rgb(63 217 208 / .8)); }
 .tracks .trail { stroke: var(--teal-300); stroke-width: 2; opacity: .45; filter: blur(1.5px); }
-/* transform-based ping (independent of the radar's keyframes) */
 .tracks .tping { fill: var(--teal); transform-box: fill-box; transform-origin: center; animation: track-ping 4.8s ease-out infinite; }
 @keyframes track-ping { 0%, 70% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(3.6); } }
 .tracks .trk-b .tdot { fill: var(--amber); filter: drop-shadow(0 0 4px rgb(245 181 71 / .8)); }
@@ -73,7 +62,6 @@ main { --section-y: clamp(56px, 6vw, 80px); }
   }
 }
 
-/* annotated feature callout pins on the hero screenshot */
 .pins { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .pin {
   pointer-events: auto; position: absolute; width: 26px; height: 26px; padding: 0;
@@ -114,7 +102,7 @@ main { --section-y: clamp(56px, 6vw, 80px); }
   }
 }
 
-/* ==== PROOF STRIP (metrics + wire compatibility, one band) ==== */
+/* ==== PROOF STRIP ==== */
 .proof-sec { padding-top: var(--sp-7); }
 .proof { overflow: hidden; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--elev-1); }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
@@ -148,7 +136,7 @@ main { --section-y: clamp(56px, 6vw, 80px); }
 .flow .pkt { fill: var(--teal-300); filter: drop-shadow(0 0 4px rgb(63 217 208 / .8)); opacity: 0; }
 @supports (offset-path: path('M0 0 L1 1')) { .flow .pkt { animation: travel 2.8s linear infinite; } }
 
-/* stacked version (≤700): clients → core → outputs, real HTML text at ≥14px */
+/* ≤700 the SVG's text gets too small, so plain HTML replaces it */
 .flow-m { display: none; }
 @media (max-width: 700px) {
   .flow { padding: var(--sp-5) var(--sp-4); }
@@ -168,12 +156,11 @@ main { --section-y: clamp(56px, 6vw, 80px); }
 }
 @keyframes fm-pkt { 0% { transform: translateY(0); opacity: 0; } 15%, 85% { opacity: 1; } 100% { transform: translateY(21px); opacity: 0; } }
 
-/* ==== FEATURES (6 linked pillar cards) ==== */
+/* ==== FEATURES ==== */
 .feature-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .pillar { display: block; }
 .pillar h3 { padding-right: 28px; }
 .pillar-go { position: absolute; top: calc(var(--card-pad) + 14px); right: calc(var(--card-pad) - 2px); width: 16px; height: 16px; color: var(--muted-2); }
-/* icon sits beside the title; text runs full width below */
 @media (min-width: 701px) {
   .pillar { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: center; align-content: start; }
   .pillar .ic { margin: 0; }
@@ -187,7 +174,6 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
 @media (max-width: 700px) {
   .feature-grid { grid-template-columns: 1fr; gap: 10px; }
   .feature-grid .reveal { transition-delay: 0s; }
-  /* compact rows: icon left, text right */
   .pillar { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; padding: 16px 18px; }
   .pillar .ic { grid-row: 1 / span 2; width: 40px; height: 40px; margin: 0; }
   .pillar .ic svg { width: 20px; height: 20px; }
@@ -196,7 +182,7 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
   .pillar-go { top: 20px; right: 16px; }
 }
 
-/* ==== SHOWCASE (screenshot column is the larger one) ==== */
+/* ==== SHOWCASE ==== */
 .showcase { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 4vw, 56px); align-items: start; }
 .showcase > * { min-width: 0; }
 .showcase.rev { direction: rtl; }
@@ -209,7 +195,7 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
   .showcase.rev { direction: ltr; }
 }
 
-/* ==== 3D DUO: terrain + buildings two-up (scroll-snap pair ≤700) ==== */
+/* ==== 3D DUO ==== */
 .duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
 .duo-item { margin: 0; min-width: 0; }
 .duo-item:nth-child(2) { transition-delay: .08s; }
@@ -227,7 +213,7 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
   .duo-item { flex: 0 0 86%; scroll-snap-align: start; }
 }
 
-/* ==== TIMELINE PLAYBACK DEMO (simulated replay; reduced motion shows the finished replay) ==== */
+/* ==== TIMELINE PLAYBACK DEMO ==== */
 .tl-demo { position: relative; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--surface-1); box-shadow: var(--elev-2); }
 .tl-badge { position: absolute; top: 10px; left: 10px; z-index: 2; padding: 4px 9px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--amber); background: rgb(7 18 16 / .85); border: 1px solid rgb(245 181 71 / .4); border-radius: var(--r-xs); pointer-events: none; }
 .tl-demo svg { display: block; width: 100%; height: auto; }
@@ -259,7 +245,7 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
 @keyframes tlL3 { 0%, 41.9% { opacity: 0; } 42%, 63.9% { opacity: 1; } 64%, 100% { opacity: 0; } }
 @keyframes tlL4 { 0%, 63.9% { opacity: 0; } 64%, 100% { opacity: 1; } }
 
-/* ==== CONSOLE GALLERY (uniform 16:9 crops; scroll-snap carousel ≤700) ==== */
+/* ==== CONSOLE GALLERY ==== */
 .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .gshot { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-1); box-shadow: var(--elev-1); }
 .gshot img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; object-position: top left; }
@@ -286,7 +272,7 @@ a.pillar:hover .pillar-go { color: var(--teal-300); }
   .duo .reveal, .gallery .reveal { opacity: 1; transform: none; }
 }
 
-/* ==== PLUGINS (index grid; tile styles in site.css) ==== */
+/* ==== PLUGINS (tile styles in site.css) ==== */
 .plug-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .plug-grid .plug:nth-child(4n+2) { transition-delay: .05s; }
 .plug-grid .plug:nth-child(4n+3) { transition-delay: .1s; }
@@ -354,14 +340,12 @@ pre .k { color: var(--teal-400); }
 .steps li:nth-child(3) { transition-delay: .16s; }
 .steps li:nth-child(4) { transition-delay: .24s; }
 .steps li:nth-child(5) { transition-delay: .32s; }
-/* 701–1100: two columns */
 @media (max-width: 1100px) {
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 14px; }
   .steps li::after { display: none; }
   .steps li { display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 14px; align-items: start; }
   .steps .sic { grid-row: 1 / span 2; margin: 0; }
 }
-/* ≤700: compact vertical rows, number in a left rail, no icon chip */
 @media (max-width: 700px) {
   .steps-h { margin-top: var(--sp-6); }
   .steps { display: block; position: relative; margin-top: var(--sp-5); }
@@ -374,7 +358,7 @@ pre .k { color: var(--teal-400); }
   .steps b { padding-top: 2px; margin-bottom: 2px; }
 }
 
-/* ==== VALUES (compact row above the CTA) ==== */
+/* ==== VALUES ==== */
 .values-sec { padding-top: 0; }
 .values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
 .val { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; align-content: start; background: var(--surface-1); padding: 20px; }
