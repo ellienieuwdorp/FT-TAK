@@ -96,22 +96,28 @@ export function GatewayAllQueuesModal({ onClose }) {
   const [audit, setAudit] = useState(null);
   const [queue, setQueue] = useState(null);
 
+  // Only fetch whichever tab is actually visible — fetching + setState-ing
+  // BOTH every 4s regardless of which one you're looking at was forcing two
+  // extra re-renders of this (up-to-1000-row) modal per tick for data no one
+  // was seeing. Re-runs (and switches which endpoint it polls) the moment the
+  // tab changes, since `tab` is now a dependency.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
       try {
-        const a = await getAllGatewayMessages({ direction: dir || undefined, messageType: type || undefined, limit: 1000 });
-        if (!cancelled) setAudit(Array.isArray(a) ? a : []);
-      } catch { /* keep last */ }
-      try {
-        const q = await getAllGatewayChatQueue({ limit: 1000 });
-        if (!cancelled) setQueue(Array.isArray(q) ? q : []);
+        if (tab === 'audit') {
+          const a = await getAllGatewayMessages({ direction: dir || undefined, messageType: type || undefined, limit: 1000 });
+          if (!cancelled) setAudit(Array.isArray(a) ? a : []);
+        } else {
+          const q = await getAllGatewayChatQueue({ limit: 1000 });
+          if (!cancelled) setQueue(Array.isArray(q) ? q : []);
+        }
       } catch { /* keep last */ }
     };
     load();
     const t = setInterval(load, 4000);
     return () => { cancelled = true; clearInterval(t); };
-  }, [dir, type]);
+  }, [dir, type, tab]);
 
   const match = (s) => !query || String(s ?? '').toLowerCase().includes(query.toLowerCase());
   const auditRows = (audit ?? []).filter((m) =>

@@ -8,7 +8,7 @@
 //   PUT    /api/gateways/{id}  { name?, enabled?, config? }
 //   DELETE /api/gateways/{id}
 
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import Panel from '../../components/Panel.jsx';
 import DataTable from '../../components/DataTable.jsx';
 import { Field, SelectField, CheckField } from '../../components/Field.jsx';
@@ -334,6 +334,156 @@ function MeshChannelsEditor({ value, onChange, indexOptions, channelNames, empty
   );
 }
 
+// The four Detail-panel tabs below are memoized and take only the minimal
+// props each needs — NOT the whole `gateways`/`fleetHealth` state. Gateways()
+// re-renders on every heartbeat push/poll (up to ~2/sec on a busy fleet,
+// debounced but still frequent); without this boundary, whichever tab was
+// open (e.g. "Chat queue") re-executed its full DataTable render on every one
+// of those unrelated ticks, visible as flicker while the dialog was open.
+const LogsTab = memo(function LogsTab({ gwLogText, gwLogMeta }) {
+  return (
+    <>
+      <span className="panel__note" style={{ margin: 0 }}>Live daemon log the gateway streams up (newest first).</span>
+      <pre style={{
+        maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+        background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
+        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+      }}>
+        {gwLogText
+          ? gwLogText.split('\n').reverse().join('\n')
+          : (gwLogMeta && !gwLogMeta.exists
+            ? 'No logs yet — this gateway hasn’t pushed any. It needs a log-streaming daemon (v0.3.0+); hit Upgrade and wait for its next push.'
+            : 'Loading…')}
+        {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
+      </pre>
+    </>
+  );
+});
+
+const RadioConfigTab = memo(function RadioConfigTab({ radioConfig }) {
+  // describeRadioConfig walks + relabels the whole structure — only worth
+  // redoing when the underlying radio config itself actually changes.
+  const described = useMemo(() => (radioConfig ? describeRadioConfig(radioConfig) : null), [radioConfig]);
+  return (
+    <>
+      <span className="panel__note" style={{ margin: 0 }}>
+        Raw Meshtastic node config, decoded generically by protobuf field number (not name) — for
+        debugging. Hit Refresh to re-capture it.
+      </span>
+      <pre style={{
+        maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
+        background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
+        whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+      }}>
+        {described ? JSON.stringify(described, null, 2) : 'No radio config captured yet — hit Refresh and wait for the next heartbeat.'}
+      </pre>
+    </>
+  );
+});
+
+const ChatQueueTab = memo(function ChatQueueTab({ chatQueue, onKill, onClearBacklog }) {
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span className="panel__note" style={{ margin: 0 }}>
+          FrostTak GeoChat queued for relay onto this gateway's mesh — durable server-side, so a message
+          stays "pending" (and is redelivered) until the daemon confirms it actually reached the radio.
+        </span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn btn--ghost btn--sm" onClick={onClearBacklog}>Clear pending</button>
+      </div>
+      <DataTable
+        columns={[
+          { key: 'status', header: 'Delivery', render: (m) => {
+            const s = outcomeChip(m.status);
+            return (
+              <span className={`chip ${s.cls}`} title={m.failureReason || ''}>{s.label}</span>
+            );
+          } },
+          { key: 'sender', header: 'From', render: (m) => m.senderCallsign },
+          { key: 'text', header: 'Text', render: (m) => m.text },
+          { key: 'channel', header: 'Channel', render: (m) => (
+            <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <ChannelSwatch name={m.channel} />{m.channel || '—'}
+            </span>
+          ) },
+          { key: 'index', header: 'Idx', render: (m) => m.index },
+          { key: 'attempts', header: 'Tries', render: (m) => m.attempts },
+          { key: 'enqueuedAt', header: 'Queued', render: (m) => relativeTime(m.enqueuedAt) },
+          { key: 'ackedAt', header: 'Proof', render: (m) => (
+            m.ackedAt ? `acked ${relativeTime(m.ackedAt)}`
+              : m.deliveredAt ? `sent ${relativeTime(m.deliveredAt)}`
+              : m.failureReason || '—'
+          ) },
+          { key: 'actions', header: '', render: (m) => (
+            m.status === 'pending'
+              ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => onKill(m.id)}>Kill</button>
+              : null
+          ) },
+        ]}
+        rows={chatQueue}
+        rowKey={(m) => m.id}
+        empty="No chat queued for this gateway yet."
+      />
+    </>
+  );
+});
+
+const MessagesTab = memo(function MessagesTab({ messages, msgDir, onMsgDirChange }) {
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span className="panel__note" style={{ margin: 0 }}>
+          Every mesh chat this gateway saw — inbound and outbound, bridged or dropped — with the outcome and
+          delivery proof. A dropped row shows WHY (no binding, relay off, chat disabled); an outbound row
+          advances pending → on&nbsp;radio → acked as the mesh confirms it. An inbound row's "Relayed to"
+          shows whether it actually reached each other gateway's mesh, not just that FrostTak accepted it.
+        </span>
+        <span style={{ flex: 1 }} />
+        <SelectField label="Filter" value={msgDir} onChange={onMsgDirChange}
+          options={[{ value: '', label: 'Both directions' }, { value: 'inbound', label: 'Inbound (mesh → TAK)' }, { value: 'outbound', label: 'Outbound (TAK → mesh)' }]} />
+      </div>
+      <DataTable
+        columns={[
+          { key: 'direction', header: 'Dir', render: (m) => (
+            <span className={`chip ${m.direction === 'inbound' ? 'chip--blue' : 'chip--brand'}`}
+              title={m.direction === 'inbound' ? 'mesh → FrostTak' : 'FrostTak → mesh'}>
+              {m.direction === 'inbound' ? 'in' : 'out'}
+            </span>
+          ) },
+          { key: 'outcome', header: 'Outcome', render: (m) => {
+            const s = outcomeChip(m.outcome);
+            return <span className={`chip ${s.cls}`} title={m.detail || ''}>{s.label}</span>;
+          } },
+          { key: 'sender', header: 'From', render: (m) => m.sender },
+          { key: 'text', header: 'Text', render: (m) => m.text },
+          { key: 'channel', header: 'Channel', render: (m) => (
+            <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <ChannelSwatch name={m.channel} />{m.channel || '—'}
+            </span>
+          ) },
+          { key: 'index', header: 'Idx', render: (m) => m.index },
+          { key: 'relayedTo', header: 'Relayed to', render: (m) => {
+            if (!m.relayedTo?.length) return m.direction === 'inbound' ? '—' : '';
+            return (
+              <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {m.relayedTo.map((r) => {
+                  const s = outcomeChip(r.outcome);
+                  return <span key={r.gatewayId} className={`chip ${s.cls}`} title={s.label}>{r.gatewayName}</span>;
+                })}
+              </span>
+            );
+          } },
+          { key: 'createdAt', header: 'When', render: (m) => relativeTime(m.createdAt) },
+        ]}
+        rows={messages}
+        rowKey={(m) => m.id}
+        empty="No messages logged for this gateway yet."
+      />
+    </>
+  );
+});
+
 export default function Gateways() {
   const [gateways, setGateways] = useState(null);
   const [name, setName] = useState('');
@@ -367,12 +517,16 @@ export default function Gateways() {
   const [allQueuesOpen, setAllQueuesOpen] = useState(false); // fleet-wide "view all queues" modal
   const confirm = useConfirm();
 
-  const load = async () => {
-    const g = await getGateways();
+  // Fetch both in parallel and commit both setStates in the same tick: two
+  // sequential awaited fetches (fetch g, setState, THEN fetch h, setState)
+  // land in separate microtask continuations, so React can't batch them —
+  // every poll/push was committing (and re-rendering the whole page,
+  // including whatever detail tab is open) TWICE instead of once.
+  const load = useCallback(async () => {
+    const [g, h] = await Promise.all([getGateways(), getGatewayFleetHealth()]);
     if (Array.isArray(g)) setGateways(g);
-    const h = await getGatewayFleetHealth();
     if (h) setFleetHealth(h);
-  };
+  }, []);
 
   useEffect(() => {
     load();
@@ -427,19 +581,22 @@ export default function Gateways() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [detailFor?.id, detailFor?.tab, msgDir]);
 
-  const killItem = async (itemId) => {
+  // useCallback: passed as a prop into the memoized ChatQueueTab — a fresh
+  // closure every render would defeat that memoization just as surely as a
+  // fresh array would.
+  const killItem = useCallback(async (itemId) => {
     if (detailFor?.tab !== 'queue') return;
     await killGatewayChatQueueItem(detailFor.id, itemId);
     setChatQueue((q) => (q ? q.filter((m) => m.id !== itemId) : q));
-  };
+  }, [detailFor]);
 
-  const killBacklog = async () => {
+  const killBacklog = useCallback(async () => {
     if (detailFor?.tab !== 'queue') return;
     if (!(await confirm('Clear this gateway\'s entire pending chat backlog? Delivered history is kept.'))) return;
     await clearGatewayChatQueueBacklog(detailFor.id);
     setChatQueue((q) => (q ? q.filter((m) => m.status !== 'pending') : q));
     load();
-  };
+  }, [detailFor, confirm, load]);
 
   const seedFleetDefaults = (d) => { if (d) setFleetDefaults({ ...MESH_DEFAULT, ...defaultsToForm(d) }); };
 
@@ -849,7 +1006,11 @@ export default function Gateways() {
           { key: 'queue', label: 'Chat queue' },
           { key: 'messages', label: 'Messages' },
         ];
-        const live = (gateways ?? []).find((g) => g.id === detailFor.id);
+        // Only the currently-visible tab's data is computed/passed down, and
+        // each tab is its own memoized component (see above) — so an
+        // unrelated gateways/fleetHealth poll re-rendering THIS wrapper does
+        // not force the (potentially large) active tab's table to re-render.
+        const live = detailFor.tab === 'radio' ? (gateways ?? []).find((g) => g.id === detailFor.id) : null;
         const radioConfig = live?.status?.radioConfig;
         return (
           <Panel title={`Detail · ${detailFor.name}`}>
@@ -866,138 +1027,10 @@ export default function Gateways() {
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => setDetailFor(null)}>Close</button>
               </div>
 
-              {detailFor.tab === 'logs' && (
-                <>
-                  <span className="panel__note" style={{ margin: 0 }}>Live daemon log the gateway streams up (newest first).</span>
-                  <pre style={{
-                    maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
-                    background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
-                    whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                  }}>
-                    {gwLogText
-                      ? gwLogText.split('\n').reverse().join('\n')
-                      : (gwLogMeta && !gwLogMeta.exists
-                        ? 'No logs yet — this gateway hasn’t pushed any. It needs a log-streaming daemon (v0.3.0+); hit Upgrade and wait for its next push.'
-                        : 'Loading…')}
-                    {gwLogText && gwLogMeta?.truncated ? '\n— older output truncated (last 256 KB) —' : ''}
-                  </pre>
-                </>
-              )}
-
-              {detailFor.tab === 'radio' && (
-                <>
-                  <span className="panel__note" style={{ margin: 0 }}>
-                    Raw Meshtastic node config, decoded generically by protobuf field number (not name) — for
-                    debugging. Hit Refresh to re-capture it.
-                  </span>
-                  <pre style={{
-                    maxHeight: 340, overflow: 'auto', margin: 0, padding: 10, borderRadius: 6,
-                    background: 'rgba(0,0,0,0.35)', fontSize: 12, lineHeight: 1.45,
-                    whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                  }}>
-                    {radioConfig ? JSON.stringify(describeRadioConfig(radioConfig), null, 2) : 'No radio config captured yet — hit Refresh and wait for the next heartbeat.'}
-                  </pre>
-                </>
-              )}
-
-              {detailFor.tab === 'queue' && (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="panel__note" style={{ margin: 0 }}>
-                      FrostTak GeoChat queued for relay onto this gateway's mesh — durable server-side, so a message
-                      stays "pending" (and is redelivered) until the daemon confirms it actually reached the radio.
-                    </span>
-                    <span style={{ flex: 1 }} />
-                    <button type="button" className="btn btn--ghost btn--sm" onClick={killBacklog}>Clear pending</button>
-                  </div>
-                  <DataTable
-                    columns={[
-                      { key: 'status', header: 'Delivery', render: (m) => {
-                        const s = outcomeChip(m.status);
-                        return (
-                          <span className={`chip ${s.cls}`} title={m.failureReason || ''}>{s.label}</span>
-                        );
-                      } },
-                      { key: 'sender', header: 'From', render: (m) => m.senderCallsign },
-                      { key: 'text', header: 'Text', render: (m) => m.text },
-                      { key: 'channel', header: 'Channel', render: (m) => (
-                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                          <ChannelSwatch name={m.channel} />{m.channel || '—'}
-                        </span>
-                      ) },
-                      { key: 'index', header: 'Idx', render: (m) => m.index },
-                      { key: 'attempts', header: 'Tries', render: (m) => m.attempts },
-                      { key: 'enqueuedAt', header: 'Queued', render: (m) => relativeTime(m.enqueuedAt) },
-                      { key: 'ackedAt', header: 'Proof', render: (m) => (
-                        m.ackedAt ? `acked ${relativeTime(m.ackedAt)}`
-                          : m.deliveredAt ? `sent ${relativeTime(m.deliveredAt)}`
-                          : m.failureReason || '—'
-                      ) },
-                      { key: 'actions', header: '', render: (m) => (
-                        m.status === 'pending'
-                          ? <button type="button" className="btn btn--ghost btn--sm" onClick={() => killItem(m.id)}>Kill</button>
-                          : null
-                      ) },
-                    ]}
-                    rows={chatQueue}
-                    rowKey={(m) => m.id}
-                    empty="No chat queued for this gateway yet."
-                  />
-                </>
-              )}
-
-              {detailFor.tab === 'messages' && (
-                <>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="panel__note" style={{ margin: 0 }}>
-                      Every mesh chat this gateway saw — inbound and outbound, bridged or dropped — with the outcome and
-                      delivery proof. A dropped row shows WHY (no binding, relay off, chat disabled); an outbound row
-                      advances pending → on&nbsp;radio → acked as the mesh confirms it. An inbound row's "Relayed to"
-                      shows whether it actually reached each other gateway's mesh, not just that FrostTak accepted it.
-                    </span>
-                    <span style={{ flex: 1 }} />
-                    <SelectField label="Filter" value={msgDir} onChange={setMsgDir}
-                      options={[{ value: '', label: 'Both directions' }, { value: 'inbound', label: 'Inbound (mesh → TAK)' }, { value: 'outbound', label: 'Outbound (TAK → mesh)' }]} />
-                  </div>
-                  <DataTable
-                    columns={[
-                      { key: 'direction', header: 'Dir', render: (m) => (
-                        <span className={`chip ${m.direction === 'inbound' ? 'chip--blue' : 'chip--brand'}`}
-                          title={m.direction === 'inbound' ? 'mesh → FrostTak' : 'FrostTak → mesh'}>
-                          {m.direction === 'inbound' ? 'in' : 'out'}
-                        </span>
-                      ) },
-                      { key: 'outcome', header: 'Outcome', render: (m) => {
-                        const s = outcomeChip(m.outcome);
-                        return <span className={`chip ${s.cls}`} title={m.detail || ''}>{s.label}</span>;
-                      } },
-                      { key: 'sender', header: 'From', render: (m) => m.sender },
-                      { key: 'text', header: 'Text', render: (m) => m.text },
-                      { key: 'channel', header: 'Channel', render: (m) => (
-                        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                          <ChannelSwatch name={m.channel} />{m.channel || '—'}
-                        </span>
-                      ) },
-                      { key: 'index', header: 'Idx', render: (m) => m.index },
-                      { key: 'relayedTo', header: 'Relayed to', render: (m) => {
-                        if (!m.relayedTo?.length) return m.direction === 'inbound' ? '—' : '';
-                        return (
-                          <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                            {m.relayedTo.map((r) => {
-                              const s = outcomeChip(r.outcome);
-                              return <span key={r.gatewayId} className={`chip ${s.cls}`} title={s.label}>{r.gatewayName}</span>;
-                            })}
-                          </span>
-                        );
-                      } },
-                      { key: 'createdAt', header: 'When', render: (m) => relativeTime(m.createdAt) },
-                    ]}
-                    rows={messages}
-                    rowKey={(m) => m.id}
-                    empty="No messages logged for this gateway yet."
-                  />
-                </>
-              )}
+              {detailFor.tab === 'logs' && <LogsTab gwLogText={gwLogText} gwLogMeta={gwLogMeta} />}
+              {detailFor.tab === 'radio' && <RadioConfigTab radioConfig={radioConfig} />}
+              {detailFor.tab === 'queue' && <ChatQueueTab chatQueue={chatQueue} onKill={killItem} onClearBacklog={killBacklog} />}
+              {detailFor.tab === 'messages' && <MessagesTab messages={messages} msgDir={msgDir} onMsgDirChange={setMsgDir} />}
             </div>
           </Panel>
         );
